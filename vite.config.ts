@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import {fileURLToPath} from 'url';
 import {defineConfig} from 'vite';
+import {nodePolyfills} from 'vite-plugin-node-polyfills';
 
 const projectRoot = typeof import.meta.dirname !== 'undefined'
   ? import.meta.dirname
@@ -14,6 +15,13 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
+      nodePolyfills({
+        include: ['buffer', 'process', 'events'],
+        globals: {
+          Buffer: true,
+          process: true,
+        },
+      }),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

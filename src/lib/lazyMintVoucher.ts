@@ -1,0 +1,183 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import * as ed25519 from '@noble/ed25519';
+import bs58 from 'bs58';
+import { z } from 'zod';
+import { SOLANA_CLUSTER_ID, isValidSolanaAddress } from './solanaConfig';
+
+export const MetadataAttributeSchema = z.object({
+  trait_type: z.string().trim().min(1).max(64),
+  value: z.union([z.string().trim().min(1).max(128), z.number().finite()]),
+});
+
+export const MetadataFileSchema = z.object({
+  uri: z
+    .string()
+    .url()
+    .refine((u) => u.startsWith('https://'), 'Asset file URI must use https://'),
+  type: z.string().trim().min(3).max(64),
+});
+
+export const LazyMintMetadataSchema = z.object({
+  name: z.string().trim().min(1).max(32),
+  symbol: z.string().trim().min(1).max(10).default('MINT'),
+  description: z.string().trim().min(1).max(1000),
+  image: z
+    .string()
+    .url()
+    .refine((u) => u.startsWith('https://'), 'Metadata image URL must use https://'),
+  external_url: z.string().url().optional(),
+  attributes: z.array(MetadataAttributeSchema).max(32).default([]),
+  properties: z
+    .object({
+      category: z.enum(['image', 'video', 'audio', 'vr', 'html']).default('image'),
+      files: z.array(MetadataFileSchema).min(1).max(8),
+    })
+    .optional(),
+});
+
+export type LazyMintMetadata = z.infer<typeof LazyMintMetadataSchema>;
+
+export const LazyMintVoucherSchema = z.object({
+  version: z.literal(1),
+  network: z.literal(SOLANA_CLUSTER_ID),
+  listingId: z.string().uuid(),
+  creator: z
+    .string()
+    .refine(isValidSolanaAddress, 'Creator must be a valid Solana Mainnet public key'),
+  metadataUri: z
+    .string()
+    .url()
+    .refine((u) => u.startsWith('https://'), 'Metadata URI must use https://'),
+  name: z.string().trim().min(1).max(32),
+  priceLamports: z.number().int().positive(),
+  royaltyBps: z.number().int().min(0).max(2500),
+  collectionAddress: z
+    .string()
+    .refine(isValidSolanaAddress, 'Invalid collection public key')
+    .optional(),
+  nonce: z.string().trim().min(12).max(64),
+  expiresAtUnix: z.number().int().positive(),
+});
+
+export type LazyMintVoucher = z.infer<typeof LazyMintVoucherSchema>;
+
+export interface SignedLazyMintListing {
+  voucher: LazyMintVoucher;
+  metadata: LazyMintMetadata;
+  creatorSignatureBase58: string;
+}
+
+/**
+ * Produces a deterministic, human-auditable canonical UTF-8 payload
+ * for the creator's off-chain Ed25519 signature and on-chain Ed25519SigVerify.
+ */
+export function serializeLazyMintVoucher(voucher: LazyMintVoucher): Uint8Array {
+  const validated = LazyMintVoucherSchema.parse(voucher);
+  const canonical = [
+    'MINT_MARKET_LAZY_MINT_V1',
+    `network:${validated.network}`,
+    `listing:${validated.listingId}`,
+    `creator:${validated.creator}`,
+    `name:${validated.name}`,
+    `uri:${validated.metadataUri}`,
+    `price_lamports:${validated.priceLamports}`,
+    `royalty_bps:${validated.royaltyBps}`,
+    `collection:${validated.collectionAddress ?? 'none'}`,
+    `nonce:${validated.nonce}`,
+    `expires_at:${validated.expiresAtUnix}`,
+  ].join('\n');
+
+  return new TextEncoder().encode(canonical);
+}
+
+export function decodeSolanaSignature(signatureBase58: string): Uint8Array {
+  const decoded = bs58.decode(signatureBase58.trim());
+  if (decoded.length !== 64) {
+    throw new Error('Invalid Ed25519 signature length: expected 64 bytes.');
+  }
+  return decoded;
+}
+
+export async function verifyCreatorVoucherSignature(
+  voucher: LazyMintVoucher,
+  creatorSignatureBase58: string,
+  nowUnixSeconds: number = Math.floor(Date.now() / 1000)
+): Promise<{ valid: boolean; reason?: string }> {
+  const parsed = LazyMintVoucherSchema.safeParse(voucher);
+  if (!parsed.success) {
+    return { valid: false, reason: parsed.error.issues[0]?.message ?? 'Invalid voucher payload' };
+  }
+
+  if (parsed.data.expiresAtUnix <= nowUnixSeconds) {
+    return { valid: false, reason: 'Listing voucher has expired.' };
+  }
+
+  let publicKeyBytes: Uint8Array;
+  let signatureBytes: Uint8Array;
+  try {
+    publicKeyBytes = bs58.decode(parsed.data.creator);
+    signatureBytes = decodeSolanaSignature(creatorSignatureBase58);
+  } catch (err) {
+    return {
+      valid: false,
+      reason: err instanceof Error ? err.message : 'Malformed Base58 key or signature',
+    };
+  }
+
+  const message = serializeLazyMintVoucher(parsed.data);
+  const ok = await ed25519.verifyAsync(signatureBytes, message, publicKeyBytes);
+  return ok ? { valid: true } : { valid: false, reason: 'Creator Ed25519 signature mismatch' };
+}
+
+export interface SiwsChallengeInput {
+  domain: string;
+  address: string;
+  nonce: string;
+  issuedAtIso?: string;
+  expirationMinutes?: number;
+}
+
+export function buildSiwsStatement(input: SiwsChallengeInput): string {
+  if (!isValidSolanaAddress(input.address)) {
+    throw new Error('Invalid Solana Mainnet wallet address.');
+  }
+  const issuedAt = input.issuedAtIso ?? new Date().toISOString();
+  const ttlMinutes = Math.max(1, Math.min(60, input.expirationMinutes ?? 10));
+  const expirationTime = new Date(Date.parse(issuedAt) + ttlMinutes * 60_000).toISOString();
+
+  return [
+    `${input.domain} wants you to sign in with your Solana account:`,
+    input.address,
+    '',
+    'Authenticate as a Mint Market creator/collector on Solana Mainnet-Beta.',
+    '',
+    `URI: https://${input.domain}`,
+    'Version: 1',
+    'Chain ID: mainnet',
+    `Nonce: ${input.nonce}`,
+    `Issued At: ${issuedAt}`,
+    `Expiration Time: ${expirationTime}`,
+  ].join('\n');
+}
+
+export async function verifyWalletMessageSignature(
+  addressBase58: string,
+  messageText: string,
+  signatureBase58: string
+): Promise<boolean> {
+  if (!isValidSolanaAddress(addressBase58)) {
+    return false;
+  }
+  try {
+    const publicKeyBytes = bs58.decode(addressBase58);
+    const signatureBytes = decodeSolanaSignature(signatureBase58);
+    const messageBytes = new TextEncoder().encode(messageText);
+    return await ed25519.verifyAsync(signatureBytes, messageBytes, publicKeyBytes);
+  } catch {
+    return false;
+  }
+}

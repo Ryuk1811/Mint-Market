@@ -1,8 +1,10 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Provider as SpectrumProvider, lightTheme } from '@adobe/react-spectrum';
+import { auth, logOut, onAuthStateChanged, type User } from './lib/firebaseClient';
 import { PorscheDesignSystemProvider } from '@porsche-design-system/components-react';
 import { ThemeProvider as PrimerThemeProvider } from '@primer/react';
 import './lib/materialWeb';
+import { SolanaWalletProvider } from './components/SolanaWalletProvider';
 import { TopNavBar } from './components/TopNavBar';
 import { HomeView } from './components/HomeView';
 import { DocsView } from './components/DocsView';
@@ -35,9 +37,24 @@ const DEFAULT_STUDIO_CONFIG: MintStudioConfig = {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTabId>('home');
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [isSignedIn, setIsSignedIn] = useState(false);
   const [userName, setUserName] = useState('collector.atelier');
   const [signInModalOpen, setSignInModalOpen] = useState(false);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setCurrentUser(user);
+      if (user) {
+        setIsSignedIn(true);
+        setUserName(user.displayName || user.email?.split('@')[0] || 'Collector');
+      } else {
+        setIsSignedIn(false);
+        setUserName('collector.atelier');
+      }
+    });
+    return () => unsubscribe();
+  }, []);
 
   const [editions, setEditions] = useState<MarketplaceEdition[]>(INITIAL_EDITIONS);
   const [holdings, setHoldings] = useState<MarketplaceEdition[]>(INITIAL_HOLDINGS);
@@ -47,17 +64,18 @@ export default function App() {
 
   const ownedIds = useMemo(() => new Set(holdings.map((h) => h.id)), [holdings]);
 
-  const handleAuthClick = useCallback(() => {
+  const handleAuthClick = useCallback(async () => {
     if (isSignedIn) {
-      setIsSignedIn(false);
+      await logOut();
     } else {
       setSignInModalOpen(true);
     }
   }, [isSignedIn]);
 
-  const handleConfirmSignIn = useCallback((handle: string) => {
-    setUserName(handle);
+  const handleAuthSuccess = useCallback((user: User) => {
+    setCurrentUser(user);
     setIsSignedIn(true);
+    setUserName(user.displayName || user.email?.split('@')[0] || 'Collector');
     setSignInModalOpen(false);
   }, []);
 
@@ -111,7 +129,8 @@ export default function App() {
   }, []);
 
   return (
-    <PorscheDesignSystemProvider>
+    <SolanaWalletProvider>
+      <PorscheDesignSystemProvider>
       <PrimerThemeProvider colorMode="light" dayScheme="light">
         <SpectrumProvider
           theme={lightTheme}
@@ -181,11 +200,12 @@ export default function App() {
             <SignInDialog
               open={signInModalOpen}
               onClose={() => setSignInModalOpen(false)}
-              onConfirmSignIn={handleConfirmSignIn}
+              onSuccess={handleAuthSuccess}
             />
           </div>
         </SpectrumProvider>
       </PrimerThemeProvider>
     </PorscheDesignSystemProvider>
+    </SolanaWalletProvider>
   );
 }

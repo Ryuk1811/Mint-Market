@@ -1,10 +1,18 @@
 export interface Env {
   APP_NAME?: string;
+  SOLANA_NETWORK?: string;
+  SOLANA_RPC_URL?: string;
+  SOLANA_RPC_FALLBACK_URL?: string;
+  MARKETPLACE_FEE_BPS?: string;
+  MARKETPLACE_COSIGNER_SECRET?: string;
   R2_BUCKET_NAME?: string;
   R2_S3_ENDPOINT?: string;
   R2_ACCESS_KEY_ID?: string;
   R2_SECRET_ACCESS_KEY?: string;
+  R2_PUBLIC_BASE_URL?: string;
+  CLOUDFLARE_ACCOUNT_ID?: string;
   MINT_MARKET_R2?: R2Bucket;
+  MINT_MARKET_DB?: D1Database;
 }
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
@@ -15,6 +23,10 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       ok: true,
       app: env.APP_NAME ?? 'Mint Market',
       runtime: 'cloudflare-pages',
+      solanaNetwork: env.SOLANA_NETWORK ?? 'mainnet-beta',
+      solanaRpcConfigured: Boolean(env.SOLANA_RPC_URL),
+      cosignerConfigured: Boolean(env.MARKETPLACE_COSIGNER_SECRET),
+      d1Configured: Boolean(env.MINT_MARKET_DB),
       r2BindingConfigured: Boolean(env.MINT_MARKET_R2),
       r2S3Configured: Boolean(
         env.R2_S3_ENDPOINT && env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY
