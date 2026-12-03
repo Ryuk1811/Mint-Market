@@ -11,8 +11,19 @@ export interface FilterCriteria {
   query: string;
   series: EditionSeries | 'All';
   finish: MaterialFinish | 'All';
-  maxPrice: number;
+  maxPriceSol: number;
   sortBy: 'featured' | 'price-asc' | 'price-desc' | 'resonance-desc';
+}
+
+export function formatSol(amountSol: number, decimals: number = 2): string {
+  if (!Number.isFinite(amountSol)) return '0.00 SOL';
+  return `${amountSol.toFixed(decimals)} SOL`;
+}
+
+export function truncateAddress(address: string, head: number = 4, tail: number = 4): string {
+  const clean = address.trim();
+  if (clean.length <= head + tail + 3) return clean;
+  return `${clean.slice(0, head)}...${clean.slice(-tail)}`;
 }
 
 export function filterAndSortListings(
@@ -22,13 +33,16 @@ export function filterAndSortListings(
   const normalizedQuery = criteria.query.trim().toLowerCase();
 
   const filtered = listings.filter((item) => {
+    if (item.status === 'cancelled') {
+      return false;
+    }
     if (criteria.series !== 'All' && item.series !== criteria.series) {
       return false;
     }
     if (criteria.finish !== 'All' && item.finish !== criteria.finish) {
       return false;
     }
-    if (item.priceUsd > criteria.maxPrice) {
+    if (item.priceSol > criteria.maxPriceSol) {
       return false;
     }
     if (!normalizedQuery) {
@@ -46,10 +60,10 @@ export function filterAndSortListings(
   const sorted = [...filtered];
   switch (criteria.sortBy) {
     case 'price-asc':
-      sorted.sort((a, b) => a.priceUsd - b.priceUsd);
+      sorted.sort((a, b) => a.priceSol - b.priceSol);
       break;
     case 'price-desc':
-      sorted.sort((a, b) => b.priceUsd - a.priceUsd);
+      sorted.sort((a, b) => b.priceSol - a.priceSol);
       break;
     case 'resonance-desc':
       sorted.sort((a, b) => b.resonanceIndex - a.resonanceIndex);
@@ -68,48 +82,48 @@ const FINISH_WEIGHT: Record<MaterialFinish, number> = {
 };
 
 /**
- * Computes live Mint Machine economics matching the LaTeX specification in Docs:
+ * Computes live Mint Machine economics matching the LaTeX specification in Docs (in SOL):
  *   P_mint = B_0 * w_f * (1 + alpha * (D / 100)) * (100 / S)^0.35
  */
 export function calculateMintEstimate(config: MintStudioConfig): MintEstimate {
   const clampedSupply = Math.max(1, Math.min(500, Math.round(config.supplyCap)));
   const clampedDepth = Math.max(10, Math.min(100, config.refractionDepth));
-  const base = Math.max(10, config.baseRateUsd);
+  const base = Math.max(0.05, config.baseRateSol);
   const finishWeight = FINISH_WEIGHT[config.finish];
 
   const scarcityMultiplier = Number(Math.pow(100 / clampedSupply, 0.35).toFixed(3));
   const depthFactor = 1 + 0.45 * (clampedDepth / 100);
-  const unitMintPriceUsd = Number((base * finishWeight * depthFactor * scarcityMultiplier).toFixed(2));
-  const studioFeeUsd = Number((unitMintPriceUsd * 0.045).toFixed(2));
+  const unitMintPriceSol = Number((base * finishWeight * depthFactor * scarcityMultiplier).toFixed(3));
+  const studioFeeSol = Number((unitMintPriceSol * 0.025).toFixed(4));
   const rarityScore = Math.min(
     99,
     Math.round(42 + (1 - clampedSupply / 500) * 34 + (clampedDepth / 100) * 20)
   );
-  const totalReserveUsd = Number((unitMintPriceUsd * Math.min(clampedSupply, 10)).toFixed(2));
+  const totalReserveSol = Number((unitMintPriceSol * Math.min(clampedSupply, 10)).toFixed(3));
 
   return {
-    unitMintPriceUsd,
-    studioFeeUsd,
+    unitMintPriceSol,
+    studioFeeSol,
     scarcityMultiplier,
     rarityScore,
-    totalReserveUsd,
+    totalReserveSol,
   };
 }
 
 export interface DashboardSummary {
-  portfolioValueUsd: number;
+  portfolioValueSol: number;
   editionsHeld: number;
   uniqueSeriesCount: number;
   avgResonance: number;
-  recentVolumeUsd: number;
+  recentVolumeSol: number;
 }
 
 export function computeDashboardMetrics(
   holdings: readonly MarketplaceEdition[],
   activity: readonly ActivityEntry[]
 ): DashboardSummary {
-  const portfolioValueUsd = Number(
-    holdings.reduce((sum, item) => sum + item.priceUsd, 0).toFixed(2)
+  const portfolioValueSol = Number(
+    holdings.reduce((sum, item) => sum + item.priceSol, 0).toFixed(3)
   );
   const editionsHeld = holdings.length;
   const uniqueSeriesCount = new Set(holdings.map((h) => h.series)).size;
@@ -117,16 +131,16 @@ export function computeDashboardMetrics(
     editionsHeld > 0
       ? Math.round(holdings.reduce((sum, item) => sum + item.resonanceIndex, 0) / editionsHeld)
       : 0;
-  const recentVolumeUsd = Number(
-    activity.reduce((sum, entry) => sum + entry.amountUsd, 0).toFixed(2)
+  const recentVolumeSol = Number(
+    activity.reduce((sum, entry) => sum + entry.amountSol, 0).toFixed(3)
   );
 
   return {
-    portfolioValueUsd,
+    portfolioValueSol,
     editionsHeld,
     uniqueSeriesCount,
     avgResonance,
-    recentVolumeUsd,
+    recentVolumeSol,
   };
 }
 

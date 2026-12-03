@@ -32,6 +32,14 @@ const ListingSubmitSchema = z.object({
   creatorSignatureBase58: z.string().min(64).max(128),
 });
 
+const SettlePatchSchema = z.object({
+  listingId: z.string().uuid(),
+  status: z.enum(['minted', 'cancelled']),
+  mintedAssetAddress: z.string().min(32).max(44).optional(),
+  mintTxSignature: z.string().min(64).max(128).optional(),
+  buyerPubkey: z.string().min(32).max(44).optional(),
+});
+
 function canonicalizeVoucher(v: z.infer<typeof ListingSubmitSchema>['voucher']): Uint8Array {
   const canonical = [
     'MINT_MARKET_LAZY_MINT_V1',
@@ -116,7 +124,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         verified: true,
         persisted: false,
         listingId: voucher.listingId,
-        message: 'Voucher signature verified; configure MINT_MARKET_DB D1 binding to persist.',
+        message: 'Voucher signature verified; using client Firestore ledger when D1 is unbound.',
       },
       { status: 202 }
     );
@@ -148,4 +156,47 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     { verified: true, persisted: true, listingId: voucher.listingId },
     { status: 201 }
   );
+};
+
+export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return Response.json({ error: 'Invalid JSON payload' }, { status: 400 });
+  }
+
+  const parsed = SettlePatchSchema.safeParse(body);
+  if (!parsed.success) {
+    return Response.json(
+      { error: 'Invalid settlement payload', issues: parsed.error.issues },
+      { status: 400 }
+    );
+  }
+
+  if (!env.MINT_MARKET_DB) {
+    return Response.json({ updated: false, message: 'D1 not bound; synced via Firestore.' });
+  }
+
+  const { listingId, status, mintedAssetAddress, mintTxSignature, buyerPubkey } = parsed.data;
+  await env.MINT_MARKET_DB.prepare(
+    `UPDATE lazy_listings
+     SET status = ?,
+         minted_asset_address = COALESCE(?, minted_asset_address),
+         mint_tx_signature = COALESCE(?, mint_tx_signature),
+         buyer_pubkey = COALESCE(?, buyer_pubkey),
+         minted_at = CASE WHEN ? = 'minted' THEN datetime('now') ELSE minted_at END
+     WHERE listing_id = ? AND status = 'listed'`
+  )
+    .bind(
+      status,
+      mintedAssetAddress ?? null,
+      mintTxSignature ?? null,
+      buyerPubkey ?? null,
+      status,
+      listingId
+    )
+    .run();
+
+  return Response.json({ updated: true, listingId, status });
 };

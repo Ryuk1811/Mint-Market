@@ -9,12 +9,12 @@ import {
 } from './marketplaceLogic';
 import { INITIAL_ACTIVITY, INITIAL_EDITIONS, INITIAL_HOLDINGS } from '../data/marketplaceData';
 
-test('filterAndSortListings filters by query, series, finish, and maxPrice', () => {
+test('filterAndSortListings filters by query, series, finish, and maxPriceSol', () => {
   const result = filterAndSortListings(INITIAL_EDITIONS, {
     query: 'prism',
     series: 'Refraction',
     finish: 'Frosted Mint',
-    maxPrice: 300,
+    maxPriceSol: 2.0,
     sortBy: 'featured',
   });
 
@@ -22,35 +22,37 @@ test('filterAndSortListings filters by query, series, finish, and maxPrice', () 
   assert.equal(result[0].id, 'ed-01');
 });
 
-test('filterAndSortListings sorts ascending and descending by price', () => {
+test('filterAndSortListings sorts ascending and descending by SOL price', () => {
   const asc = filterAndSortListings(INITIAL_EDITIONS, {
     query: '',
     series: 'All',
     finish: 'All',
-    maxPrice: 1000,
+    maxPriceSol: 10,
     sortBy: 'price-asc',
   });
-  assert.ok(asc[0].priceUsd <= asc[1].priceUsd);
-  assert.ok(asc[asc.length - 2].priceUsd <= asc[asc.length - 1].priceUsd);
+  assert.ok(asc[0].priceSol <= asc[1].priceSol);
+  assert.ok(asc[asc.length - 2].priceSol <= asc[asc.length - 1].priceSol);
 
   const desc = filterAndSortListings(INITIAL_EDITIONS, {
     query: '',
     series: 'All',
     finish: 'All',
-    maxPrice: 1000,
+    maxPriceSol: 10,
     sortBy: 'price-desc',
   });
-  assert.ok(desc[0].priceUsd >= desc[1].priceUsd);
+  assert.ok(desc[0].priceSol >= desc[1].priceSol);
 });
 
-test('calculateMintEstimate scales scarcity and finish weights deterministically', () => {
+test('calculateMintEstimate scales scarcity and finish weights deterministically in SOL', () => {
   const baseTravertine = calculateMintEstimate({
     title: 'Test',
     series: 'Studio Mint',
     finish: 'Silky Travertine',
     supplyCap: 100,
     refractionDepth: 50,
-    baseRateUsd: 100,
+    baseRateSol: 1.0,
+    royaltyBps: 500,
+    publishMode: 'lazy-list',
     notes: '',
   });
 
@@ -60,25 +62,27 @@ test('calculateMintEstimate scales scarcity and finish weights deterministically
     finish: 'Magenta Anodized',
     supplyCap: 20,
     refractionDepth: 90,
-    baseRateUsd: 100,
+    baseRateSol: 1.0,
+    royaltyBps: 500,
+    publishMode: 'self-mint',
     notes: '',
   });
 
   assert.equal(baseTravertine.scarcityMultiplier, 1);
-  assert.ok(rareMagenta.unitMintPriceUsd > baseTravertine.unitMintPriceUsd);
+  assert.ok(rareMagenta.unitMintPriceSol > baseTravertine.unitMintPriceSol);
   assert.ok(rareMagenta.rarityScore > baseTravertine.rarityScore);
   assert.equal(
-    rareMagenta.studioFeeUsd,
-    Number((rareMagenta.unitMintPriceUsd * 0.045).toFixed(2))
+    rareMagenta.studioFeeSol,
+    Number((rareMagenta.unitMintPriceSol * 0.025).toFixed(4))
   );
 });
 
-test('computeDashboardMetrics aggregates valuation, unique series, and resonance', () => {
+test('computeDashboardMetrics aggregates SOL valuation, unique series, and resonance', () => {
   const summary = computeDashboardMetrics(INITIAL_HOLDINGS, INITIAL_ACTIVITY);
   assert.equal(summary.editionsHeld, 3);
-  assert.equal(summary.portfolioValueUsd, 240 + 165 + 310);
+  assert.equal(summary.portfolioValueSol, Number((1.45 + 0.95 + 1.85).toFixed(3)));
   assert.equal(summary.uniqueSeriesCount, 3);
-  assert.equal(summary.recentVolumeUsd, 240 + 165 + 310);
+  assert.equal(summary.recentVolumeSol, Number((1.45 + 0.95 + 1.85).toFixed(3)));
 });
 
 test('parseMarkdownDocument and tokenizeInlineMarkdown handle LaTeX and headings cleanly', () => {

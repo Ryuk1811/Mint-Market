@@ -1,6 +1,7 @@
 export interface Env {
   APP_NAME?: string;
   SOLANA_NETWORK?: string;
+  HELIUS_API_KEY?: string;
   SOLANA_RPC_URL?: string;
   SOLANA_RPC_FALLBACK_URL?: string;
   MARKETPLACE_FEE_BPS?: string;
@@ -17,6 +18,10 @@ export interface Env {
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
   const { env } = context;
+  const heliusConfigured = Boolean(
+    env.HELIUS_API_KEY?.trim() ||
+      (env.SOLANA_RPC_URL?.trim() && env.SOLANA_RPC_URL.toLowerCase().includes('helius'))
+  );
 
   return Response.json(
     {
@@ -24,7 +29,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       app: env.APP_NAME ?? 'Mint Market',
       runtime: 'cloudflare-pages',
       solanaNetwork: env.SOLANA_NETWORK ?? 'mainnet-beta',
-      solanaRpcConfigured: Boolean(env.SOLANA_RPC_URL),
+      heliusConfigured,
+      solanaRpcConfigured: Boolean(env.HELIUS_API_KEY?.trim() || env.SOLANA_RPC_URL?.trim()),
       cosignerConfigured: Boolean(env.MARKETPLACE_COSIGNER_SECRET),
       d1Configured: Boolean(env.MINT_MARKET_DB),
       r2BindingConfigured: Boolean(env.MINT_MARKET_R2),

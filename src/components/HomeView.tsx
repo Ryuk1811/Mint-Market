@@ -2,6 +2,7 @@ import { ActionButton } from '@adobe/react-spectrum';
 import { PButton, PHeading, PText } from '@porsche-design-system/components-react';
 import { ArrowRightIcon, EyeIcon, PlusIcon } from '@primer/octicons-react';
 import type { MarketplaceEdition, NavTabId } from '../types/marketplace';
+import { formatSol } from '../utils/marketplaceLogic';
 
 interface HomeViewProps {
   editions: readonly MarketplaceEdition[];
@@ -79,8 +80,9 @@ export function HomeView({ editions, onNavigate, onInspectEdition }: HomeViewPro
                 <h2 className="font-heading text-base font-bold text-[#1F1916]">
                   {shelfEditions[0]?.title}
                 </h2>
-                <p className="font-body text-xs text-[#4B4039]">
-                  {shelfEditions[0]?.series} · ${shelfEditions[0]?.priceUsd}
+                <p className="font-body text-xs text-[#4B4039] tabular-nums">
+                  {shelfEditions[0]?.series} ·{' '}
+                  {shelfEditions[0] ? formatSol(shelfEditions[0].priceSol, 2) : ''}
                 </p>
               </div>
               <ActionButton
@@ -93,7 +95,7 @@ export function HomeView({ editions, onNavigate, onInspectEdition }: HomeViewPro
         </div>
       </section>
 
-      {/* Section 1 (Option D): Curated Horizontal Gallery Shelves */}
+      {/* Section 1: Curated Horizontal Gallery Shelves */}
       <section aria-labelledby="curated-shelves-heading" className="space-y-5">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <PHeading
@@ -126,7 +128,7 @@ export function HomeView({ editions, onNavigate, onInspectEdition }: HomeViewPro
                     {edition.title}
                   </span>
                   <span className="font-heading text-xs font-bold text-[#D81B80] tabular-nums shrink-0">
-                    ${edition.priceUsd}
+                    {formatSol(edition.priceSol, 2)}
                   </span>
                 </div>
 
@@ -162,7 +164,7 @@ export function HomeView({ editions, onNavigate, onInspectEdition }: HomeViewPro
         </div>
       </section>
 
-      {/* Section 2 (Option D): Variable-Height Masonry Waterfall */}
+      {/* Section 2: Variable-Height Masonry Waterfall */}
       <section aria-labelledby="masonry-waterfall-heading" className="space-y-5">
         <h2
           id="masonry-waterfall-heading"
@@ -190,7 +192,7 @@ export function HomeView({ editions, onNavigate, onInspectEdition }: HomeViewPro
                     {edition.series}
                   </span>
                   <span className="font-heading text-xs font-bold text-[#D81B80] tabular-nums">
-                    ${edition.priceUsd}
+                    {formatSol(edition.priceSol, 2)}
                   </span>
                 </div>
 

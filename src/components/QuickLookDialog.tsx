@@ -1,7 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { PButton, PHeading, PTag, PText } from '@porsche-design-system/components-react';
-import { CopyIcon, SparklesFillIcon, XIcon } from '@primer/octicons-react';
+import { CopyIcon, LinkExternalIcon, SparklesFillIcon, XIcon } from '@primer/octicons-react';
+import { getSolanaExplorerAddressUrl, getSolanaExplorerTxUrl } from '../lib/heliusClient';
 import type { MarketplaceEdition } from '../types/marketplace';
+import { formatSol } from '../utils/marketplaceLogic';
 
 interface QuickLookDialogProps {
   edition: MarketplaceEdition | null;
@@ -34,6 +36,9 @@ export function QuickLookDialog({
 
   if (!edition) return null;
 
+  const hasLiveVoucher = Boolean(edition.voucher && edition.creatorSignatureBase58);
+  const isMintedOnChain = edition.status === 'minted' || Boolean(edition.mintedAssetAddress);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-[#1F1916]/25 backdrop-blur-md"
@@ -49,13 +54,21 @@ export function QuickLookDialog({
 
         <div className="flex items-start justify-between gap-4 mb-5">
           <div>
-            <div className="flex items-center gap-2.5 text-xs font-heading text-[#6C5E54] mb-1">
+            <div className="flex flex-wrap items-center gap-2.5 text-xs font-heading text-[#6C5E54] mb-1">
               <span>{edition.code}</span>
               <span aria-hidden="true">·</span>
               <span className="text-[#D81B80] font-semibold">{edition.series}</span>
               <span aria-hidden="true">·</span>
               <span>
                 #{String(edition.editionNumber).padStart(2, '0')} / {edition.supplyCap}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                {isMintedOnChain
+                  ? 'Minted On-Chain'
+                  : hasLiveVoucher
+                    ? 'Signed Lazy Voucher'
+                    : 'Studio Reference'}
               </span>
             </div>
             <PHeading
@@ -99,13 +112,13 @@ export function QuickLookDialog({
                 <div className="mm-glass-mint rounded-xl p-3.5">
                   <div className="font-heading text-[11px] text-[#4B4039] mb-1">Valuation</div>
                   <div className="font-heading text-xl font-bold tabular-nums text-[#D81B80]">
-                    ${edition.priceUsd.toFixed(2)}
+                    {formatSol(edition.priceSol, 2)}
                   </div>
                 </div>
                 <div className="mm-glass-well rounded-xl p-3.5">
-                  <div className="font-heading text-[11px] text-[#4B4039] mb-1">Resonance</div>
+                  <div className="font-heading text-[11px] text-[#4B4039] mb-1">Royalty</div>
                   <div className="font-heading text-xl font-bold tabular-nums text-[#1F1916]">
-                    {edition.resonanceIndex} / 100
+                    {(edition.royaltyBps / 100).toFixed(1)}%
                   </div>
                 </div>
               </div>
@@ -114,22 +127,55 @@ export function QuickLookDialog({
                 <PTag>{edition.finish}</PTag>
                 <span>Creator: {edition.creator}</span>
               </div>
+
+              {(edition.mintTxSignature || edition.mintedAssetAddress) && (
+                <div className="flex flex-wrap items-center gap-4 font-heading text-xs pt-1">
+                  {edition.mintTxSignature && (
+                    <a
+                      href={getSolanaExplorerTxUrl(edition.mintTxSignature)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-[#D81B80] hover:underline"
+                    >
+                      <span>Explorer Tx</span>
+                      <LinkExternalIcon size={12} />
+                    </a>
+                  )}
+                  {edition.mintedAssetAddress && (
+                    <a
+                      href={getSolanaExplorerAddressUrl(edition.mintedAssetAddress)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-[#1F1916] hover:underline"
+                    >
+                      <span>Core Asset</span>
+                      <LinkExternalIcon size={12} />
+                    </a>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-[#1F1916]/10">
               <button
                 type="button"
                 onClick={() => onAcquire(edition)}
-                disabled={isOwned}
+                disabled={isOwned || isMintedOnChain}
                 className={`relative overflow-hidden inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-heading text-xs font-semibold cursor-pointer transition-all ${
-                  isOwned
+                  isOwned || isMintedOnChain
                     ? 'bg-[#98E2C6]/65 text-[#1F1916] border border-[#FFF8EE]/70 cursor-default'
                     : 'bg-[#D81B80] text-[#FFF9FB] hover:brightness-105 shadow-md'
                 }`}
               >
                 <md-ripple></md-ripple>
                 <SparklesFillIcon size={14} />
-                <span>{isOwned ? 'In Your Vault' : `Acquire Edition · $${edition.priceUsd}`}</span>
+                <span>
+                  {isOwned
+                    ? 'In Your Vault'
+                    : isMintedOnChain
+                      ? 'Minted On-Chain'
+                      : `Buy & Mint · ${formatSol(edition.priceSol, 2)}`}
+                </span>
               </button>
 
               <PButton

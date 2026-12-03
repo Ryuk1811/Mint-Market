@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useConnection, useWallet } from '@solana/wallet-adapter-react';
 import {
   Item,
   Meter,
@@ -8,23 +9,41 @@ import {
   TextField,
 } from '@adobe/react-spectrum';
 import { PHeading } from '@porsche-design-system/components-react';
-import { CheckIcon, SparklesFillIcon } from '@primer/octicons-react';
+import { CheckIcon, LinkExternalIcon, SparklesFillIcon } from '@primer/octicons-react';
 import { ASSET_IMAGES } from '../data/marketplaceData';
+import { executeCreatorSelfMint, signLazyListingVoucher } from '../lib/atomicBuyAndMint';
+import { persistLazyListing } from '../lib/firestoreLedger';
+import { getSolanaExplorerAddressUrl, getSolanaExplorerTxUrl } from '../lib/heliusClient';
 import type {
+  AtomicEventEntry,
+  AtomicEventStage,
   EditionSeries,
   MarketplaceEdition,
   MaterialFinish,
   MintStudioConfig,
   NavTabId,
 } from '../types/marketplace';
-import { calculateMintEstimate } from '../utils/marketplaceLogic';
+import {
+  calculateMintEstimate,
+  formatSol,
+  truncateAddress,
+} from '../utils/marketplaceLogic';
+import { AtomicEventsPanel } from './AtomicEventsPanel';
+import { ScopedWalletBar } from './ScopedWalletBar';
+import { useSolanaSession } from './SolanaWalletProvider';
 
 interface MintMachineViewProps {
   config: MintStudioConfig;
   onChangeConfig: (next: MintStudioConfig) => void;
-  onMintEdition: (edition: MarketplaceEdition) => void;
+  onLazyListed: (edition: MarketplaceEdition) => void;
+  onSelfMinted: (
+    edition: MarketplaceEdition,
+    result: { txSignature: string; assetAddress: string }
+  ) => void;
   nextSequenceNumber: number;
   onNavigate: (tab: NavTabId) => void;
+  atomicEvents: readonly AtomicEventEntry[];
+  onAtomicEvent: (event: AtomicEventEntry) => void;
 }
 
 const SERIES_LIST: EditionSeries[] = [
@@ -60,50 +79,219 @@ function resolveSeriesArtwork(series: EditionSeries): string {
 export function MintMachineView({
   config,
   onChangeConfig,
-  onMintEdition,
+  onLazyListed,
+  onSelfMinted,
   nextSequenceNumber,
   onNavigate,
+  atomicEvents,
+  onAtomicEvent,
 }: MintMachineViewProps) {
-  const [mintConfirmation, setMintConfirmation] = useState<string | null>(null);
+  const { connection } = useConnection();
+  const wallet = useWallet();
+  const { setWalletModalOpen, refreshWalletData } = useSolanaSession();
+
+  const [eventsOpen, setEventsOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [titleError, setTitleError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [liveStageMsg, setLiveStageMsg] = useState('');
+  const [mintConfirmation, setMintConfirmation] = useState<{
+    message: string;
+    mode: 'lazy-list' | 'self-mint';
+    txSignature?: string;
+    assetAddress?: string;
+  } | null>(null);
 
   const estimate = useMemo(() => calculateMintEstimate(config), [config]);
   const previewImage = resolveSeriesArtwork(config.series);
 
-  const handleMintSubmit = () => {
+  const handlePublishSubmit = async () => {
     const cleanTitle = config.title.trim();
     if (!cleanTitle) {
-      setTitleError('Enter an edition title before minting.');
+      setTitleError('Enter an edition title before continuing.');
       return;
     }
     setTitleError('');
+    setActionError('');
+
+    if (!wallet.connected || !wallet.publicKey) {
+      setWalletModalOpen(true);
+      return;
+    }
+
+    const creatorPubkey = wallet.publicKey.toBase58();
+    const listingId = crypto.randomUUID();
     const code = `MM-${String(nextSequenceNumber).padStart(3, '0')}`;
-    const newEdition: MarketplaceEdition = {
-      id: `ed-minted-${nextSequenceNumber}`,
-      code,
-      title: cleanTitle,
-      series: config.series,
-      finish: config.finish,
-      creator: 'Studio Workbench',
-      priceUsd: estimate.unitMintPriceUsd,
-      editionNumber: 1,
-      supplyCap: config.supplyCap,
-      resonanceIndex: estimate.rarityScore,
-      imageUrl: previewImage,
-      aspect: config.series === 'Monolith' || config.series === 'Chrono' ? '3:4' : '4:3',
-      summary:
-        config.notes.trim() ||
-        `Calibrated in Mint Machine with ${config.finish} surface finish and ${config.refractionDepth}% optical refraction depth.`,
+    const origin =
+      typeof window !== 'undefined' ? window.location.origin : 'https://mintmarket.pages.dev';
+    const summaryText =
+      config.notes.trim() ||
+      `Calibrated in Mint Machine with ${config.finish} surface finish and ${config.refractionDepth}% optical refraction depth.`;
+
+    const eventId = `ev-studio-${Date.now()}`;
+    const kind = config.publishMode === 'lazy-list' ? 'LAZY_LIST' : 'SELF_MINT';
+
+    const pushStageEvent = (
+      stage: AtomicEventStage,
+      detail: string,
+      extra?: { txSignature?: string; assetAddress?: string }
+    ) => {
+      setLiveStageMsg(detail);
+      onAtomicEvent({
+        id: eventId,
+        kind,
+        stage,
+        editionTitle: cleanTitle,
+        editionCode: code,
+        amountSol: config.publishMode === 'lazy-list' ? estimate.unitMintPriceSol : 0,
+        lamports:
+          config.publishMode === 'lazy-list'
+            ? Math.round(estimate.unitMintPriceSol * 1_000_000_000)
+            : 0,
+        walletAddress: creatorPubkey,
+        detail,
+        txSignature: extra?.txSignature,
+        assetAddress: extra?.assetAddress,
+        timestampIso: new Date().toISOString(),
+        timestampLabel: 'Just now',
+      });
     };
 
-    onMintEdition(newEdition);
-    setMintConfirmation(`Minted ${newEdition.title} (${code}) at $${estimate.unitMintPriceUsd.toFixed(2)}`);
+    setSubmitting(true);
+    setMintConfirmation(null);
+
+    try {
+      if (config.publishMode === 'lazy-list') {
+        const signed = await signLazyListingVoucher({
+          wallet,
+          listingId,
+          name: cleanTitle,
+          description: summaryText,
+          imagePathOrUrl: previewImage,
+          series: config.series,
+          finish: config.finish,
+          priceSol: estimate.unitMintPriceSol,
+          royaltyBps: config.royaltyBps,
+          origin,
+          onStage: (stage, detail) => pushStageEvent(stage, detail),
+        });
+
+        const newEdition: MarketplaceEdition = {
+          id: listingId,
+          code,
+          title: cleanTitle,
+          series: config.series,
+          finish: config.finish,
+          creator: truncateAddress(creatorPubkey, 4, 4),
+          creatorPubkey,
+          priceSol: estimate.unitMintPriceSol,
+          royaltyBps: config.royaltyBps,
+          editionNumber: 1,
+          supplyCap: config.supplyCap,
+          resonanceIndex: estimate.rarityScore,
+          imageUrl: previewImage,
+          aspect: config.series === 'Monolith' || config.series === 'Chrono' ? '3:4' : '4:3',
+          summary: summaryText,
+          listingMode: 'lazy-voucher',
+          status: 'listed',
+          metadataUri: signed.voucher.metadataUri,
+          metadataPayload: signed.metadata,
+          voucher: signed.voucher,
+          creatorSignatureBase58: signed.creatorSignatureBase58,
+        };
+
+        await persistLazyListing(newEdition);
+        onLazyListed(newEdition);
+        setMintConfirmation({
+          mode: 'lazy-list',
+          message: `Listed ${newEdition.title} (${code}) off-chain at ${formatSol(
+            estimate.unitMintPriceSol,
+            3
+          )} with 0 creator gas.`,
+        });
+      } else {
+        const minted = await executeCreatorSelfMint({
+          connection,
+          wallet,
+          listingId,
+          name: cleanTitle,
+          series: config.series,
+          finish: config.finish,
+          imagePathOrUrl: previewImage,
+          royaltyBps: config.royaltyBps,
+          origin,
+          onStage: (stage, detail) => pushStageEvent(stage, detail),
+        });
+
+        pushStageEvent('committed', 'Self-minted Metaplex Core NFT directly into creator wallet.', {
+          txSignature: minted.txSignature,
+          assetAddress: minted.assetAddress,
+        });
+
+        const newEdition: MarketplaceEdition = {
+          id: listingId,
+          code,
+          title: cleanTitle,
+          series: config.series,
+          finish: config.finish,
+          creator: truncateAddress(creatorPubkey, 4, 4),
+          creatorPubkey,
+          buyerPubkey: creatorPubkey,
+          priceSol: estimate.unitMintPriceSol,
+          royaltyBps: config.royaltyBps,
+          editionNumber: 1,
+          supplyCap: config.supplyCap,
+          resonanceIndex: estimate.rarityScore,
+          imageUrl: previewImage,
+          aspect: config.series === 'Monolith' || config.series === 'Chrono' ? '3:4' : '4:3',
+          summary: summaryText,
+          listingMode: 'on-chain',
+          status: 'minted',
+          mintedAssetAddress: minted.assetAddress,
+          mintTxSignature: minted.txSignature,
+        };
+
+        onSelfMinted(newEdition, {
+          txSignature: minted.txSignature,
+          assetAddress: minted.assetAddress,
+        });
+        void refreshWalletData();
+        setMintConfirmation({
+          mode: 'self-mint',
+          message: `Self-minted ${newEdition.title} (${code}) to your Mainnet wallet.`,
+          txSignature: minted.txSignature,
+          assetAddress: minted.assetAddress,
+        });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Studio operation failed or was cancelled.';
+      setActionError(msg);
+      pushStageEvent('rolled_back', msg);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const refractionOpacity = Math.min(0.65, 0.12 + (config.refractionDepth / 100) * 0.48);
 
   return (
-    <div className="max-w-[1340px] mx-auto px-4 sm:px-6 lg:px-8 pt-8 pb-20 space-y-6">
+    <div className="max-w-[1340px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-20 space-y-6">
+      {/* Scoped Solana Mainnet Wallet Connection & Atomic Event Trigger */}
+      <ScopedWalletBar
+        scopeLabel="Mint Machine"
+        eventsCount={atomicEvents.length}
+        eventsOpen={eventsOpen}
+        onToggleEvents={() => setEventsOpen((prev) => !prev)}
+        onAtomicEvent={onAtomicEvent}
+      />
+
+      {eventsOpen && (
+        <AtomicEventsPanel
+          events={atomicEvents}
+          title="Mint Machine Atomic Events"
+        />
+      )}
+
       {/* Studio Header */}
       <div className="flex items-center justify-between gap-4">
         <PHeading
@@ -115,9 +303,9 @@ export function MintMachineView({
         </PHeading>
       </div>
 
-      {/* Option A: 60/40 Modular Bento Workbench */}
+      {/* 60/40 Modular Bento Workbench */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        {/* Left Bento Stage (7/12): Live Optical Preview Pedestal + Telemetry Bento */}
+        {/* Left Bento Stage (7/12) */}
         <div className="lg:col-span-7 flex flex-col gap-5">
           <div className="mm-glass-card rounded-2xl p-5 sm:p-6 flex-1 flex flex-col justify-between gap-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -154,7 +342,7 @@ export function MintMachineView({
               />
             </div>
 
-            {/* 4-Cell Bento Telemetry Strip */}
+            {/* 4-Cell Bento Telemetry Strip (SOL-Only) */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div className="mm-glass-mint rounded-xl p-3.5">
                 <div className="font-heading text-[11px] text-[#4B4039] mb-1">Unit Valuation</div>
@@ -162,14 +350,14 @@ export function MintMachineView({
                   data-testid="mint-unit-price"
                   className="font-heading text-lg font-bold text-[#D81B80] tabular-nums"
                 >
-                  ${estimate.unitMintPriceUsd.toFixed(2)}
+                  {formatSol(estimate.unitMintPriceSol, 3)}
                 </div>
               </div>
 
               <div className="mm-glass-well rounded-xl p-3.5">
-                <div className="font-heading text-[11px] text-[#4B4039] mb-1">Studio Fee</div>
+                <div className="font-heading text-[11px] text-[#4B4039] mb-1">Protocol Fee</div>
                 <div className="font-heading text-lg font-bold text-[#1F1916] tabular-nums">
-                  ${estimate.studioFeeUsd.toFixed(2)}
+                  {formatSol(estimate.studioFeeSol, 4)}
                 </div>
               </div>
 
@@ -233,7 +421,7 @@ export function MintMachineView({
           {/* Bento Tile 2: Surface & Optical Calibration */}
           <div className="mm-glass-card rounded-2xl p-5 space-y-4">
             <h2 className="font-heading text-sm font-bold text-[#1F1916]">
-              02. Material &amp; Optical Parameters
+              02. Material &amp; SOL Parameters
             </h2>
 
             <div className="space-y-2">
@@ -271,7 +459,7 @@ export function MintMachineView({
               width="100%"
             />
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <NumberField
                 label="Supply Cap"
                 minValue={1}
@@ -286,19 +474,36 @@ export function MintMachineView({
                 width="100%"
               />
               <NumberField
-                label="Base Rate ($)"
-                minValue={25}
-                maxValue={1000}
-                step={5}
-                value={config.baseRateUsd}
+                label="Base Rate (SOL)"
+                minValue={0.05}
+                maxValue={25}
+                step={0.05}
+                value={config.baseRateSol}
                 onChange={(val) =>
                   onChangeConfig({
                     ...config,
-                    baseRateUsd: Number.isFinite(val) ? val : 100,
+                    baseRateSol: Number.isFinite(val) ? val : 0.85,
                   })
                 }
                 width="100%"
               />
+              <Picker
+                label="Royalty"
+                selectedKey={String(config.royaltyBps)}
+                onSelectionChange={(key) =>
+                  onChangeConfig({
+                    ...config,
+                    royaltyBps: Number(key ?? 500),
+                  })
+                }
+                width="100%"
+              >
+                <Item key="0">0%</Item>
+                <Item key="250">2.5%</Item>
+                <Item key="500">5%</Item>
+                <Item key="750">7.5%</Item>
+                <Item key="1000">10%</Item>
+              </Picker>
             </div>
 
             <Meter
@@ -310,24 +515,96 @@ export function MintMachineView({
             />
           </div>
 
-          {/* Bento Tile 3: Commit Action */}
-          <div className="mm-glass-mint rounded-2xl p-5 space-y-3">
+          {/* Bento Tile 3: Dual Publishing Mode (List Off-Chain 0 Gas vs Self Mint Pays Gas) */}
+          <div className="mm-glass-mint rounded-2xl p-5 space-y-4">
+            <div className="space-y-2">
+              <span className="block font-heading text-xs font-bold text-[#1F1916]">
+                03. Execution Mode
+              </span>
+              <div
+                role="tablist"
+                aria-label="Mint Machine Publishing Mode"
+                className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#E8D8C3]/65 border border-[#FFF8EE]/60"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={config.publishMode === 'lazy-list'}
+                  onClick={() => onChangeConfig({ ...config, publishMode: 'lazy-list' })}
+                  className={`py-2 px-3 rounded-lg font-heading text-xs font-semibold cursor-pointer transition-all ${
+                    config.publishMode === 'lazy-list'
+                      ? 'bg-[#1F1916] text-[#FFF9FB] shadow-xs'
+                      : 'text-[#4B4039] hover:text-[#1F1916]'
+                  }`}
+                >
+                  List (0 Gas)
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={config.publishMode === 'self-mint'}
+                  onClick={() => onChangeConfig({ ...config, publishMode: 'self-mint' })}
+                  className={`py-2 px-3 rounded-lg font-heading text-xs font-semibold cursor-pointer transition-all ${
+                    config.publishMode === 'self-mint'
+                      ? 'bg-[#1F1916] text-[#FFF9FB] shadow-xs'
+                      : 'text-[#4B4039] hover:text-[#1F1916]'
+                  }`}
+                >
+                  Self Mint (Gas)
+                </button>
+              </div>
+              <p className="font-body text-xs text-[#2A221D] leading-relaxed">
+                {config.publishMode === 'lazy-list'
+                  ? 'Signs an off-chain Ed25519 metadata voucher with 0 SOL gas. Minting executes atomically when a buyer purchases on Mint Market.'
+                  : 'Mints a live Metaplex Core NFT directly into your connected wallet right now. Standard Solana rent and Helius priority fees apply.'}
+              </p>
+            </div>
+
             <div className="flex items-center justify-between text-xs font-heading">
-              <span className="text-[#4B4039]">Initial 10-Unit Reserve</span>
+              <span className="text-[#4B4039]">
+                {config.publishMode === 'lazy-list'
+                  ? 'Initial 10-Unit Reserve'
+                  : 'Estimated Network + Rent'}
+              </span>
               <span className="font-bold text-[#1F1916] tabular-nums">
-                ${estimate.totalReserveUsd.toFixed(2)}
+                {config.publishMode === 'lazy-list'
+                  ? formatSol(estimate.totalReserveSol, 3)
+                  : '~0.0038 SOL'}
               </span>
             </div>
 
             <button
               type="button"
-              onClick={handleMintSubmit}
-              className="relative overflow-hidden w-full py-3 px-5 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs sm:text-[13px] font-semibold inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg hover:brightness-105 transition-all"
+              disabled={submitting}
+              onClick={() => void handlePublishSubmit()}
+              data-testid="mint-machine-submit"
+              className="relative overflow-hidden w-full py-3 px-5 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs sm:text-[13px] font-semibold inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg hover:brightness-105 transition-all disabled:opacity-60"
             >
               <md-ripple></md-ripple>
               <SparklesFillIcon size={15} />
-              <span>Mint Edition to Market</span>
+              <span>
+                {!wallet.connected
+                  ? 'Connect Wallet to Continue'
+                  : submitting
+                    ? 'Processing...'
+                    : config.publishMode === 'lazy-list'
+                      ? 'Sign & List Voucher to Market'
+                      : 'Self Mint NFT to Wallet'}
+              </span>
             </button>
+
+            {liveStageMsg && submitting && (
+              <p className="font-body text-xs text-[#1F1916]">{liveStageMsg}</p>
+            )}
+
+            {actionError && (
+              <div
+                role="alert"
+                className="rounded-xl px-4 py-3 border border-[#D81B80]/40 bg-[#D81B80]/10 font-body text-xs text-[#1F1916]"
+              >
+                {actionError}
+              </div>
+            )}
 
             {mintConfirmation && (
               <div
@@ -338,9 +615,31 @@ export function MintMachineView({
                   <span className="text-[#D81B80]">
                     <CheckIcon size={14} />
                   </span>
-                  <span>{mintConfirmation}</span>
+                  <span>{mintConfirmation.message}</span>
                 </div>
-                <div className="flex items-center gap-3 font-heading text-xs">
+                <div className="flex flex-wrap items-center gap-3 font-heading text-xs">
+                  {mintConfirmation.txSignature && (
+                    <a
+                      href={getSolanaExplorerTxUrl(mintConfirmation.txSignature)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-[#D81B80] font-semibold hover:underline"
+                    >
+                      <span>Explorer Tx</span>
+                      <LinkExternalIcon size={12} />
+                    </a>
+                  )}
+                  {mintConfirmation.assetAddress && (
+                    <a
+                      href={getSolanaExplorerAddressUrl(mintConfirmation.assetAddress)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-[#1F1916] font-semibold hover:underline"
+                    >
+                      <span>Core Asset</span>
+                      <LinkExternalIcon size={12} />
+                    </a>
+                  )}
                   <button
                     type="button"
                     onClick={() => onNavigate('mint-market')}

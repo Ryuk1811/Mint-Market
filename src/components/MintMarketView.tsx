@@ -2,17 +2,26 @@ import { useEffect, useMemo, useState } from 'react';
 import { Item, Picker, SearchField, Slider } from '@adobe/react-spectrum';
 import { SlidersIcon } from '@primer/octicons-react';
 import type {
+  AtomicEventEntry,
   EditionSeries,
   MarketplaceEdition,
   MaterialFinish,
 } from '../types/marketplace';
-import { filterAndSortListings, type FilterCriteria } from '../utils/marketplaceLogic';
+import {
+  filterAndSortListings,
+  formatSol,
+  type FilterCriteria,
+} from '../utils/marketplaceLogic';
+import { AtomicEventsPanel } from './AtomicEventsPanel';
+import { ScopedWalletBar } from './ScopedWalletBar';
 
 interface MintMarketViewProps {
   editions: readonly MarketplaceEdition[];
   ownedIds: ReadonlySet<string>;
+  atomicEvents: readonly AtomicEventEntry[];
   onInspectEdition: (edition: MarketplaceEdition) => void;
-  onAcquireEdition: (edition: MarketplaceEdition) => void;
+  onRequestAtomicBuy: (edition: MarketplaceEdition) => void;
+  onAtomicEvent: (event: AtomicEventEntry) => void;
 }
 
 const SERIES_OPTIONS: Array<EditionSeries | 'All'> = [
@@ -34,15 +43,18 @@ const FINISH_OPTIONS: Array<MaterialFinish | 'All'> = [
 export function MintMarketView({
   editions,
   ownedIds,
+  atomicEvents,
   onInspectEdition,
-  onAcquireEdition,
+  onRequestAtomicBuy,
+  onAtomicEvent,
 }: MintMarketViewProps) {
   const [query, setQuery] = useState('');
   const [series, setSeries] = useState<EditionSeries | 'All'>('All');
   const [finish, setFinish] = useState<MaterialFinish | 'All'>('All');
-  const [maxPrice, setMaxPrice] = useState(600);
+  const [maxPriceSol, setMaxPriceSol] = useState(6);
   const [sortBy, setSortBy] = useState<FilterCriteria['sortBy']>('featured');
   const [filtersExpanded, setFiltersExpanded] = useState(false);
+  const [eventsOpen, setEventsOpen] = useState(false);
   const [activeCardId, setActiveCardId] = useState<string | null>(null);
 
   const filteredEditions = useMemo(
@@ -51,10 +63,10 @@ export function MintMarketView({
         query,
         series,
         finish,
-        maxPrice,
+        maxPriceSol,
         sortBy,
       }),
-    [editions, query, series, finish, maxPrice, sortBy]
+    [editions, query, series, finish, maxPriceSol, sortBy]
   );
 
   // Spacebar Quick Look trigger on focused/hovered card
@@ -81,13 +93,29 @@ export function MintMarketView({
     setQuery('');
     setSeries('All');
     setFinish('All');
-    setMaxPrice(600);
+    setMaxPriceSol(6);
     setSortBy('featured');
   };
 
   return (
     <div className="max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-20 space-y-5">
-      {/* Elevated Command Search & Filters Dock (Option B, frosted Silky Beige/Mint) */}
+      {/* Scoped Solana Mainnet Wallet Connection & Atomic Event Trigger */}
+      <ScopedWalletBar
+        scopeLabel="Mint Market"
+        eventsCount={atomicEvents.length}
+        eventsOpen={eventsOpen}
+        onToggleEvents={() => setEventsOpen((prev) => !prev)}
+        onAtomicEvent={onAtomicEvent}
+      />
+
+      {eventsOpen && (
+        <AtomicEventsPanel
+          events={atomicEvents}
+          title="Mint Market Atomic Events"
+        />
+      )}
+
+      {/* Command Search & SOL Filters Dock */}
       <div className="mm-glass-card rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
           <div className="flex-1">
@@ -172,20 +200,20 @@ export function MintMarketView({
                 width="100%"
               >
                 <Item key="featured">Curated Featured</Item>
-                <Item key="price-asc">Price: Low to High</Item>
-                <Item key="price-desc">Price: High to Low</Item>
+                <Item key="price-asc">Price: Low to High (SOL)</Item>
+                <Item key="price-desc">Price: High to Low (SOL)</Item>
                 <Item key="resonance-desc">Resonance: Highest</Item>
               </Picker>
 
               <div className="flex items-end gap-3">
                 <div className="flex-1">
                   <Slider
-                    label="Max Price ($)"
-                    minValue={100}
-                    maxValue={600}
-                    step={25}
-                    value={maxPrice}
-                    onChange={setMaxPrice}
+                    label="Max Price (SOL)"
+                    minValue={0.25}
+                    maxValue={6}
+                    step={0.25}
+                    value={maxPriceSol}
+                    onChange={setMaxPriceSol}
                     width="100%"
                   />
                 </div>
@@ -217,10 +245,12 @@ export function MintMarketView({
           </button>
         </div>
       ) : (
-        /* 5-Column Responsive Discovery Deck (Option B Multi-Layer Volume) */
+        /* 5-Column Responsive Discovery Deck */
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4 sm:gap-5">
           {filteredEditions.map((edition) => {
             const isOwned = ownedIds.has(edition.id);
+            const isMinted = edition.status === 'minted';
+            const hasLiveVoucher = Boolean(edition.voucher && edition.creatorSignatureBase58);
             return (
               <article
                 key={edition.id}
@@ -266,26 +296,34 @@ export function MintMarketView({
                       </span>
                     </div>
                     <span className="font-heading text-sm font-bold text-[#1F1916] tabular-nums shrink-0">
-                      ${edition.priceUsd.toFixed(2)}
+                      {formatSol(edition.priceSol, 2)}
                     </span>
                   </div>
 
                   <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#1F1916]/10">
                     <span className="font-heading text-[11px] text-[#6C5E54] truncate">
-                      {edition.finish}
+                      {hasLiveVoucher ? 'Lazy Voucher' : edition.finish}
                     </span>
                     <button
                       type="button"
                       onClick={() =>
-                        isOwned ? onInspectEdition(edition) : onAcquireEdition(edition)
+                        isOwned || isMinted
+                          ? onInspectEdition(edition)
+                          : onRequestAtomicBuy(edition)
                       }
                       className={`font-heading text-[11px] font-semibold cursor-pointer shrink-0 ${
-                        isOwned
+                        isOwned || isMinted
                           ? 'text-[#1F1916]'
                           : 'text-[#D81B80] hover:underline'
                       }`}
                     >
-                      {isOwned ? 'Held ✓' : 'Acquire'}
+                      {isOwned
+                        ? 'Held ✓'
+                        : isMinted
+                          ? 'Minted'
+                          : hasLiveVoucher
+                            ? 'Buy & Mint'
+                            : 'Acquire'}
                     </button>
                   </div>
                 </div>

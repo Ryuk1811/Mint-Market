@@ -1,27 +1,310 @@
-import { useMemo, type ReactNode } from 'react';
-import { ConnectionProvider, WalletProvider } from '@solana/wallet-adapter-react';
-import { WalletModalProvider } from '@solana/wallet-adapter-react-ui';
-import '@solana/wallet-adapter-react-ui/styles.css';
-import { getClientMainnetRpcUrl } from '../lib/solanaConfig';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+import {
+  ConnectionProvider,
+  useConnection,
+  useWallet,
+  WalletProvider,
+} from '@solana/wallet-adapter-react';
+import bs58 from 'bs58';
+import { linkVerifiedWalletToUser } from '../lib/firestoreLedger';
+import {
+  buildRpcStatusFromCustomUrl,
+  fetchWalletCoreAssets,
+  fetchWalletSolBalance,
+  probeHeliusProxy,
+  type RpcStatusInfo,
+} from '../lib/heliusClient';
+import { buildSiwsStatement, verifyWalletMessageSignature } from '../lib/lazyMintVoucher';
+import { DEFAULT_MAINNET_RPC_URL } from '../lib/solanaConfig';
+import type { AtomicEventEntry, WalletCoreAsset } from '../types/marketplace';
+import { WalletConnectModal } from './WalletConnectModal';
+
+interface SolanaSessionContextValue {
+  rpcStatus: RpcStatusInfo;
+  solBalance: number | null;
+  balanceLoading: boolean;
+  coreAssets: WalletCoreAsset[];
+  assetsLoading: boolean;
+  dasSupported: boolean;
+  siwsVerifiedAddress: string | null;
+  siwsVerifying: boolean;
+  walletModalOpen: boolean;
+  setWalletModalOpen: (open: boolean) => void;
+  setCustomHeliusRpc: (url: string) => void;
+  resetHeliusRpc: () => Promise<void>;
+  refreshWalletData: () => Promise<void>;
+  verifyWalletOwnership: (
+    onAtomicEvent?: (event: AtomicEventEntry) => void
+  ) => Promise<boolean>;
+}
+
+const SolanaSessionContext = createContext<SolanaSessionContextValue | null>(null);
+
+export function useSolanaSession(): SolanaSessionContextValue {
+  const ctx = useContext(SolanaSessionContext);
+  if (!ctx) {
+    throw new Error('useSolanaSession must be used inside SolanaWalletProvider.');
+  }
+  return ctx;
+}
+
+interface SessionBridgeProps {
+  rpcStatus: RpcStatusInfo;
+  onSetCustomRpc: (url: string) => void;
+  onResetRpc: () => Promise<void>;
+  children: ReactNode;
+}
+
+function SolanaSessionBridge({
+  rpcStatus,
+  onSetCustomRpc,
+  onResetRpc,
+  children,
+}: SessionBridgeProps) {
+  const { connection } = useConnection();
+  const { publicKey, connected, wallet, signMessage } = useWallet();
+
+  const [solBalance, setSolBalance] = useState<number | null>(null);
+  const [balanceLoading, setBalanceLoading] = useState(false);
+  const [coreAssets, setCoreAssets] = useState<WalletCoreAsset[]>([]);
+  const [assetsLoading, setAssetsLoading] = useState(false);
+  const [dasSupported, setDasSupported] = useState(false);
+  const [siwsVerifiedAddress, setSiwsVerifiedAddress] = useState<string | null>(null);
+  const [siwsVerifying, setSiwsVerifying] = useState(false);
+  const [walletModalOpen, setWalletModalOpen] = useState(false);
+
+  const refreshWalletData = useCallback(async () => {
+    if (!publicKey || !connected) {
+      setSolBalance(null);
+      setCoreAssets([]);
+      return;
+    }
+
+    const address = publicKey.toBase58();
+    setBalanceLoading(true);
+    setAssetsLoading(true);
+
+    try {
+      const [bal, dasRes] = await Promise.all([
+        fetchWalletSolBalance(connection, publicKey).catch(() => null),
+        fetchWalletCoreAssets(rpcStatus.endpoint, address),
+      ]);
+      setSolBalance(bal);
+      setCoreAssets(dasRes.assets);
+      setDasSupported(dasRes.dasSupported);
+    } finally {
+      setBalanceLoading(false);
+      setAssetsLoading(false);
+    }
+  }, [connection, connected, publicKey, rpcStatus.endpoint]);
+
+  useEffect(() => {
+    if (!connected || !publicKey) {
+      setSolBalance(null);
+      setCoreAssets([]);
+      setSiwsVerifiedAddress(null);
+      return;
+    }
+    void refreshWalletData();
+  }, [connected, publicKey, refreshWalletData]);
+
+  const verifyWalletOwnership = useCallback(
+    async (onAtomicEvent?: (event: AtomicEventEntry) => void): Promise<boolean> => {
+      if (!publicKey) {
+        throw new Error('Connect a Solana Mainnet wallet first.');
+      }
+
+      setSiwsVerifying(true);
+      const address = publicKey.toBase58();
+      const eventId = `ev-siws-${Date.now()}`;
+      const emit = (
+        stage: AtomicEventEntry['stage'],
+        detail: string
+      ) => {
+        onAtomicEvent?.({
+          id: eventId,
+          kind: 'SIWS_VERIFY',
+          stage,
+          editionTitle: 'Wallet Ownership (SIWS)',
+          editionCode: 'SIWS-V1',
+          amountSol: 0,
+          lamports: 0,
+          walletAddress: address,
+          detail,
+          timestampIso: new Date().toISOString(),
+          timestampLabel: 'Just now',
+        });
+      };
+
+      try {
+        emit('preparing', 'Constructing domain-bound SIWS challenge...');
+        const nonceBytes = new Uint8Array(12);
+        crypto.getRandomValues(nonceBytes);
+        const nonce = bs58.encode(nonceBytes);
+        const domain =
+          typeof window !== 'undefined' ? window.location.host : 'mintmarket.pages.dev';
+
+        const adapterWithFeatures = wallet?.adapter as unknown as {
+          features?: Record<string, unknown>;
+          signIn?: (input: Record<string, unknown>) => Promise<{
+            signedMessage: Uint8Array;
+            signature: Uint8Array;
+          }>;
+        };
+
+        let verified = false;
+        let sigBase58 = '';
+
+        emit('signing', 'Awaiting cryptographic wallet signature...');
+
+        if (
+          adapterWithFeatures?.features &&
+          'solana:signIn' in adapterWithFeatures.features &&
+          typeof adapterWithFeatures.signIn === 'function'
+        ) {
+          const out = await adapterWithFeatures.signIn({
+            domain,
+            address,
+            statement: 'Authenticate as a Mint Market collector/creator on Solana Mainnet-Beta.',
+            uri: typeof window !== 'undefined' ? window.location.origin : 'https://mintmarket.pages.dev',
+            version: '1',
+            chainId: 'mainnet',
+            nonce,
+          });
+          sigBase58 = bs58.encode(out.signature);
+          const msgText = new TextDecoder().decode(out.signedMessage);
+          verified = await verifyWalletMessageSignature(address, msgText, sigBase58);
+        } else if (signMessage) {
+          const statement = buildSiwsStatement({ domain, address, nonce });
+          const rawSig = await signMessage(new TextEncoder().encode(statement));
+          sigBase58 = bs58.encode(rawSig);
+          verified = await verifyWalletMessageSignature(address, statement, sigBase58);
+        } else {
+          throw new Error('Connected wallet does not support SIWS or message signing.');
+        }
+
+        if (!verified) {
+          emit('rolled_back', 'SIWS signature verification failed.');
+          return false;
+        }
+
+        setSiwsVerifiedAddress(address);
+        await linkVerifiedWalletToUser(address, sigBase58);
+        emit('committed', 'Wallet address cryptographically verified via SIWS.');
+        return true;
+      } catch (err) {
+        emit(
+          'rolled_back',
+          err instanceof Error ? err.message : 'SIWS verification cancelled.'
+        );
+        throw err;
+      } finally {
+        setSiwsVerifying(false);
+      }
+    },
+    [publicKey, signMessage, wallet]
+  );
+
+  const value = useMemo<SolanaSessionContextValue>(
+    () => ({
+      rpcStatus,
+      solBalance,
+      balanceLoading,
+      coreAssets,
+      assetsLoading,
+      dasSupported,
+      siwsVerifiedAddress,
+      siwsVerifying,
+      walletModalOpen,
+      setWalletModalOpen,
+      setCustomHeliusRpc: onSetCustomRpc,
+      resetHeliusRpc: onResetRpc,
+      refreshWalletData,
+      verifyWalletOwnership,
+    }),
+    [
+      rpcStatus,
+      solBalance,
+      balanceLoading,
+      coreAssets,
+      assetsLoading,
+      dasSupported,
+      siwsVerifiedAddress,
+      siwsVerifying,
+      walletModalOpen,
+      onSetCustomRpc,
+      onResetRpc,
+      refreshWalletData,
+      verifyWalletOwnership,
+    ]
+  );
+
+  return (
+    <SolanaSessionContext.Provider value={value}>
+      {children}
+      <WalletConnectModal
+        open={walletModalOpen}
+        onClose={() => setWalletModalOpen(false)}
+      />
+    </SolanaSessionContext.Provider>
+  );
+}
 
 interface SolanaWalletProviderProps {
   children: ReactNode;
 }
 
 /**
- * Initializes live Solana Mainnet-Beta RPC and Wallet Standard auto-discovery
- * (Phantom, Solflare, Backpack, Ledger, etc.) across the entire application.
+ * Initializes live Solana Mainnet-Beta RPC (Helius Proxy / Direct) and
+ * Wallet Standard auto-discovery across the application, using custom frosted UI.
  */
 export function SolanaWalletProvider({ children }: SolanaWalletProviderProps) {
-  const endpoint = useMemo(() => getClientMainnetRpcUrl(), []);
+  const [rpcStatus, setRpcStatus] = useState<RpcStatusInfo>({
+    endpoint: DEFAULT_MAINNET_RPC_URL,
+    mode: 'mainnet-fallback',
+    label: 'Public Mainnet-Beta RPC',
+    heliusActive: false,
+  });
 
-  // Empty array relies on Wallet Standard auto-discovery cleanly with zero legacy wallet bloat.
+  useEffect(() => {
+    let active = true;
+    void probeHeliusProxy().then((detected) => {
+      if (active) setRpcStatus(detected);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSetCustomRpc = useCallback((url: string) => {
+    setRpcStatus(buildRpcStatusFromCustomUrl(url));
+  }, []);
+
+  const handleResetRpc = useCallback(async () => {
+    const detected = await probeHeliusProxy();
+    setRpcStatus(detected);
+  }, []);
+
   const wallets = useMemo(() => [], []);
 
   return (
-    <ConnectionProvider endpoint={endpoint} config={{ commitment: 'confirmed' }}>
+    <ConnectionProvider endpoint={rpcStatus.endpoint} config={{ commitment: 'confirmed' }}>
       <WalletProvider wallets={wallets} autoConnect>
-        <WalletModalProvider>{children}</WalletModalProvider>
+        <SolanaSessionBridge
+          rpcStatus={rpcStatus}
+          onSetCustomRpc={handleSetCustomRpc}
+          onResetRpc={handleResetRpc}
+        >
+          {children}
+        </SolanaSessionBridge>
       </WalletProvider>
     </ConnectionProvider>
   );
