@@ -90,6 +90,18 @@ export default {
     }
 
     // Static Assets fallback (index.html, JS, CSS, images, etc.)
-    return env.ASSETS.fetch(request);
+    if (env.ASSETS && typeof env.ASSETS.fetch === 'function') {
+      const response = await env.ASSETS.fetch(request);
+      if (response.status === 404 && request.method === 'GET' && !url.pathname.includes('.')) {
+        const indexRequest = new Request(new URL('/', request.url), request);
+        return await env.ASSETS.fetch(indexRequest);
+      }
+      return response;
+    }
+
+    return new Response(
+      'Static asset binding (env.ASSETS) is unconfigured. Please ensure [assets] is defined in wrangler.toml.',
+      { status: 500, headers: { 'Content-Type': 'text/plain' } }
+    );
   },
 };
