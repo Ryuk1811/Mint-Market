@@ -7,6 +7,8 @@
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
     "preview": "vite preview",
+    "deploy": "bun run build && bunx wrangler deploy",
+    "worker:dev": "bun run build && bunx wrangler dev",
     "pages:build": "bun run build",
     "pages:dev": "bunx wrangler pages dev dist --port=8788",
     "pages:deploy": "bun run build && bunx wrangler pages deploy dist --project-name=mint-market",
