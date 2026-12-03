@@ -1,0 +1,10 @@
+# Bun runtime and package manager configuration for Mint Market (Cloudflare Pages)
+[install]
+exact = false
+peer = true
+
+[install.lockfile]
+save = true
+
+[run]
+bun = true

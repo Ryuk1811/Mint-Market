@@ -1,0 +1,14 @@
+name = "mint-market"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+pages_build_output_dir = "dist"
+
+[vars]
+APP_NAME = "Mint Market"
+R2_BUCKET_NAME = "mint-market-assets"
+
+# Optional native R2 bucket binding for Cloudflare Pages Functions.
+# Uncomment once your R2 bucket is created in the Cloudflare dashboard:
+# [[r2_buckets]]
+# binding = "MINT_MARKET_R2"
+# bucket_name = "mint-market-assets"

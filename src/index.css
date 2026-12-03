@@ -1,0 +1,370 @@
+@import "tailwindcss";
+@import "@primer/primitives/dist/css/functional/themes/light.css";
+@import "katex/dist/katex.min.css";
+
+/* ============================================================================
+ * MINT MARKET — STRICT 3-COLOR LIGHT-MODE FROSTED GLASS DESIGN TOKENS
+ * Base Palette:
+ *   - Silky Beige:      #E8D8C3
+ *   - Mint Green:       #98E2C6
+ *   - Radiant Magenta:  #D81B80
+ * Indispensable Readability Ink: deep warm espresso derived for high-contrast
+ * legibility across frosted Silky Beige & Mint Green surfaces.
+ * Geometry: Square/rectangular with rounded corners (zero circular pills).
+ * Fonts:
+ *   - Headings & Data: Menlo
+ *   - Content & Prose: Poppins
+ * ============================================================================ */
+
+:root {
+  --mm-beige: #E8D8C3;
+  --mm-mint: #98E2C6;
+  --mm-magenta: #D81B80;
+
+  /* Readability-first dark inks tuned to harmonize with #E8D8C3 & #98E2C6 */
+  --mm-ink-primary: #1F1916;
+  --mm-ink-secondary: #4B4039;
+  --mm-ink-muted: #6C5E54;
+  --mm-ink-on-magenta: #FFF9FB;
+
+  /* Fonts */
+  --mm-font-heading: 'Menlo', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --mm-font-body: 'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+
+  /* Google Material Web token overrides — frosted Silky Beige & Mint, rectangular radii */
+  --md-sys-color-primary: #D81B80;
+  --md-sys-color-on-primary: #FFF9FB;
+  --md-sys-color-secondary: #98E2C6;
+  --md-sys-color-on-secondary: #1F1916;
+  --md-sys-color-secondary-container: rgba(152, 226, 198, 0.38);
+  --md-sys-color-on-secondary-container: #1F1916;
+  --md-sys-color-surface: rgba(232, 216, 195, 0.72);
+  --md-sys-color-surface-container-low: rgba(232, 216, 195, 0.56);
+  --md-sys-color-surface-container: rgba(232, 216, 195, 0.66);
+  --md-sys-color-surface-container-high: rgba(232, 216, 195, 0.82);
+  --md-sys-color-on-surface: #1F1916;
+  --md-sys-color-on-surface-variant: #4B4039;
+  --md-sys-color-outline: rgba(31, 25, 22, 0.16);
+  --md-sys-color-outline-variant: rgba(31, 25, 22, 0.1);
+  --md-ref-typeface-brand: 'Menlo', monospace;
+  --md-ref-typeface-plain: 'Poppins', sans-serif;
+  --md-shape-corner-full: 12px;
+
+  /* Porsche Design System high-contrast ink tokens */
+  --p-color-contrast-high: #1F1916;
+  --p-color-contrast-medium: #4B4039;
+  --p-color-primary: #1F1916;
+  --p-font-family: 'Poppins', sans-serif;
+
+  /* Primer & Spectrum palette harmony */
+  --fgColor-accent: #D81B80;
+  --fgColor-link: #D81B80;
+  --bgColor-accent-emphasis: #D81B80;
+  --bgColor-success-emphasis: #1F1916;
+
+  /* Adobe Spectrum frosted beige/mint overrides (eliminates stark white menus/inputs) */
+  --spectrum-global-color-gray-50: rgba(232, 216, 195, 0.54);
+  --spectrum-global-color-gray-75: rgba(232, 216, 195, 0.68);
+  --spectrum-global-color-gray-100: rgba(152, 226, 198, 0.32);
+  --spectrum-global-color-gray-200: rgba(232, 216, 195, 0.82);
+  --spectrum-alias-background-color-default: rgba(232, 216, 195, 0.58);
+  --spectrum-alias-background-color-quickactions: rgba(232, 216, 195, 0.72);
+  --spectrum-alias-border-radius-regular: 12px;
+  --spectrum-alias-border-radius-medium: 14px;
+  --spectrum-alias-border-radius-large: 16px;
+  --spectrum-textfield-background-color: rgba(232, 216, 195, 0.42);
+  --spectrum-textfield-background-color-down: rgba(152, 226, 198, 0.25);
+  --spectrum-textfield-border-color: rgba(31, 25, 22, 0.16);
+  --spectrum-textfield-border-color-hover: rgba(31, 25, 22, 0.28);
+  --spectrum-textfield-border-color-key-focus: #D81B80;
+  --spectrum-textfield-border-radius: 12px;
+  --spectrum-popover-background-color: rgba(232, 216, 195, 0.92);
+  --spectrum-popover-border-color: rgba(31, 25, 22, 0.16);
+  --spectrum-popover-border-radius: 14px;
+  --spectrum-actionbutton-background-color: rgba(152, 226, 198, 0.32);
+  --spectrum-actionbutton-background-color-hover: rgba(152, 226, 198, 0.55);
+  --spectrum-actionbutton-border-radius: 12px;
+
+  color-scheme: light;
+}
+
+@layer base {
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    background-color: #E8D8C3;
+    color: var(--mm-ink-primary);
+    font-family: var(--mm-font-body);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4, h5, h6,
+  .font-heading {
+    font-family: var(--mm-font-heading);
+    letter-spacing: -0.02em;
+  }
+
+  .font-body {
+    font-family: var(--mm-font-body);
+  }
+}
+
+/* ============================================================================
+ * SOFT SCULPTED GLASSMORPHISM (AIRY & WEIGHTLESS, ROUNDED RECTANGULAR GEOMETRY)
+ * Layered Silky Beige frosted canvas + ambient Mint Green glow pockets +
+ * fine tactile grain surface texture. Zero stark white panels.
+ * ============================================================================ */
+
+.mm-canvas-backdrop {
+  position: relative;
+  min-height: 100vh;
+  background-color: #E8D8C3;
+  background-image:
+    radial-gradient(ellipse 68% 54% at 14% 12%, rgba(152, 226, 198, 0.44) 0%, rgba(152, 226, 198, 0.09) 55%, transparent 78%),
+    radial-gradient(ellipse 56% 48% at 86% 18%, rgba(216, 27, 128, 0.10) 0%, rgba(232, 216, 195, 0.04) 55%, transparent 78%),
+    radial-gradient(ellipse 64% 58% at 76% 78%, rgba(152, 226, 198, 0.36) 0%, transparent 72%),
+    radial-gradient(ellipse 60% 50% at 18% 82%, rgba(232, 216, 195, 0.55) 0%, transparent 70%),
+    linear-gradient(155deg, #EFE2D0 0%, #E8D8C3 48%, #DFCBB2 100%);
+  background-attachment: fixed;
+}
+
+.mm-canvas-backdrop::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.36;
+  background-image:
+    radial-gradient(rgba(31, 25, 22, 0.13) 0.75px, transparent 0.75px),
+    url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.09'/%3E%3C/svg%3E");
+  background-size: 22px 22px, 180px 180px;
+}
+
+/* Frosted Silky Beige + Mint Glass Shells (zero bright white surfaces) */
+.mm-glass-nav {
+  background: linear-gradient(
+    180deg,
+    rgba(241, 229, 213, 0.78) 0%,
+    rgba(232, 216, 195, 0.66) 72%,
+    rgba(152, 226, 198, 0.22) 100%
+  );
+  backdrop-filter: blur(26px) saturate(140%);
+  -webkit-backdrop-filter: blur(26px) saturate(140%);
+  border: 1px solid rgba(255, 248, 238, 0.58);
+  box-shadow:
+    0 14px 36px -12px rgba(79, 59, 41, 0.16),
+    0 2px 8px -2px rgba(79, 59, 41, 0.06),
+    inset 0 1px 0 rgba(255, 248, 238, 0.72);
+}
+
+.mm-glass-card {
+  background: linear-gradient(
+    145deg,
+    rgba(240, 228, 212, 0.72) 0%,
+    rgba(232, 216, 195, 0.54) 62%,
+    rgba(152, 226, 198, 0.20) 100%
+  );
+  backdrop-filter: blur(24px) saturate(135%);
+  -webkit-backdrop-filter: blur(24px) saturate(135%);
+  border: 1px solid rgba(255, 248, 238, 0.56);
+  box-shadow:
+    0 20px 44px -18px rgba(74, 54, 36, 0.18),
+    0 4px 14px -4px rgba(74, 54, 36, 0.06),
+    inset 0 1px 1px rgba(255, 248, 238, 0.68);
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
+              box-shadow 200ms cubic-bezier(0.16, 1, 0.3, 1),
+              border-color 200ms ease;
+}
+
+.mm-glass-card-interactive:hover {
+  transform: translateY(-3px);
+  border-color: rgba(152, 226, 198, 0.85);
+  box-shadow:
+    0 26px 52px -18px rgba(74, 54, 36, 0.22),
+    0 0 0 1px rgba(152, 226, 198, 0.45),
+    inset 0 1px 1px rgba(255, 248, 238, 0.8);
+}
+
+.mm-glass-mint {
+  background: linear-gradient(
+    145deg,
+    rgba(152, 226, 198, 0.42) 0%,
+    rgba(232, 216, 195, 0.56) 100%
+  );
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  border: 1px solid rgba(255, 248, 238, 0.58);
+  box-shadow:
+    0 16px 36px -14px rgba(42, 84, 68, 0.14),
+    inset 0 1px 0 rgba(255, 248, 238, 0.68);
+}
+
+.mm-glass-well {
+  background: linear-gradient(
+    160deg,
+    rgba(222, 204, 181, 0.48) 0%,
+    rgba(152, 226, 198, 0.20) 100%
+  );
+  border: 1px solid rgba(255, 248, 238, 0.42);
+  box-shadow:
+    inset 0 2px 8px rgba(74, 54, 36, 0.08),
+    inset 0 -1px 0 rgba(255, 248, 238, 0.45);
+}
+
+/* Natural frosted controls — replacing stark white Spectrum inputs, pickers, action buttons & dropdown menus */
+.spectrum-transparent-provider [class*="spectrum-Textfield-input"],
+.spectrum-transparent-provider [class*="spectrum-InputGroup-input"],
+.spectrum-transparent-provider [class*="spectrum-Dropdown-trigger"],
+.spectrum-transparent-provider [class*="spectrum-Picker"] button,
+.spectrum-transparent-provider [class*="spectrum-Stepper"] input,
+.spectrum-transparent-provider [class*="spectrum-Stepper"] button {
+  background-color: rgba(232, 216, 195, 0.44) !important;
+  backdrop-filter: blur(14px) !important;
+  border-color: rgba(31, 25, 22, 0.16) !important;
+  border-radius: 12px !important;
+  color: #1F1916 !important;
+  font-family: var(--mm-font-body) !important;
+}
+
+.spectrum-transparent-provider [class*="spectrum-ActionButton"] {
+  background-color: rgba(152, 226, 198, 0.36) !important;
+  backdrop-filter: blur(14px) !important;
+  border-color: rgba(255, 248, 238, 0.62) !important;
+  border-radius: 12px !important;
+  color: #1F1916 !important;
+}
+
+.spectrum-transparent-provider [class*="spectrum-ActionButton"]:hover {
+  background-color: rgba(152, 226, 198, 0.58) !important;
+}
+
+/* Spectrum portal popovers & item menus rendered into body */
+[class*="spectrum-Popover"],
+[class*="spectrum-Tray"],
+[class*="spectrum-Menu"] {
+  background: linear-gradient(
+    160deg,
+    rgba(241, 229, 213, 0.94) 0%,
+    rgba(232, 216, 195, 0.92) 65%,
+    rgba(152, 226, 198, 0.38) 100%
+  ) !important;
+  backdrop-filter: blur(24px) !important;
+  border: 1px solid rgba(255, 248, 238, 0.68) !important;
+  border-radius: 14px !important;
+  color: #1F1916 !important;
+}
+
+[class*="spectrum-Menu-item"]:hover,
+[class*="spectrum-Menu-item"][aria-selected="true"] {
+  background-color: rgba(152, 226, 198, 0.48) !important;
+  border-radius: 10px !important;
+}
+
+/* Spectrum Slider handle: rounded square instead of circular dot */
+[class*="spectrum-Slider-handle"] {
+  border-radius: 6px !important;
+  background-color: #E8D8C3 !important;
+  border-color: #D81B80 !important;
+}
+
+/* Porsche Design System readable typography & rounded-rectangular secondary button */
+p-text {
+  font-family: var(--mm-font-body);
+  color: #2A221D;
+  display: block;
+}
+
+p-heading {
+  font-family: var(--mm-font-heading);
+  color: #1F1916;
+  display: block;
+}
+
+p-button[variant="secondary"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.65rem 1.35rem;
+  border-radius: 12px;
+  background: linear-gradient(145deg, rgba(232, 216, 195, 0.62), rgba(152, 226, 198, 0.28));
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(31, 25, 22, 0.16);
+  color: #1F1916;
+  font-family: var(--mm-font-heading);
+  font-size: 0.75rem;
+  font-weight: 600;
+  box-shadow: 0 6px 16px -6px rgba(74, 54, 36, 0.14);
+  transition: transform 150ms ease, background-color 150ms ease;
+}
+
+p-button[variant="secondary"]:hover {
+  background: linear-gradient(145deg, rgba(152, 226, 198, 0.45), rgba(232, 216, 195, 0.72));
+  transform: translateY(-1px);
+}
+
+p-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.7rem;
+  border-radius: 10px;
+  background: rgba(152, 226, 198, 0.48);
+  border: 1px solid rgba(255, 248, 238, 0.65);
+  color: #1F1916;
+  font-family: var(--mm-font-heading);
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+p-divider {
+  font-family: var(--mm-font-body);
+}
+
+/* KaTeX typography harmony on frosted light surfaces */
+.katex-display {
+  margin: 1.25rem 0;
+  padding: 1.1rem 1.4rem;
+  border-radius: 16px;
+  background: linear-gradient(145deg, rgba(152, 226, 198, 0.26), rgba(232, 216, 195, 0.58));
+  border: 1px solid rgba(255, 248, 238, 0.62);
+  box-shadow: inset 0 1px 0 rgba(255, 248, 238, 0.72);
+  overflow-x: auto;
+  color: #1F1916;
+}
+
+.katex {
+  font-size: 1.04em;
+  color: #1F1916;
+}
+
+.mm-shelf-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(216, 27, 128, 0.35) transparent;
+}
+
+.mm-shelf-scroll::-webkit-scrollbar {
+  height: 6px;
+}
+
+.mm-shelf-scroll::-webkit-scrollbar-thumb {
+  background: rgba(216, 27, 128, 0.35);
+  border-radius: 6px;
+}
+
+.spectrum-transparent-provider {
+  background: transparent !important;
+  color: var(--mm-ink-primary) !important;
+  font-family: var(--mm-font-body) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mm-glass-card,
+  .mm-glass-card-interactive:hover {
+    transition: none;
+    transform: none;
+  }
+}

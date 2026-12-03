@@ -1,0 +1,8 @@
+{
+  "name": "Mint Market",
+  "description": "An airy, frosted-glass collector marketplace, studio minting machine, and documentation canvas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
