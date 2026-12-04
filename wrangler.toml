@@ -1,7 +1,6 @@
 name = "mintmarket"
 compatibility_date = "2026-12-01"
 compatibility_flags = ["nodejs_compat"]
-main = "dist/server.js"
 pages_build_output_dir = "dist"
 
 [vars]
