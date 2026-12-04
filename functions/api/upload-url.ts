@@ -3,11 +3,12 @@ import { AwsClient } from 'aws4fetch';
 import bs58 from 'bs58';
 import { z } from 'zod';
 import type { Env } from './health';
+import { MAX_MEDIA_BYTES } from '../../src/lib/mediaBinary';
 
 const ALLOWED_MIME_TYPES = new Set([
   'image/png',
   'image/jpeg',
-  'image/webp',
+  'image/svg+xml',
   'application/json',
 ]);
 
@@ -19,7 +20,8 @@ const UploadRequestSchema = z.object({
     .min(1)
     .max(80)
     .regex(/^[a-zA-Z0-9._-]+$/, 'Filename may only contain safe alphanumeric characters'),
-  contentType: z.string().refine((t) => ALLOWED_MIME_TYPES.has(t), 'Unsupported content type'),
+  contentType: z.string().refine((t) => ALLOWED_MIME_TYPES.has(t), 'Only PNG, JPG, SVG, or JSON allowed'),
+  byteSize: z.number().int().positive().max(MAX_MEDIA_BYTES, 'Max media size is 2 MB').optional(),
   authMessage: z.string().min(16).max(512),
   authSignatureBase58: z.string().min(64).max(128),
 });
@@ -42,7 +44,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   const { creatorPubkey, fileName, contentType, authMessage, authSignatureBase58 } = parsed.data;
 
-  // Verify SIWS / creator wallet signature before issuing presigned R2 URL
   try {
     const pubBytes = bs58.decode(creatorPubkey);
     const sigBytes = bs58.decode(authSignatureBase58);

@@ -1,6 +1,7 @@
 import { ActionButton } from '@adobe/react-spectrum';
 import { PButton, PHeading, PText } from '@porsche-design-system/components-react';
 import { ArrowRightIcon, EyeIcon, PlusIcon } from '@primer/octicons-react';
+import { getNftTypeMeta } from '../lib/nftTypes';
 import type { MarketplaceEdition, NavTabId } from '../types/marketplace';
 import { formatSol } from '../utils/marketplaceLogic';
 
@@ -20,7 +21,7 @@ export function HomeView({ editions, onNavigate, onInspectEdition }: HomeViewPro
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
         <div className="lg:col-span-7 space-y-5">
           <h1 className="font-heading text-3xl sm:text-4xl lg:text-[44px] leading-[1.15] font-bold text-[#1F1916] [text-wrap:balance]">
-            Fresh optical editions, sculpted in{' '}
+            Curated 1-of-1 editions, sculpted in{' '}
             <span className="text-[#D81B80]">glass</span> and{' '}
             <span
               className="px-2 py-0.5 rounded-xl inline-block"
@@ -31,8 +32,8 @@ export function HomeView({ editions, onNavigate, onInspectEdition }: HomeViewPro
           </h1>
           <div className="font-body text-[15px] sm:text-base text-[#2A221D] max-w-2xl leading-relaxed">
             <PText>
-              Explore limited physical-digital objects across curated gallery shelves, inspect
-              optical specs in the discovery deck, or calibrate your own release inside Mint
+              Explore verified unique artifacts across gallery shelves on Solana Mainnet-Beta,
+              filter Mint Market by medium and quality, or craft your own 1-of-1 inside Mint
               Machine.
             </PText>
           </div>
@@ -66,31 +67,44 @@ export function HomeView({ editions, onNavigate, onInspectEdition }: HomeViewPro
           <div className="mm-glass-card rounded-2xl p-5 relative">
             <md-elevation></md-elevation>
             {shelfEditions[0] && (
-              <div className="mm-glass-well rounded-xl p-2.5 mb-4">
-                <img
-                  src={shelfEditions[0].imageUrl}
-                  alt={shelfEditions[0].title}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-56 sm:h-64 object-cover rounded-lg"
-                />
-              </div>
+              <>
+                <div className="mm-glass-well rounded-xl p-2.5 mb-4">
+                  <img
+                    src={shelfEditions[0].imageUrl}
+                    alt={shelfEditions[0].title}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-56 sm:h-64 object-cover rounded-lg"
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-heading text-base font-bold text-[#1F1916]">
+                      {shelfEditions[0].title}
+                    </h2>
+                    <p className="font-body text-xs text-[#4B4039] tabular-nums inline-flex items-center gap-1.5">
+                      <span
+                        aria-hidden="true"
+                        className="w-2 h-2 rounded-[2px] shrink-0"
+                        style={{
+                          backgroundColor: getNftTypeMeta(shelfEditions[0].nftType).indicatorHex,
+                          border: getNftTypeMeta(shelfEditions[0].nftType).borderHex
+                            ? `1px solid ${getNftTypeMeta(shelfEditions[0].nftType).borderHex}`
+                            : undefined,
+                        }}
+                      />
+                      <span>{shelfEditions[0].nftType}</span>
+                      <span aria-hidden="true">&middot;</span>
+                      <span>{shelfEditions[0].craftedBy}</span>
+                      <span aria-hidden="true">&middot;</span>
+                      <span>{formatSol(shelfEditions[0].priceSol, 2)}</span>
+                    </p>
+                  </div>
+                  <ActionButton onPress={() => onInspectEdition(shelfEditions[0])}>
+                    <span className="font-heading text-xs">Quick Look</span>
+                  </ActionButton>
+                </div>
+              </>
             )}
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h2 className="font-heading text-base font-bold text-[#1F1916]">
-                  {shelfEditions[0]?.title}
-                </h2>
-                <p className="font-body text-xs text-[#4B4039] tabular-nums">
-                  {shelfEditions[0]?.series} ·{' '}
-                  {shelfEditions[0] ? formatSol(shelfEditions[0].priceSol, 2) : ''}
-                </p>
-              </div>
-              <ActionButton
-                onPress={() => shelfEditions[0] && onInspectEdition(shelfEditions[0])}
-              >
-                <span className="font-heading text-xs">Quick Look</span>
-              </ActionButton>
-            </div>
           </div>
         </div>
       </section>
@@ -117,50 +131,63 @@ export function HomeView({ editions, onNavigate, onInspectEdition }: HomeViewPro
         </div>
 
         <div className="mm-shelf-scroll flex gap-5 overflow-x-auto pb-4 pt-1 snap-x">
-          {shelfEditions.map((edition) => (
-            <article
-              key={edition.id}
-              className="mm-glass-card mm-glass-card-interactive snap-start shrink-0 w-[290px] sm:w-[330px] rounded-2xl p-4 flex flex-col justify-between gap-4"
-            >
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-3">
-                  <span className="font-heading text-xs font-semibold text-[#1F1916] truncate">
-                    {edition.title}
-                  </span>
-                  <span className="font-heading text-xs font-bold text-[#D81B80] tabular-nums shrink-0">
-                    {formatSol(edition.priceSol, 2)}
-                  </span>
+          {shelfEditions.map((edition) => {
+            const typeMeta = getNftTypeMeta(edition.nftType);
+            return (
+              <article
+                key={edition.id}
+                className="mm-glass-card mm-glass-card-interactive snap-start shrink-0 w-[290px] sm:w-[330px] rounded-2xl p-4 flex flex-col justify-between gap-4"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-3">
+                    <span className="font-heading text-xs font-semibold text-[#1F1916] truncate">
+                      {edition.title}
+                    </span>
+                    <span className="font-heading text-xs font-bold text-[#D81B80] tabular-nums shrink-0">
+                      {formatSol(edition.priceSol, 2)}
+                    </span>
+                  </div>
+
+                  <div className="mm-glass-well rounded-xl p-2 mb-3">
+                    <img
+                      src={edition.imageUrl}
+                      alt={edition.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-44 object-cover rounded-lg"
+                    />
+                  </div>
+
+                  <p className="font-body text-xs text-[#4B4039] leading-relaxed line-clamp-2">
+                    {edition.sidenote}
+                  </p>
                 </div>
 
-                <div className="mm-glass-well rounded-xl p-2 mb-3">
-                  <img
-                    src={edition.imageUrl}
-                    alt={edition.title}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-44 object-cover rounded-lg"
-                  />
+                <div className="flex items-center justify-between pt-2 border-t border-[#1F1916]/10">
+                  <span className="inline-flex items-center gap-1.5 font-heading text-[11px] text-[#4B4039]">
+                    <span
+                      aria-hidden="true"
+                      className="w-2 h-2 rounded-[2px] shrink-0"
+                      style={{
+                        backgroundColor: typeMeta.indicatorHex,
+                        border: typeMeta.borderHex ? `1px solid ${typeMeta.borderHex}` : undefined,
+                      }}
+                    />
+                    <span>{typeMeta.label}</span>
+                    <span aria-hidden="true">&middot;</span>
+                    <span>{edition.craftedBy}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onInspectEdition(edition)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#98E2C6]/50 hover:bg-[#98E2C6]/80 text-[#1F1916] font-heading text-[11px] font-semibold cursor-pointer transition-colors border border-[#FFF8EE]/60"
+                  >
+                    <EyeIcon size={13} />
+                    <span>Inspect</span>
+                  </button>
                 </div>
-
-                <p className="font-body text-xs text-[#4B4039] leading-relaxed line-clamp-2">
-                  {edition.summary}
-                </p>
-              </div>
-
-              <div className="flex items-center justify-between pt-2 border-t border-[#1F1916]/10">
-                <span className="font-heading text-[11px] text-[#6C5E54]">
-                  {edition.series} · #{String(edition.editionNumber).padStart(2, '0')}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => onInspectEdition(edition)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#98E2C6]/50 hover:bg-[#98E2C6]/80 text-[#1F1916] font-heading text-[11px] font-semibold cursor-pointer transition-colors border border-[#FFF8EE]/60"
-                >
-                  <EyeIcon size={13} />
-                  <span>Inspect</span>
-                </button>
-              </div>
-            </article>
-          ))}
+              </article>
+            );
+          })}
         </div>
       </section>
 
@@ -175,6 +202,7 @@ export function HomeView({ editions, onNavigate, onInspectEdition }: HomeViewPro
 
         <div className="columns-1 md:columns-2 xl:columns-3 gap-6 space-y-6">
           {waterfallEditions.map((edition) => {
+            const typeMeta = getNftTypeMeta(edition.nftType);
             const heightClass =
               edition.aspect === '3:4'
                 ? 'h-80'
@@ -188,8 +216,16 @@ export function HomeView({ editions, onNavigate, onInspectEdition }: HomeViewPro
                 className="break-inside-avoid mm-glass-card mm-glass-card-interactive rounded-2xl p-4 sm:p-5 space-y-3.5"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-heading text-[11px] text-[#6C5E54] tabular-nums">
-                    {edition.series}
+                  <span className="inline-flex items-center gap-1.5 font-heading text-[11px] text-[#4B4039]">
+                    <span
+                      aria-hidden="true"
+                      className="w-2 h-2 rounded-[2px] shrink-0"
+                      style={{
+                        backgroundColor: typeMeta.indicatorHex,
+                        border: typeMeta.borderHex ? `1px solid ${typeMeta.borderHex}` : undefined,
+                      }}
+                    />
+                    <span>{typeMeta.label}</span>
                   </span>
                   <span className="font-heading text-xs font-bold text-[#D81B80] tabular-nums">
                     {formatSol(edition.priceSol, 2)}
@@ -210,20 +246,20 @@ export function HomeView({ editions, onNavigate, onInspectEdition }: HomeViewPro
                     {edition.title}
                   </h3>
                   <p className="font-body text-[13px] text-[#4B4039] leading-relaxed">
-                    {edition.summary}
+                    {edition.sidenote}
                   </p>
                 </div>
 
                 <div className="flex items-center justify-between pt-2 border-t border-[#1F1916]/10">
                   <span className="font-body text-xs text-[#6C5E54]">
-                    {edition.finish} · {edition.creator}
+                    {edition.craftedBy} &middot; {edition.publishedAtLabel}
                   </span>
                   <button
                     type="button"
                     onClick={() => onInspectEdition(edition)}
                     className="font-heading text-xs font-semibold text-[#D81B80] hover:underline cursor-pointer"
                   >
-                    Quick Look →
+                    Quick Look &rarr;
                   </button>
                 </div>
               </article>

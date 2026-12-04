@@ -1,19 +1,20 @@
 name = "mintmarket"
 compatibility_date = "2026-12-01"
 compatibility_flags = ["nodejs_compat"]
+main = "dist/server.js"
 pages_build_output_dir = "dist"
 
 [vars]
 APP_NAME = "Mint Market"
-R2_BUCKET_NAME = "mint-market-assets"
+R2_BUCKET_NAME = "mintmarket"
+FIREBASE_PROJECT_ID = "mintmarket1"
 SOLANA_NETWORK = "mainnet-beta"
 MARKETPLACE_FEE_BPS = "250"
 
-# Optional native R2 bucket binding for Cloudflare Pages Functions.
-# Uncomment once your R2 bucket is created in the Cloudflare dashboard:
+# Native R2 bucket binding for Cloudflare Pages Functions (bucket: mintmarket):
 # [[r2_buckets]]
 # binding = "MINT_MARKET_R2"
-# bucket_name = "mint-market-assets"
+# bucket_name = "mintmarket"
 
 # Optional Cloudflare D1 database binding for off-chain lazy-mint metadata listings & nonces.
 # Uncomment once created via `bunx wrangler d1 create mintmarket-db`:

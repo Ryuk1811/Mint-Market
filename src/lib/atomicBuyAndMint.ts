@@ -27,6 +27,7 @@ import {
 import bs58 from 'bs58';
 import { estimateHeliusPriorityFee } from './heliusClient';
 import {
+  buildOriginPointerMemoText,
   decodeSolanaSignature,
   serializeLazyMintVoucher,
   verifyCreatorVoucherSignature,
@@ -34,19 +35,33 @@ import {
   type LazyMintVoucher,
 } from './lazyMintVoucher';
 import {
+  MIN_LISTING_LAMPORTS,
+  MIN_LISTING_PRICE_SOL,
+  SOLANA_CLUSTER_ID,
   computeAtomicPriceSplit,
   getClientMainnetRpcUrl,
   getClientMarketplaceFeeBps,
   getClientTreasuryAddress,
-  SOLANA_CLUSTER_ID,
+  isValidSolanaAddress,
 } from './solanaConfig';
-import type { AtomicEventStage } from '../types/marketplace';
+import type {
+  AllowedMediaMime,
+  AtomicEventStage,
+  CustomMetadataTrait,
+  NftType,
+} from '../types/marketplace';
+
+export const SOLANA_MEMO_PROGRAM_ID = new PublicKey(
+  'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr'
+);
 
 export interface AtomicBuyAndMintParams {
   connection: Connection;
   wallet: WalletContextState;
   voucher: LazyMintVoucher;
   creatorSignatureBase58: string;
+  sha256?: string;
+  originSite?: string;
   treasuryAddress?: PublicKey | null;
   marketplaceFeeBps?: number;
 }
@@ -60,6 +75,7 @@ export interface AtomicBuyAndMintResult {
   priorityFeeMicroLamports: number;
   creatorPayoutLamports: number;
   marketplaceFeeLamports: number;
+  originPointerMemo: string;
 }
 
 export interface ExecutedTransactionResult {
@@ -69,6 +85,7 @@ export interface ExecutedTransactionResult {
   priorityFeeMicroLamports: number;
   creatorPayoutLamports: number;
   marketplaceFeeLamports: number;
+  originPointerMemo: string;
 }
 
 export function createMainnetUmi(rpcUrl?: string, wallet?: WalletContextState) {
@@ -80,57 +97,133 @@ export function createMainnetUmi(rpcUrl?: string, wallet?: WalletContextState) {
 }
 
 /**
- * Constructs a compact HTTPS metadata URI guaranteed to fit Metaplex Core's 200-byte URI limit.
+ * Constructs a deterministic HTTPS metadata URI under Metaplex Core's 200-byte limit
+ * referencing the persisted listing/metadata record ID.
  */
-export function buildCompactMetadataUri(params: {
-  origin: string;
-  listingId: string;
-  name: string;
-  series: string;
-  finish: string;
-  imageKey: 'prism' | 'wave' | 'medallion' | 'orb' | 'chrono';
-}): string {
-  const cleanOrigin = params.origin.startsWith('https://')
-    ? params.origin.replace(/\/$/, '')
+export function buildCompactMetadataUri(origin: string, listingId: string): string {
+  const cleanOrigin = origin.startsWith('https://')
+    ? origin.replace(/\/$/, '')
     : 'https://mintmarket.pages.dev';
-  const query = new URLSearchParams({
-    id: params.listingId,
-    n: params.name.slice(0, 28),
-    s: params.series.slice(0, 16),
-    f: params.finish.slice(0, 18),
-    k: params.imageKey,
-  });
-  return `${cleanOrigin}/api/metadata?${query.toString()}`;
+  return `${cleanOrigin}/api/metadata?id=${encodeURIComponent(listingId)}`;
 }
 
-export function resolveImageKeyFromUrl(
-  imageUrl: string
-): 'prism' | 'wave' | 'medallion' | 'orb' | 'chrono' {
-  if (imageUrl.includes('velvet_wave')) return 'wave';
-  if (imageUrl.includes('aurora_botanical')) return 'medallion';
-  if (imageUrl.includes('kinetic_glass_orb')) return 'orb';
-  if (imageUrl.includes('modular_chrono')) return 'chrono';
-  return 'prism';
+export function buildStandardMetadataPayload(params: {
+  origin: string;
+  listingId?: string;
+  name: string;
+  symbol?: string;
+  sidenote: string;
+  craftedBy: string;
+  nftType: NftType;
+  beneficiaryAddress: string;
+  imageUrl: string;
+  imageMimeType: AllowedMediaMime;
+  externalUrl?: string;
+  customTraits?: readonly CustomMetadataTrait[];
+  sha256?: string;
+}): LazyMintMetadata {
+  const safeOrigin = params.origin.startsWith('https://')
+    ? params.origin.replace(/\/$/, '')
+    : 'https://mintmarket.pages.dev';
+
+  const fullImageUrl = params.imageUrl.startsWith('https://')
+    ? params.imageUrl
+    : `${safeOrigin}${params.imageUrl.startsWith('/') ? '' : '/'}${params.imageUrl}`;
+
+  const baseAttributes = [
+    { trait_type: 'Type', value: params.nftType },
+    { trait_type: 'Crafted By', value: params.craftedBy.trim() },
+    { trait_type: 'Supply', value: '1 of 1' },
+    { trait_type: 'Protocol', value: 'Solana' },
+    { trait_type: 'Royalty', value: '0%' },
+    { trait_type: 'Originated Site', value: safeOrigin },
+  ];
+
+  const userTraits = (params.customTraits ?? [])
+    .filter((t) => t.trait_type.trim() && t.value.trim())
+    .slice(0, 12)
+    .map((t) => ({
+      trait_type: t.trait_type.trim().slice(0, 64),
+      value: t.value.trim().slice(0, 128),
+    }));
+
+  const cleanExternal = params.externalUrl?.trim();
+
+  return {
+    name: params.name.trim().slice(0, 32),
+    symbol: (params.symbol?.trim() || 'MM1').slice(0, 10),
+    description: params.sidenote.trim().slice(0, 1000),
+    image: fullImageUrl,
+    ...(cleanExternal && (cleanExternal.startsWith('https://') || cleanExternal.startsWith('http://'))
+      ? { external_url: cleanExternal }
+      : { external_url: safeOrigin }),
+    origin_provenance: {
+      platform: 'Mint Market',
+      site: safeOrigin,
+      listing_id: params.listingId ?? 'self-mint',
+      protocol: 'solana',
+      supply: '1 of 1',
+      royalty: '0%',
+      ...(params.sha256 ? { sha256: params.sha256 } : {}),
+      storage_state: 'active_r2',
+    },
+    attributes: [...baseAttributes, ...userTraits],
+    properties: {
+      category: 'image',
+      files: [{ uri: fullImageUrl, type: params.imageMimeType }],
+      creators: [
+        {
+          address: params.beneficiaryAddress.trim(),
+          share: 100,
+        },
+      ],
+    },
+  };
+}
+
+export async function persistMetadataRecordToBackend(
+  listingId: string,
+  metadata: LazyMintMetadata,
+  authToken?: string
+): Promise<void> {
+  try {
+    await fetch('/api/metadata', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+      },
+      body: JSON.stringify({ id: listingId, metadata }),
+    });
+  } catch {
+    // Non-fatal fallback if offline; query endpoint reconstructs pointer cleanly
+  }
 }
 
 export interface SignLazyListingInput {
   wallet: WalletContextState;
   listingId: string;
   name: string;
-  description: string;
-  imagePathOrUrl: string;
-  series: string;
-  finish: string;
+  craftedBy: string;
+  nftType: NftType;
+  sidenote: string;
+  beneficiaryAddress: string;
+  imageUrl: string;
+  imageMimeType: AllowedMediaMime;
   priceSol: number;
-  royaltyBps: number;
+  symbol?: string;
+  externalUrl?: string;
+  customTraits?: readonly CustomMetadataTrait[];
+  sha256?: string;
+  authToken?: string;
   origin: string;
   onStage?: (stage: AtomicEventStage, detail: string) => void;
 }
 
 /**
- * Mint Machine Path 1 ("List"):
- * Creates & verifies an off-chain Ed25519 lazy-mint voucher signed by the creator's wallet.
- * Zero on-chain SOL gas is spent by the creator.
+ * Mint Machine Mode 1 ("MintMarket Listing"):
+ * Signs an off-chain Ed25519 1-of-1 lazy-mint voucher with zero creator gas
+ * and zero creator royalties, binding beneficiary payout address and >= 1 SOL price.
  */
 export async function signLazyListingVoucher(input: SignLazyListingInput): Promise<{
   voucher: LazyMintVoucher;
@@ -139,68 +232,68 @@ export async function signLazyListingVoucher(input: SignLazyListingInput): Promi
 }> {
   const { wallet, onStage } = input;
   if (!wallet.publicKey) {
-    throw new Error('Connect a Solana Mainnet wallet before listing.');
+    throw new Error('Connect a Solana Mainnet wallet before publishing.');
   }
   if (!wallet.signMessage) {
     throw new Error('Connected wallet does not support off-chain message signing (signMessage).');
   }
+  if (!isValidSolanaAddress(input.beneficiaryAddress)) {
+    throw new Error('Enter a valid on-curve Solana Beneficiary Address.');
+  }
+  if (!Number.isFinite(input.priceSol) || input.priceSol < MIN_LISTING_PRICE_SOL) {
+    throw new Error(`Minimum listing price is strictly ${MIN_LISTING_PRICE_SOL.toFixed(2)} SOL.`);
+  }
 
-  onStage?.('preparing', 'Building canonical lazy-mint voucher & metadata...');
+  onStage?.('preparing', 'Building canonical 1-of-1 metadata & Ed25519 listing voucher...');
 
-  const safeOrigin = input.origin.startsWith('https://')
-    ? input.origin.replace(/\/$/, '')
-    : 'https://mintmarket.pages.dev';
-
-  const fullImageUrl = input.imagePathOrUrl.startsWith('https://')
-    ? input.imagePathOrUrl
-    : `${safeOrigin}${input.imagePathOrUrl.startsWith('/') ? '' : '/'}${input.imagePathOrUrl}`;
-
-  const metadataUri = buildCompactMetadataUri({
-    origin: safeOrigin,
+  const metadata = buildStandardMetadataPayload({
+    origin: input.origin,
     listingId: input.listingId,
     name: input.name,
-    series: input.series,
-    finish: input.finish,
-    imageKey: resolveImageKeyFromUrl(input.imagePathOrUrl),
+    symbol: input.symbol,
+    sidenote: input.sidenote,
+    craftedBy: input.craftedBy,
+    nftType: input.nftType,
+    beneficiaryAddress: input.beneficiaryAddress,
+    imageUrl: input.imageUrl,
+    imageMimeType: input.imageMimeType,
+    externalUrl: input.externalUrl,
+    customTraits: input.customTraits,
+    sha256: input.sha256,
   });
 
-  const metadata: LazyMintMetadata = {
-    name: input.name.trim().slice(0, 32),
-    symbol: 'MINT',
-    description: input.description.trim().slice(0, 1000),
-    image: fullImageUrl,
-    external_url: safeOrigin,
-    attributes: [
-      { trait_type: 'Series', value: input.series },
-      { trait_type: 'Finish', value: input.finish },
-    ],
-    properties: {
-      category: 'image',
-      files: [{ uri: fullImageUrl, type: 'image/jpeg' }],
-    },
-  };
+  await persistMetadataRecordToBackend(input.listingId, metadata, input.authToken);
 
+  const metadataUri = buildCompactMetadataUri(input.origin, input.listingId);
   const nonceBytes = new Uint8Array(12);
   crypto.getRandomValues(nonceBytes);
   const nonce = bs58.encode(nonceBytes);
-  const expiresAtUnix = Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 30; // 30 days
-  const priceLamports = Math.max(1, Math.round(input.priceSol * LAMPORTS_PER_SOL));
+  const expiresAtUnix = Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 30;
+  const priceLamports = Math.max(
+    MIN_LISTING_LAMPORTS,
+    Math.round(input.priceSol * LAMPORTS_PER_SOL)
+  );
 
   const voucher: LazyMintVoucher = {
     version: 1,
     network: SOLANA_CLUSTER_ID,
+    protocol: 'solana',
     listingId: input.listingId,
     creator: wallet.publicKey.toBase58(),
+    beneficiary: input.beneficiaryAddress.trim(),
+    nftType: input.nftType,
+    craftedBy: input.craftedBy.trim(),
     metadataUri,
     name: input.name.trim().slice(0, 32),
     priceLamports,
-    royaltyBps: Math.max(0, Math.min(2500, Math.round(input.royaltyBps))),
+    royaltyBps: 0,
+    supplyCap: 1,
     nonce,
     expiresAtUnix,
   };
 
   const canonicalBytes = serializeLazyMintVoucher(voucher);
-  onStage?.('signing', 'Approve off-chain Ed25519 listing voucher in wallet (0 SOL gas)...');
+  onStage?.('signing', 'Approve off-chain Ed25519 MintMarket Listing voucher (0 SOL gas)...');
 
   const sigBytes = await wallet.signMessage(canonicalBytes);
   const creatorSignatureBase58 = bs58.encode(sigBytes);
@@ -210,18 +303,18 @@ export async function signLazyListingVoucher(input: SignLazyListingInput): Promi
     throw new Error(verified.reason ?? 'Ed25519 signature verification failed.');
   }
 
-  onStage?.('committed', 'Creator voucher verified and listed off-chain on Mint Market.');
+  onStage?.('committed', 'Creator voucher verified and published to Mint Market.');
   return { voucher, metadata, creatorSignatureBase58 };
 }
 
 /**
- * Builds a single atomic Solana Mainnet-Beta transaction for Lazy-Mint Acquisition:
+ * Single Atomic Solana Mainnet-Beta Transaction:
  *   1. ComputeBudgetProgram.setComputeUnitLimit (simulated + 15% buffer)
- *   2. ComputeBudgetProgram.setComputeUnitPrice (Helius Priority Fee API)
- *   3. Ed25519SigVerify proving the creator signed this exact listing metadata & SOL price
- *   4. SystemProgram.transfer from Buyer -> Creator (net SOL payout)
- *   5. SystemProgram.transfer from Buyer -> Marketplace Treasury (protocol fee, if configured)
- *   6. Metaplex Core `create` minting the NFT directly to the Buyer atomically
+ *   2. ComputeBudgetProgram.setComputeUnitPrice (Helius priority fee)
+ *   3. Ed25519SigVerify verifying creator's signed voucher (beneficiary, >= 1 SOL, 1-of-1, 0% royalty)
+ *   4. SystemProgram.transfer from Buyer -> Creator Beneficiary Address (creator payout)
+ *   5. SystemProgram.transfer from Buyer -> Platform Treasury (protocol fee, if configured)
+ *   6. Metaplex Core `create` minting the immutable 1-of-1 NFT directly to Buyer
  */
 export async function buildAtomicBuyAndMintTransaction(
   params: AtomicBuyAndMintParams
@@ -237,8 +330,13 @@ export async function buildAtomicBuyAndMintTransaction(
     throw new Error(verification.reason ?? 'Invalid listing voucher signature.');
   }
 
+  if (voucher.priceLamports < MIN_LISTING_LAMPORTS) {
+    throw new Error('Listing violates the 1.00 SOL minimum floor.');
+  }
+
   const buyerPubkey = wallet.publicKey;
-  const creatorPubkey = new PublicKey(voucher.creator);
+  const creatorSignerPubkey = new PublicKey(voucher.creator);
+  const beneficiaryPubkey = new PublicKey(voucher.beneficiary);
   const treasuryPubkey =
     params.treasuryAddress !== undefined ? params.treasuryAddress : getClientTreasuryAddress();
   const feeBps = params.marketplaceFeeBps ?? getClientMarketplaceFeeBps();
@@ -252,17 +350,17 @@ export async function buildAtomicBuyAndMintTransaction(
   const voucherBytes = serializeLazyMintVoucher(voucher);
   const creatorSigBytes = decodeSolanaSignature(creatorSignatureBase58);
   const ed25519Ix = Ed25519Program.createInstructionWithPublicKey({
-    publicKey: creatorPubkey.toBytes(),
+    publicKey: creatorSignerPubkey.toBytes(),
     message: voucherBytes,
     signature: creatorSigBytes,
   });
 
   const paymentInstructions: TransactionInstruction[] = [];
-  if (!buyerPubkey.equals(creatorPubkey)) {
+  if (!buyerPubkey.equals(beneficiaryPubkey)) {
     paymentInstructions.push(
       SystemProgram.transfer({
         fromPubkey: buyerPubkey,
-        toPubkey: creatorPubkey,
+        toPubkey: beneficiaryPubkey,
         lamports: split.creatorPayoutLamports,
       })
     );
@@ -288,24 +386,56 @@ export async function buildAtomicBuyAndMintTransaction(
     secretKey: fromWeb3JsKeypair(assetKeypair).secretKey,
   };
 
+  // Strict 1-of-1 immutable metadata + permanent on-chain origin provenance Attributes
+  const originSite =
+    params.originSite ||
+    (() => {
+      try {
+        return new URL(voucher.metadataUri).origin;
+      } catch {
+        return 'https://mintmarket.pages.dev';
+      }
+    })();
+
+  const memoText = buildOriginPointerMemoText({
+    originSite,
+    listingId: voucher.listingId,
+    name: voucher.name,
+    nftType: voucher.nftType,
+    craftedBy: voucher.craftedBy,
+    beneficiaryAddress: voucher.beneficiary,
+    sha256: params.sha256,
+    metadataUri: voucher.metadataUri,
+  });
+
   const coreMintBuilder = create(umi, {
     asset: umiAssetSigner,
     name: voucher.name,
     uri: voucher.metadataUri,
     owner: fromWeb3JsPublicKey(buyerPubkey),
     plugins: [
+      { type: 'ImmutableMetadata' },
       {
-        type: 'Royalties',
-        basisPoints: voucher.royaltyBps,
-        creators: [
-          {
-            address: fromWeb3JsPublicKey(creatorPubkey),
-            percentage: 100,
-          },
+        type: 'Attributes',
+        attributeList: [
+          { key: 'origin_platform', value: 'Mint Market' },
+          { key: 'origin_site', value: originSite },
+          { key: 'listing_id', value: voucher.listingId },
+          { key: 'crafted_by', value: voucher.craftedBy.slice(0, 64) },
+          { key: 'nft_type', value: voucher.nftType },
+          { key: 'beneficiary', value: voucher.beneficiary },
+          { key: 'supply', value: '1 of 1' },
+          { key: 'royalty', value: '0%' },
+          ...(params.sha256 ? [{ key: 'sha256', value: params.sha256.slice(0, 64) }] : []),
         ],
-        ruleSet: { __kind: 'None' },
       },
     ],
+  });
+
+  const memoIx = new TransactionInstruction({
+    programId: SOLANA_MEMO_PROGRAM_ID,
+    keys: [{ pubkey: buyerPubkey, isSigner: true, isWritable: false }],
+    data: Buffer.from(memoText, 'utf8'),
   });
 
   const coreInstructions = coreMintBuilder.getInstructions().map(toWeb3JsInstruction);
@@ -313,6 +443,7 @@ export async function buildAtomicBuyAndMintTransaction(
     ed25519Ix,
     ...paymentInstructions,
     ...coreInstructions,
+    memoIx,
   ];
 
   const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
@@ -341,7 +472,7 @@ export async function buildAtomicBuyAndMintTransaction(
   const computeUnitLimit = Math.min(1_400_000, Math.ceil(unitsConsumed * 1.15));
   const priorityFeeMicroLamports = await estimateHeliusPriorityFee(connection, [
     buyerPubkey,
-    creatorPubkey,
+    beneficiaryPubkey,
     assetKeypair.publicKey,
   ]);
 
@@ -367,6 +498,7 @@ export async function buildAtomicBuyAndMintTransaction(
     priorityFeeMicroLamports,
     creatorPayoutLamports: split.creatorPayoutLamports,
     marketplaceFeeLamports: split.marketplaceFeeLamports,
+    originPointerMemo: memoText,
   };
 }
 
@@ -383,7 +515,7 @@ export async function executeAtomicBuyAndMint(
     throw new Error('Connected wallet does not support sending Solana transactions.');
   }
 
-  onStage?.('simulating', 'Simulating Ed25519 voucher check, SOL split & Metaplex Core mint on Helius...');
+  onStage?.('simulating', 'Simulating Ed25519 voucher check, Beneficiary SOL split & 1-of-1 Core mint...');
   const built = await buildAtomicBuyAndMintTransaction(params);
 
   onStage?.('signing', 'Approve the single atomic Buy & Mint transaction in your wallet...');
@@ -416,6 +548,7 @@ export async function executeAtomicBuyAndMint(
     priorityFeeMicroLamports: built.priorityFeeMicroLamports,
     creatorPayoutLamports: built.creatorPayoutLamports,
     marketplaceFeeLamports: built.marketplaceFeeLamports,
+    originPointerMemo: built.originPointerMemo,
   };
 }
 
@@ -424,22 +557,35 @@ export interface CreatorSelfMintParams {
   wallet: WalletContextState;
   listingId: string;
   name: string;
-  series: string;
-  finish: string;
-  imagePathOrUrl: string;
-  royaltyBps: number;
+  craftedBy: string;
+  nftType: NftType;
+  sidenote: string;
+  beneficiaryAddress: string;
+  imageUrl: string;
+  imageMimeType: AllowedMediaMime;
+  symbol?: string;
+  externalUrl?: string;
+  customTraits?: readonly CustomMetadataTrait[];
+  sha256?: string;
+  authToken?: string;
   origin: string;
   onStage?: (stage: AtomicEventStage, detail: string) => void;
 }
 
 /**
- * Mint Machine Path 2 ("Self Mint"):
- * Mints a Metaplex Core NFT directly into the creator's own Mainnet-Beta wallet,
- * incurring standard SOL rent & Helius priority gas fees.
+ * Mint Machine Mode 2 ("Self Mint"):
+ * Mints a 1-of-1 immutable Metaplex Core NFT (0% royalties) directly into the creator's wallet
+ * with on-chain origin Attributes & SPL Memo provenance pointer.
  */
 export async function executeCreatorSelfMint(
   params: CreatorSelfMintParams
-): Promise<ExecutedTransactionResult> {
+): Promise<
+  ExecutedTransactionResult & {
+    metadata: LazyMintMetadata;
+    metadataUri: string;
+    originPointerMemo: string;
+  }
+> {
   const { connection, wallet, onStage } = params;
   if (!wallet.publicKey) {
     throw new Error('Connect a Solana Mainnet wallet before self-minting.');
@@ -447,21 +593,45 @@ export async function executeCreatorSelfMint(
   if (!wallet.sendTransaction) {
     throw new Error('Connected wallet does not support sending Solana transactions.');
   }
+  if (!isValidSolanaAddress(params.beneficiaryAddress)) {
+    throw new Error('Enter a valid on-curve Solana Beneficiary Address.');
+  }
 
-  onStage?.('preparing', 'Preparing Metaplex Core asset instructions...');
+  onStage?.('preparing', 'Preparing 1-of-1 immutable Metaplex Core metadata & on-chain origin pointer...');
+  const metadata = buildStandardMetadataPayload({
+    origin: params.origin,
+    listingId: params.listingId,
+    name: params.name,
+    symbol: params.symbol,
+    sidenote: params.sidenote,
+    craftedBy: params.craftedBy,
+    nftType: params.nftType,
+    beneficiaryAddress: params.beneficiaryAddress,
+    imageUrl: params.imageUrl,
+    imageMimeType: params.imageMimeType,
+    externalUrl: params.externalUrl,
+    customTraits: params.customTraits,
+    sha256: params.sha256,
+  });
+
+  await persistMetadataRecordToBackend(params.listingId, metadata, params.authToken);
+
   const creatorPubkey = wallet.publicKey;
   const assetKeypair = Keypair.generate();
+  const metadataUri = buildCompactMetadataUri(params.origin, params.listingId);
   const safeOrigin = params.origin.startsWith('https://')
     ? params.origin.replace(/\/$/, '')
     : 'https://mintmarket.pages.dev';
 
-  const metadataUri = buildCompactMetadataUri({
-    origin: safeOrigin,
+  const originPointerMemo = buildOriginPointerMemoText({
+    originSite: safeOrigin,
     listingId: params.listingId,
-    name: params.name,
-    series: params.series,
-    finish: params.finish,
-    imageKey: resolveImageKeyFromUrl(params.imagePathOrUrl),
+    name: params.name.trim().slice(0, 32),
+    nftType: params.nftType,
+    craftedBy: params.craftedBy.trim(),
+    beneficiaryAddress: params.beneficiaryAddress.trim(),
+    sha256: params.sha256,
+    metadataUri,
   });
 
   const umi = createMainnetUmi(connection.rpcEndpoint, wallet);
@@ -479,21 +649,31 @@ export async function executeCreatorSelfMint(
     uri: metadataUri,
     owner: fromWeb3JsPublicKey(creatorPubkey),
     plugins: [
+      { type: 'ImmutableMetadata' },
       {
-        type: 'Royalties',
-        basisPoints: Math.max(0, Math.min(2500, Math.round(params.royaltyBps))),
-        creators: [
-          {
-            address: fromWeb3JsPublicKey(creatorPubkey),
-            percentage: 100,
-          },
+        type: 'Attributes',
+        attributeList: [
+          { key: 'origin_platform', value: 'Mint Market' },
+          { key: 'origin_site', value: safeOrigin },
+          { key: 'listing_id', value: params.listingId },
+          { key: 'crafted_by', value: params.craftedBy.trim().slice(0, 64) },
+          { key: 'nft_type', value: params.nftType },
+          { key: 'beneficiary', value: params.beneficiaryAddress.trim() },
+          { key: 'supply', value: '1 of 1' },
+          { key: 'royalty', value: '0%' },
+          ...(params.sha256 ? [{ key: 'sha256', value: params.sha256.slice(0, 64) }] : []),
         ],
-        ruleSet: { __kind: 'None' },
       },
     ],
   });
 
-  const coreInstructions = builder.getInstructions().map(toWeb3JsInstruction);
+  const memoIx = new TransactionInstruction({
+    programId: SOLANA_MEMO_PROGRAM_ID,
+    keys: [{ pubkey: creatorPubkey, isSigner: true, isWritable: false }],
+    data: Buffer.from(originPointerMemo, 'utf8'),
+  });
+
+  const coreInstructions = [...builder.getInstructions().map(toWeb3JsInstruction), memoIx];
   onStage?.('simulating', 'Simulating self-mint compute & rent requirements on Helius...');
 
   const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
@@ -537,7 +717,7 @@ export async function executeCreatorSelfMint(
   const transaction = new VersionedTransaction(finalMessage);
   transaction.sign([assetKeypair]);
 
-  onStage?.('signing', 'Approve the self-mint transaction (gas & rent apply) in your wallet...');
+  onStage?.('signing', 'Approve the 1-of-1 Self Mint transaction (gas & rent apply) in your wallet...');
   const txSignature = await wallet.sendTransaction(transaction, connection, {
     skipPreflight: false,
     maxRetries: 3,
@@ -557,7 +737,7 @@ export async function executeCreatorSelfMint(
     throw new Error(`Self-mint transaction failed: ${JSON.stringify(confirmation.value.err)}`);
   }
 
-  onStage?.('committed', 'Self-minted NFT confirmed in creator wallet.');
+  onStage?.('committed', 'Self-minted 1-of-1 NFT confirmed in creator wallet.');
   return {
     txSignature,
     assetAddress: assetKeypair.publicKey.toBase58(),
@@ -565,5 +745,8 @@ export async function executeCreatorSelfMint(
     priorityFeeMicroLamports,
     creatorPayoutLamports: 0,
     marketplaceFeeLamports: 0,
+    metadata,
+    metadataUri,
+    originPointerMemo,
   };
 }

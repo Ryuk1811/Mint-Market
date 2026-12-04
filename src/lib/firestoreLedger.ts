@@ -13,6 +13,7 @@ import {
   runTransaction,
   serverTimestamp,
   setDoc,
+  where,
 } from 'firebase/firestore';
 import { auth, db } from './firebaseClient';
 import type { AtomicEventEntry, MarketplaceEdition } from '../types/marketplace';
@@ -20,6 +21,33 @@ import type { AtomicEventEntry, MarketplaceEdition } from '../types/marketplace'
 const LISTINGS_COLLECTION = 'lazy_listings';
 const EVENTS_COLLECTION = 'atomic_events';
 const USERS_COLLECTION = 'users';
+
+export interface ListingParityItemCheck {
+  listingId: string;
+  r2MediaExists: boolean;
+  r2MetaExists: boolean;
+  r2MediaBytes: number;
+  r2MetaBytes: number;
+  parityStatus: 'synced' | 'drift' | 'purged';
+}
+
+export interface R2BucketUsageReport {
+  mode: 'binding' | 's3' | 'unconfigured';
+  bucket: string;
+  objectCount: number;
+  usedBytes: number;
+  capacityBytes: number;
+}
+
+export async function getFirebaseIdToken(): Promise<string | undefined> {
+  const user = auth.currentUser;
+  if (!user) return undefined;
+  try {
+    return await user.getIdToken();
+  } catch {
+    return undefined;
+  }
+}
 
 export async function linkVerifiedWalletToUser(
   walletAddress: string,
@@ -43,36 +71,62 @@ export async function linkVerifiedWalletToUser(
   }
 }
 
-export async function persistLazyListing(edition: MarketplaceEdition): Promise<void> {
-  // 1. Sync to Cloudflare Pages /api/listings (D1) if available
+export async function persistLazyListing(
+  edition: MarketplaceEdition
+): Promise<MarketplaceEdition> {
+  const idToken = await getFirebaseIdToken();
+  let nextEdition = { ...edition };
+
+  // 1. Sync to Express / Cloudflare Pages /api/listings (stores compressed metadata to R2)
   if (edition.voucher && edition.metadataPayload && edition.creatorSignatureBase58) {
     try {
-      await fetch('/api/listings', {
+      const resp = await fetch('/api/listings', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
         body: JSON.stringify({
           voucher: edition.voucher,
-          metadata: {
-            name: edition.metadataPayload.name,
-            symbol: edition.metadataPayload.symbol,
-            description: edition.metadataPayload.description,
-            image: edition.metadataPayload.image,
-          },
+          metadata: edition.metadataPayload,
           creatorSignatureBase58: edition.creatorSignatureBase58,
+          mediaObjectKey: edition.mediaObjectKey,
+          rawBytes: edition.rawBytes,
+          storedBytes: edition.storedBytes,
+          compressionCodec: edition.compressionCodec,
+          savingsPercent: edition.savingsPercent,
+          sha256: edition.sha256,
         }),
       });
+      if (resp.ok) {
+        const resJson = (await resp.json()) as {
+          storageBucket?: string;
+          mediaObjectKey?: string;
+          metadataObjectKey?: string;
+          storageState?: 'active_r2';
+        };
+        nextEdition = {
+          ...nextEdition,
+          storageBucket: resJson.storageBucket ?? nextEdition.storageBucket ?? 'mintmarket',
+          mediaObjectKey: resJson.mediaObjectKey ?? nextEdition.mediaObjectKey,
+          metadataObjectKey: resJson.metadataObjectKey ?? `metadata/${edition.id}.json`,
+          storageState: resJson.storageState ?? 'active_r2',
+        };
+      }
     } catch {
-      // D1 may be unbound in Vite local dev
+      // Backend may be unreachable offline; Firestore retains client record
     }
   }
 
-  // 2. Persist to Firestore `lazy_listings/{id}` when authenticated
+  // 2. Persist user ownership & parity metadata to Firestore `lazy_listings/{id}`
   const user = auth.currentUser;
-  if (!user) return;
+  if (!user) return nextEdition;
+
+  nextEdition.creatorUid = user.uid;
 
   try {
     await setDoc(doc(db, LISTINGS_COLLECTION, edition.id), {
-      ...edition,
+      ...nextEdition,
       creatorUid: user.uid,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -80,6 +134,8 @@ export async function persistLazyListing(edition: MarketplaceEdition): Promise<v
   } catch (err) {
     console.warn('Firestore listing persistence skipped:', err);
   }
+
+  return nextEdition;
 }
 
 /**
@@ -127,7 +183,12 @@ export async function acquireListingSettlementLock(
     });
     return result;
   } catch (err) {
-    if (err instanceof Error && (err.message.includes('already been minted') || err.message.includes('cancelled') || err.message.includes('Another collector'))) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('already been minted') ||
+        err.message.includes('cancelled') ||
+        err.message.includes('Another collector'))
+    ) {
       throw err;
     }
     return { locked: true, remoteTracked: false };
@@ -162,46 +223,236 @@ export async function commitListingSettlement(
     buyerPubkey: string;
     mintedAssetAddress: string;
     mintTxSignature: string;
+    originSite?: string;
+    mediaObjectKey?: string;
+    originPointerMemo?: string;
   }
-): Promise<void> {
-  // 1. Update D1 if listing UUID matches
+): Promise<{
+  purgedAtIso?: string;
+  permanentMetadataUri?: string;
+  verifiedGone?: boolean;
+}> {
+  const idToken = await getFirebaseIdToken();
+  let purgedAtIso: string | undefined;
+  let permanentMetadataUri: string | undefined;
+  let verifiedGone = false;
+
+  // 1. Trigger Option B handoff + complete R2 object purge via /api/listings PATCH
   try {
-    await fetch('/api/listings', {
+    const resp = await fetch('/api/listings', {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+      },
       body: JSON.stringify({
         listingId,
         status: 'minted',
         buyerPubkey: payload.buyerPubkey,
         mintedAssetAddress: payload.mintedAssetAddress,
         mintTxSignature: payload.mintTxSignature,
+        originSite: payload.originSite,
+        mediaObjectKey: payload.mediaObjectKey,
       }),
     });
+    if (resp.ok) {
+      const data = (await resp.json()) as {
+        purgedAtIso?: string;
+        permanentMetadataUri?: string;
+        verifiedGone?: boolean;
+      };
+      purgedAtIso = data.purgedAtIso;
+      permanentMetadataUri = data.permanentMetadataUri;
+      verifiedGone = Boolean(data.verifiedGone);
+    }
   } catch {
-    // Ignore when D1 unbound
+    // Ignore when backend offline
   }
 
-  // 2. Commit in Firestore
-  if (!auth.currentUser) return;
-  const ref = doc(db, LISTINGS_COLLECTION, listingId);
-  try {
-    await runTransaction(db, async (tx) => {
-      const snap = await tx.get(ref);
-      if (!snap.exists()) return;
-      tx.update(ref, {
-        status: 'minted',
-        buyerPubkey: payload.buyerPubkey,
-        mintedAssetAddress: payload.mintedAssetAddress,
-        mintTxSignature: payload.mintTxSignature,
-        settlingBy: null,
-        settlingAtMs: null,
-        minted_at: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+  // 2. Commit sold & purged state to Firestore parity ledger
+  if (auth.currentUser) {
+    const ref = doc(db, LISTINGS_COLLECTION, listingId);
+    try {
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists()) return;
+        tx.update(ref, {
+          status: 'minted',
+          storageState: 'purged_sold',
+          purgedAtIso: purgedAtIso ?? new Date().toISOString(),
+          ...(permanentMetadataUri ? { permanentMetadataUri } : {}),
+          ...(payload.originPointerMemo ? { originPointerMemo: payload.originPointerMemo } : {}),
+          buyerPubkey: payload.buyerPubkey,
+          mintedAssetAddress: payload.mintedAssetAddress,
+          mintTxSignature: payload.mintTxSignature,
+          settlingBy: null,
+          settlingAtMs: null,
+          minted_at: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
       });
-    });
-  } catch (err) {
-    console.warn('Firestore listing commit skipped:', err);
+    } catch (err) {
+      console.warn('Firestore listing commit skipped:', err);
+    }
   }
+
+  return { purgedAtIso, permanentMetadataUri, verifiedGone };
+}
+
+export async function cancelAndPurgeListing(
+  edition: MarketplaceEdition,
+  walletProof?: { message: string; signatureBase58: string }
+): Promise<{
+  ok: boolean;
+  purgedAtIso: string;
+  purgedKeys: string[];
+  verifiedGone: boolean;
+}> {
+  const idToken = await getFirebaseIdToken();
+  if (!idToken && !walletProof) {
+    throw new Error('Sign in with your account to cancel and purge this listing.');
+  }
+
+  const resp = await fetch('/api/listings', {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+    },
+    body: JSON.stringify({
+      listingId: edition.id,
+      status: 'cancelled',
+      mediaObjectKey: edition.mediaObjectKey,
+      ...(walletProof
+        ? {
+            cancelMessage: walletProof.message,
+            cancelSignatureBase58: walletProof.signatureBase58,
+          }
+        : {}),
+    }),
+  });
+
+  const data = (await resp.json()) as {
+    ok?: boolean;
+    error?: string;
+    purgedAtIso?: string;
+    purgedKeys?: string[];
+    verifiedGone?: boolean;
+  };
+
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Failed to cancel and purge listing from Cloudflare R2.');
+  }
+
+  const purgedAtIso = data.purgedAtIso ?? new Date().toISOString();
+
+  if (auth.currentUser) {
+    const ref = doc(db, LISTINGS_COLLECTION, edition.id);
+    try {
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists()) return;
+        tx.update(ref, {
+          status: 'cancelled',
+          storageState: 'purged_cancelled',
+          purgedAtIso,
+          settlingBy: null,
+          settlingAtMs: null,
+          updatedAt: serverTimestamp(),
+        });
+      });
+    } catch (err) {
+      console.warn('Firestore cancel update skipped:', err);
+    }
+  }
+
+  return {
+    ok: true,
+    purgedAtIso,
+    purgedKeys: data.purgedKeys ?? [],
+    verifiedGone: Boolean(data.verifiedGone),
+  };
+}
+
+export async function verifyListingsParity(
+  listings: readonly MarketplaceEdition[]
+): Promise<{
+  bucket: R2BucketUsageReport | null;
+  checks: Map<string, ListingParityItemCheck>;
+}> {
+  const idToken = await getFirebaseIdToken();
+  const checks = new Map<string, ListingParityItemCheck>();
+  if (!idToken || listings.length === 0) {
+    return { bucket: null, checks };
+  }
+
+  try {
+    const resp = await fetch('/api/listings/parity', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        listings: listings.slice(0, 60).map((item) => ({
+          listingId: item.id,
+          status: item.status,
+          mediaObjectKey: item.mediaObjectKey,
+          metadataObjectKey: item.metadataObjectKey,
+          imageUrl: item.imageUrl,
+        })),
+      }),
+    });
+    if (!resp.ok) {
+      return { bucket: null, checks };
+    }
+    const json = (await resp.json()) as {
+      bucket?: R2BucketUsageReport | null;
+      checks?: ListingParityItemCheck[];
+    };
+    for (const c of json.checks ?? []) {
+      checks.set(c.listingId, c);
+    }
+    return { bucket: json.bucket ?? null, checks };
+  } catch {
+    return { bucket: null, checks };
+  }
+}
+
+export async function fetchCreatorListings(uid: string): Promise<MarketplaceEdition[]> {
+  const results: MarketplaceEdition[] = [];
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, LISTINGS_COLLECTION),
+        where('creatorUid', '==', uid),
+        orderBy('createdAt', 'desc'),
+        limit(50)
+      )
+    );
+    snap.forEach((docSnap) => {
+      const d = docSnap.data() as MarketplaceEdition;
+      if (d?.id && d?.title) {
+        results.push(d);
+      }
+    });
+  } catch {
+    // Fallback without orderBy index if composite index hasn't been created yet
+    try {
+      const snap = await getDocs(
+        query(collection(db, LISTINGS_COLLECTION), where('creatorUid', '==', uid), limit(50))
+      );
+      snap.forEach((docSnap) => {
+        const d = docSnap.data() as MarketplaceEdition;
+        if (d?.id && d?.title) {
+          results.push(d);
+        }
+      });
+    } catch {
+      // Ignore
+    }
+  }
+  return results;
 }
 
 export async function persistAtomicEvent(event: AtomicEventEntry): Promise<void> {

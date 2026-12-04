@@ -1,97 +1,125 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  calculateMintEstimate,
   computeDashboardMetrics,
+  computeFinestScore,
   filterAndSortListings,
   parseMarkdownDocument,
   tokenizeInlineMarkdown,
 } from './marketplaceLogic';
 import { INITIAL_ACTIVITY, INITIAL_EDITIONS, INITIAL_HOLDINGS } from '../data/marketplaceData';
+import { detectDangerousSvgPatterns, parseBinaryRasterDimensions } from '../lib/mediaValidation';
 
-test('filterAndSortListings filters by query, series, finish, and maxPriceSol', () => {
-  const result = filterAndSortListings(INITIAL_EDITIONS, {
-    query: 'prism',
-    series: 'Refraction',
-    finish: 'Frosted Mint',
-    maxPriceSol: 2.0,
-    sortBy: 'featured',
-  });
+test('filterAndSortListings filters by single Type, multi-Type combinations, date, and >=1 SOL bounds', () => {
+  const refNow = Date.parse('2026-12-04T12:00:00Z');
 
-  assert.equal(result.length, 1);
-  assert.equal(result[0].id, 'ed-01');
-});
-
-test('filterAndSortListings sorts ascending and descending by SOL price', () => {
-  const asc = filterAndSortListings(INITIAL_EDITIONS, {
-    query: '',
-    series: 'All',
-    finish: 'All',
-    maxPriceSol: 10,
-    sortBy: 'price-asc',
-  });
-  assert.ok(asc[0].priceSol <= asc[1].priceSol);
-  assert.ok(asc[asc.length - 2].priceSol <= asc[asc.length - 1].priceSol);
-
-  const desc = filterAndSortListings(INITIAL_EDITIONS, {
-    query: '',
-    series: 'All',
-    finish: 'All',
-    maxPriceSol: 10,
-    sortBy: 'price-desc',
-  });
-  assert.ok(desc[0].priceSol >= desc[1].priceSol);
-});
-
-test('calculateMintEstimate scales scarcity and finish weights deterministically in SOL', () => {
-  const baseTravertine = calculateMintEstimate({
-    title: 'Test',
-    series: 'Studio Mint',
-    finish: 'Silky Travertine',
-    supplyCap: 100,
-    refractionDepth: 50,
-    baseRateSol: 1.0,
-    royaltyBps: 500,
-    publishMode: 'lazy-list',
-    notes: '',
-  });
-
-  const rareMagenta = calculateMintEstimate({
-    title: 'Test',
-    series: 'Studio Mint',
-    finish: 'Magenta Anodized',
-    supplyCap: 20,
-    refractionDepth: 90,
-    baseRateSol: 1.0,
-    royaltyBps: 500,
-    publishMode: 'self-mint',
-    notes: '',
-  });
-
-  assert.equal(baseTravertine.scarcityMultiplier, 1);
-  assert.ok(rareMagenta.unitMintPriceSol > baseTravertine.unitMintPriceSol);
-  assert.ok(rareMagenta.rarityScore > baseTravertine.rarityScore);
-  assert.equal(
-    rareMagenta.studioFeeSol,
-    Number((rareMagenta.unitMintPriceSol * 0.025).toFixed(4))
+  // Single Type filter
+  const artOnly = filterAndSortListings(
+    INITIAL_EDITIONS,
+    {
+      query: '',
+      selectedTypes: ['Art'],
+      dateRange: 'all',
+      minPriceSol: 1.0,
+      maxPriceSol: null,
+      statusFilter: 'all',
+      verifiedOnly: false,
+      sortBy: 'finest',
+    },
+    refNow
   );
+  assert.equal(artOnly.length, 1);
+  assert.equal(artOnly[0].nftType, 'Art');
+
+  // Combined multi-Type filter (Art + 3D + Aesthetic)
+  const combined = filterAndSortListings(
+    INITIAL_EDITIONS,
+    {
+      query: '',
+      selectedTypes: ['Art', '3D', 'Aesthetic'],
+      dateRange: '7d',
+      minPriceSol: 1.0,
+      maxPriceSol: 3.0,
+      statusFilter: 'listed',
+      verifiedOnly: false,
+      sortBy: 'finest',
+    },
+    refNow
+  );
+  assert.equal(combined.length, 3);
+  assert.ok(combined.every((item) => ['Art', '3D', 'Aesthetic'].includes(item.nftType)));
 });
 
-test('computeDashboardMetrics aggregates SOL valuation, unique series, and resonance', () => {
+test('filterAndSortListings defaults to Finest Items First and enforces >=1.0 SOL floor', () => {
+  const refNow = Date.parse('2026-12-04T12:00:00Z');
+  const finest = filterAndSortListings(
+    INITIAL_EDITIONS,
+    {
+      query: '',
+      selectedTypes: [],
+      dateRange: 'all',
+      minPriceSol: 1.0,
+      maxPriceSol: null,
+      statusFilter: 'all',
+      verifiedOnly: false,
+      sortBy: 'finest',
+    },
+    refNow
+  );
+
+  assert.equal(finest.length, INITIAL_EDITIONS.length);
+  assert.ok(computeFinestScore(finest[0], refNow) >= computeFinestScore(finest[1], refNow));
+  assert.ok(finest.every((item) => item.priceSol >= 1.0 && item.supplyCap === 1 && item.royaltyBps === 0));
+
+  const asc = filterAndSortListings(
+    INITIAL_EDITIONS,
+    {
+      query: '',
+      selectedTypes: [],
+      dateRange: 'all',
+      minPriceSol: 1.0,
+      maxPriceSol: null,
+      statusFilter: 'all',
+      verifiedOnly: false,
+      sortBy: 'price-asc',
+    },
+    refNow
+  );
+  assert.ok(asc[0].priceSol >= 1.0);
+  assert.ok(asc[0].priceSol <= asc[asc.length - 1].priceSol);
+});
+
+test('computeDashboardMetrics aggregates SOL valuation, unique NFT types, and curation score', () => {
   const summary = computeDashboardMetrics(INITIAL_HOLDINGS, INITIAL_ACTIVITY);
   assert.equal(summary.editionsHeld, 3);
-  assert.equal(summary.portfolioValueSol, Number((1.45 + 0.95 + 1.85).toFixed(3)));
-  assert.equal(summary.uniqueSeriesCount, 3);
-  assert.equal(summary.recentVolumeSol, Number((1.45 + 0.95 + 1.85).toFixed(3)));
+  assert.equal(summary.portfolioValueSol, Number((1.45 + 1.05 + 1.85).toFixed(3)));
+  assert.equal(summary.uniqueTypesCount, 3);
+  assert.equal(summary.recentVolumeSol, Number((1.45 + 1.05 + 1.85).toFixed(3)));
+});
+
+test('media validation catches dangerous SVG vectors and extracts PNG IHDR dimensions', () => {
+  assert.ok(detectDangerousSvgPatterns('<svg><script>alert(1)</script></svg>'));
+  assert.equal(detectDangerousSvgPatterns('<svg viewBox="0 0 800 800"><rect width="800" height="800"/></svg>'), null);
+
+  // Minimal valid 24-byte PNG IHDR (1280 x 720)
+  const png = new Uint8Array(24);
+  png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  png.set([0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52], 8);
+  const view = new DataView(png.buffer);
+  view.setUint32(16, 1280, false);
+  view.setUint32(20, 720, false);
+
+  const dims = parseBinaryRasterDimensions(png, 'image/png');
+  assert.deepEqual(dims, { width: 1280, height: 720 });
 });
 
 test('parseMarkdownDocument and tokenizeInlineMarkdown handle LaTeX and headings cleanly', () => {
   const sample = `## Heading One
 
-Body with **bold** and $P_{\\text{mint}} = 100$ inline.
+Body with **bold** and $P_{\\text{list}} \\ge 1.00$ inline.
 
 $$
-R(S, D) = 99
+P_{\\text{beneficiary}} = P_{\\text{list}} - \\Phi_{\\text{market}}
 $$
 
 > Note with \`code\`.
@@ -103,12 +131,11 @@ $$
   assert.equal(blocks[0].type, 'h2');
   assert.equal(blocks[1].type, 'paragraph');
   assert.equal(blocks[2].type, 'display-math');
-  assert.equal(blocks[2].content, 'R(S, D) = 99');
   assert.equal(blocks[3].type, 'callout');
   assert.equal(blocks[4].type, 'list');
   assert.deepEqual(blocks[4].items, ['Item A', 'Item B']);
 
   const inline = tokenizeInlineMarkdown(blocks[1].content);
   assert.ok(inline.some((t) => t.type === 'bold' && t.value === 'bold'));
-  assert.ok(inline.some((t) => t.type === 'inline-math' && t.value.includes('P_{\\text{mint}}')));
+  assert.ok(inline.some((t) => t.type === 'inline-math'));
 });

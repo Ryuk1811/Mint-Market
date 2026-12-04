@@ -12,6 +12,8 @@ export interface Env {
   R2_SECRET_ACCESS_KEY?: string;
   R2_PUBLIC_BASE_URL?: string;
   CLOUDFLARE_ACCOUNT_ID?: string;
+  FIREBASE_PROJECT_ID?: string;
+  PINATA_JWT?: string;
   MINT_MARKET_R2?: R2Bucket;
   MINT_MARKET_DB?: D1Database;
 }

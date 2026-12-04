@@ -4,6 +4,7 @@ import * as ed25519 from '@noble/ed25519';
 import { Keypair, LAMPORTS_PER_SOL } from '@solana/web3.js';
 import bs58 from 'bs58';
 import {
+  LazyMintVoucherSchema,
   buildSiwsStatement,
   serializeLazyMintVoucher,
   verifyCreatorVoucherSignature,
@@ -29,19 +30,25 @@ test('computeAtomicPriceSplit splits SOL price into exact integer lamports', () 
   assert.equal(split.creatorPayoutLamports + split.marketplaceFeeLamports, split.totalLamports);
 });
 
-test('creator Ed25519 voucher signature verifies valid payload and rejects tampering/expiry', async () => {
+test('creator Ed25519 voucher enforces >=1 SOL, 1-of-1, 0% royalty, beneficiary binding & rejects tampering', async () => {
   const creator = Keypair.generate();
+  const beneficiary = Keypair.generate();
   const secretSeed = creator.secretKey.slice(0, 32);
 
   const voucher: LazyMintVoucher = {
     version: 1,
     network: 'mainnet-beta',
+    protocol: 'solana',
     listingId: '550e8400-e29b-41d4-a716-446655440000',
     creator: creator.publicKey.toBase58(),
-    metadataUri: 'https://assets.mintmarket.pages.dev/lazy-metadata/sample.json',
-    name: 'Mint Prism #01',
+    beneficiary: beneficiary.publicKey.toBase58(),
+    nftType: 'Art',
+    craftedBy: 'Atelier Solis',
+    metadataUri: 'https://mintmarket.pages.dev/api/metadata?id=550e8400-e29b-41d4-a716-446655440000',
+    name: 'Mint Prism 1-of-1',
     priceLamports: LAMPORTS_PER_SOL,
-    royaltyBps: 500,
+    royaltyBps: 0,
+    supplyCap: 1,
     nonce: 'nonce-1234567890abcdef',
     expiresAtUnix: 4_102_444_800,
   };
@@ -53,10 +60,25 @@ test('creator Ed25519 voucher signature verifies valid payload and rejects tampe
   const validRes = await verifyCreatorVoucherSignature(voucher, sigBase58, 1_700_000_000);
   assert.equal(validRes.valid, true);
 
+  // Sub-1 SOL listing rejected strictly by schema
+  const underMinRes = LazyMintVoucherSchema.safeParse({
+    ...voucher,
+    priceLamports: LAMPORTS_PER_SOL - 1,
+  });
+  assert.equal(underMinRes.success, false);
+
   // Price tampering invalidates Ed25519 signature
-  const tampered = { ...voucher, priceLamports: 100 };
+  const tampered = { ...voucher, priceLamports: 2 * LAMPORTS_PER_SOL };
   const tamperedRes = await verifyCreatorVoucherSignature(tampered, sigBase58, 1_700_000_000);
   assert.equal(tamperedRes.valid, false);
+
+  // Beneficiary tampering invalidates Ed25519 signature
+  const hijackedBeneficiary = {
+    ...voucher,
+    beneficiary: Keypair.generate().publicKey.toBase58(),
+  };
+  const hijackRes = await verifyCreatorVoucherSignature(hijackedBeneficiary, sigBase58, 1_700_000_000);
+  assert.equal(hijackRes.valid, false);
 
   // Expired voucher fails check
   const expiredRes = await verifyCreatorVoucherSignature(voucher, sigBase58, 4_102_444_801);

@@ -6,7 +6,24 @@
 import * as ed25519 from '@noble/ed25519';
 import bs58 from 'bs58';
 import { z } from 'zod';
-import { SOLANA_CLUSTER_ID, isValidSolanaAddress } from './solanaConfig';
+import {
+  MIN_LISTING_LAMPORTS,
+  SOLANA_CLUSTER_ID,
+  isValidSolanaAddress,
+} from './solanaConfig';
+
+export const NFT_TYPE_VALUES = [
+  'Art',
+  'Photo',
+  'Meme',
+  'Meta',
+  'Aesthetic',
+  'Random',
+  'Generative',
+  '3D',
+  'Pixel',
+  'Collectible',
+] as const;
 
 export const MetadataAttributeSchema = z.object({
   trait_type: z.string().trim().min(1).max(64),
@@ -18,23 +35,50 @@ export const MetadataFileSchema = z.object({
     .string()
     .url()
     .refine((u) => u.startsWith('https://'), 'Asset file URI must use https://'),
-  type: z.string().trim().min(3).max(64),
+  type: z.enum(['image/png', 'image/jpeg', 'image/svg+xml']),
+});
+
+export const MetadataCreatorSchema = z.object({
+  address: z
+    .string()
+    .refine(isValidSolanaAddress, 'Beneficiary creator address must be valid on-curve Solana pubkey'),
+  share: z.literal(100),
+});
+
+export const OriginProvenanceSchema = z.object({
+  platform: z.literal('Mint Market'),
+  site: z.string().url(),
+  listing_id: z.string().min(1).max(128),
+  protocol: z.literal('solana'),
+  supply: z.literal('1 of 1'),
+  royalty: z.literal('0%'),
+  sha256: z.string().max(128).optional(),
+  storage_state: z.enum(['active_r2', 'purged_sold', 'purged_cancelled']).optional(),
+  tx_signature: z.string().max(128).optional(),
+  asset_address: z.string().max(64).optional(),
+  permanent_image_uri: z.string().url().optional(),
 });
 
 export const LazyMintMetadataSchema = z.object({
   name: z.string().trim().min(1).max(32),
-  symbol: z.string().trim().min(1).max(10).default('MINT'),
+  symbol: z.string().trim().min(1).max(10).default('MM1'),
   description: z.string().trim().min(1).max(1000),
   image: z
     .string()
     .url()
     .refine((u) => u.startsWith('https://'), 'Metadata image URL must use https://'),
-  external_url: z.string().url().optional(),
+  external_url: z
+    .string()
+    .url()
+    .refine((u) => u.startsWith('https://') || u.startsWith('http://'), 'External URL must be HTTP(S)')
+    .optional(),
+  origin_provenance: OriginProvenanceSchema.optional(),
   attributes: z.array(MetadataAttributeSchema).max(32).default([]),
   properties: z
     .object({
       category: z.enum(['image', 'video', 'audio', 'vr', 'html']).default('image'),
       files: z.array(MetadataFileSchema).min(1).max(8),
+      creators: z.array(MetadataCreatorSchema).min(1).max(1).optional(),
     })
     .optional(),
 });
@@ -44,21 +88,27 @@ export type LazyMintMetadata = z.infer<typeof LazyMintMetadataSchema>;
 export const LazyMintVoucherSchema = z.object({
   version: z.literal(1),
   network: z.literal(SOLANA_CLUSTER_ID),
+  protocol: z.literal('solana'),
   listingId: z.string().uuid(),
   creator: z
     .string()
-    .refine(isValidSolanaAddress, 'Creator must be a valid Solana Mainnet public key'),
+    .refine(isValidSolanaAddress, 'Creator signer must be a valid Solana Mainnet public key'),
+  beneficiary: z
+    .string()
+    .refine(isValidSolanaAddress, 'Beneficiary address must be a valid Solana Mainnet public key'),
+  nftType: z.enum(NFT_TYPE_VALUES),
+  craftedBy: z.string().trim().min(1).max(64),
   metadataUri: z
     .string()
     .url()
     .refine((u) => u.startsWith('https://'), 'Metadata URI must use https://'),
   name: z.string().trim().min(1).max(32),
-  priceLamports: z.number().int().positive(),
-  royaltyBps: z.number().int().min(0).max(2500),
-  collectionAddress: z
-    .string()
-    .refine(isValidSolanaAddress, 'Invalid collection public key')
-    .optional(),
+  priceLamports: z
+    .number()
+    .int()
+    .min(MIN_LISTING_LAMPORTS, 'Minimum listing price is strictly 1.00 SOL'),
+  royaltyBps: z.literal(0),
+  supplyCap: z.literal(1),
   nonce: z.string().trim().min(12).max(64),
   expiresAtUnix: z.number().int().positive(),
 });
@@ -71,22 +121,51 @@ export interface SignedLazyMintListing {
   creatorSignatureBase58: string;
 }
 
+export function buildOriginPointerMemoText(params: {
+  originSite: string;
+  listingId: string;
+  name: string;
+  nftType: string;
+  craftedBy: string;
+  beneficiaryAddress: string;
+  sha256?: string;
+  metadataUri: string;
+}): string {
+  const site = params.originSite.replace(/\|/g, '').slice(0, 80);
+  const by = params.craftedBy.trim().replace(/\|/g, '').slice(0, 32);
+  const digest = params.sha256 ? params.sha256.slice(0, 16) : 'onchain';
+  return [
+    'MintMarket:v1',
+    `site:${site}`,
+    `listing:${params.listingId}`,
+    `type:${params.nftType}`,
+    `by:${by}`,
+    `beneficiary:${params.beneficiaryAddress}`,
+    `sha256:${digest}`,
+    `uri:${params.metadataUri}`,
+  ].join('|');
+}
+
 /**
- * Produces a deterministic, human-auditable canonical UTF-8 payload
- * for the creator's off-chain Ed25519 signature and on-chain Ed25519SigVerify.
+ * Produces a deterministic canonical UTF-8 payload for Ed25519 off-chain creator signing
+ * and on-chain Ed25519SigVerify atomic verification.
  */
 export function serializeLazyMintVoucher(voucher: LazyMintVoucher): Uint8Array {
   const validated = LazyMintVoucherSchema.parse(voucher);
   const canonical = [
     'MINT_MARKET_LAZY_MINT_V1',
     `network:${validated.network}`,
+    `protocol:${validated.protocol}`,
     `listing:${validated.listingId}`,
     `creator:${validated.creator}`,
+    `beneficiary:${validated.beneficiary}`,
+    `nft_type:${validated.nftType}`,
+    `crafted_by:${validated.craftedBy}`,
     `name:${validated.name}`,
     `uri:${validated.metadataUri}`,
     `price_lamports:${validated.priceLamports}`,
     `royalty_bps:${validated.royaltyBps}`,
-    `collection:${validated.collectionAddress ?? 'none'}`,
+    `supply_cap:${validated.supplyCap}`,
     `nonce:${validated.nonce}`,
     `expires_at:${validated.expiresAtUnix}`,
   ].join('\n');

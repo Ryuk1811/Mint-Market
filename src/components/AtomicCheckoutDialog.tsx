@@ -15,6 +15,7 @@ import {
   rollbackListingSettlementLock,
 } from '../lib/firestoreLedger';
 import { getSolanaExplorerAddressUrl, getSolanaExplorerTxUrl } from '../lib/heliusClient';
+import { getNftTypeMeta } from '../lib/nftTypes';
 import {
   computeAtomicPriceSplit,
   getClientMarketplaceFeeBps,
@@ -33,7 +34,14 @@ interface AtomicCheckoutDialogProps {
   onClose: () => void;
   onSettled: (
     edition: MarketplaceEdition,
-    result: { txSignature: string; assetAddress: string; buyerPubkey: string }
+    result: {
+      txSignature: string;
+      assetAddress: string;
+      buyerPubkey: string;
+      purgedAtIso?: string;
+      permanentMetadataUri?: string;
+      originPointerMemo?: string;
+    }
   ) => void;
   onCloneToStudio: (edition: MarketplaceEdition) => void;
   onAtomicEvent: (event: AtomicEventEntry) => void;
@@ -92,6 +100,7 @@ export function AtomicCheckoutDialog({
   const hasTreasury = Boolean(getClientTreasuryAddress());
   const feeBps = getClientMarketplaceFeeBps();
   const split = computeAtomicPriceSplit(edition.priceSol, feeBps, hasTreasury);
+  const typeMeta = getNftTypeMeta(edition.nftType);
 
   const creatorSol = split.creatorPayoutLamports / 1_000_000_000;
   const feeSol = split.marketplaceFeeLamports / 1_000_000_000;
@@ -102,7 +111,7 @@ export function AtomicCheckoutDialog({
       return;
     }
     if (!edition.voucher || !edition.creatorSignatureBase58) {
-      setErrorMsg('This reference item has no signed creator voucher. Clone it in Mint Machine to sign a live Mainnet voucher.');
+      setErrorMsg('This reference item has no signed creator voucher. Load it in Mint Machine to sign a live Mainnet voucher.');
       return;
     }
 
@@ -137,27 +146,35 @@ export function AtomicCheckoutDialog({
     let locked = false;
 
     try {
-      emitEvent('locking', 'Acquiring atomic reservation lock for lazy-mint voucher...');
+      emitEvent('locking', 'Acquiring atomic reservation lock for 1-of-1 lazy-mint voucher...');
       await acquireListingSettlementLock(edition.id, buyerAddress);
       locked = true;
+
+      const originSite =
+        typeof window !== 'undefined' ? window.location.origin : 'https://mintmarket.pages.dev';
 
       const execRes = await executeAtomicBuyAndMint({
         connection,
         wallet,
         voucher: edition.voucher,
         creatorSignatureBase58: edition.creatorSignatureBase58,
+        sha256: edition.sha256,
+        originSite,
         onStage: (stage, detail) => emitEvent(stage, detail),
       });
 
-      await commitListingSettlement(edition.id, {
+      const settlement = await commitListingSettlement(edition.id, {
         buyerPubkey: buyerAddress,
         mintedAssetAddress: execRes.assetAddress,
         mintTxSignature: execRes.txSignature,
+        originSite,
+        mediaObjectKey: edition.mediaObjectKey,
+        originPointerMemo: execRes.originPointerMemo,
       });
 
       emitEvent(
         'committed',
-        'Atomic Buy & Mint committed — payment settled and Metaplex Core NFT minted to buyer.',
+        'Atomic Buy & Mint committed — Beneficiary paid, platform fee settled, 1-of-1 Core NFT minted & R2 cache purged.',
         { txSignature: execRes.txSignature, assetAddress: execRes.assetAddress }
       );
 
@@ -169,6 +186,9 @@ export function AtomicCheckoutDialog({
         txSignature: execRes.txSignature,
         assetAddress: execRes.assetAddress,
         buyerPubkey: buyerAddress,
+        purgedAtIso: settlement.purgedAtIso,
+        permanentMetadataUri: settlement.permanentMetadataUri,
+        originPointerMemo: execRes.originPointerMemo,
       });
       void refreshWalletData();
     } catch (err) {
@@ -198,7 +218,7 @@ export function AtomicCheckoutDialog({
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-1">
             <span className="font-heading text-xs font-bold text-[#D81B80]">
-              {edition.code} · {hasLiveVoucher ? 'Signed Lazy-Mint Voucher' : 'Studio Reference'}
+              {edition.code} &middot; {hasLiveVoucher ? 'Signed 1-of-1 Voucher' : 'Studio Reference'}
             </span>
             <PHeading
               id="atomic-checkout-title"
@@ -233,21 +253,31 @@ export function AtomicCheckoutDialog({
             <div className="font-heading text-sm font-bold text-[#1F1916] truncate">
               {edition.title}
             </div>
-            <div className="font-body text-xs text-[#4B4039]">
-              {edition.series} · {edition.finish} · {edition.royaltyBps / 100}% Royalty
+            <div className="font-body text-xs text-[#4B4039] flex items-center gap-1.5">
+              <span
+                aria-hidden="true"
+                className="w-2 h-2 rounded-[2px] shrink-0"
+                style={{
+                  backgroundColor: typeMeta.indicatorHex,
+                  border: typeMeta.borderHex ? `1px solid ${typeMeta.borderHex}` : undefined,
+                }}
+              />
+              <span>{typeMeta.label}</span>
+              <span aria-hidden="true">&middot;</span>
+              <span>{edition.craftedBy}</span>
+              <span aria-hidden="true">&middot;</span>
+              <span>0% Royalty</span>
             </div>
-            {edition.creatorPubkey && (
-              <div className="font-heading text-[11px] text-[#6C5E54] tabular-nums">
-                Creator: {truncateAddress(edition.creatorPubkey, 5, 5)}
-              </div>
-            )}
+            <div className="font-heading text-[11px] text-[#6C5E54] tabular-nums">
+              Beneficiary: {truncateAddress(edition.beneficiaryAddress, 5, 5)}
+            </div>
           </div>
           <div className="font-heading text-lg font-bold text-[#D81B80] tabular-nums shrink-0">
-            {formatSol(edition.priceSol, 3)}
+            {formatSol(edition.priceSol, 2)}
           </div>
         </div>
 
-        {/* Atomic Transaction Instruction Breakdown */}
+        {/* Single Atomic Transaction Breakdown */}
         <div className="rounded-xl border border-[#1F1916]/12 bg-[#E8D8C3]/45 p-4 space-y-2 font-heading text-xs">
           <div className="flex items-center justify-between">
             <span className="text-[#4B4039]">1. Ed25519SigVerify</span>
@@ -256,17 +286,19 @@ export function AtomicCheckoutDialog({
             </span>
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-[#4B4039]">2. Creator Payout</span>
+            <span className="text-[#4B4039]">
+              2. Beneficiary Payout ({truncateAddress(edition.beneficiaryAddress, 4, 4)})
+            </span>
             <span className="text-[#1F1916] font-bold tabular-nums">
               {formatSol(creatorSol, 4)}
             </span>
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-[#4B4039]">3. Protocol Fee</span>
+            <span className="text-[#4B4039]">3. Platform Fee</span>
             <span className="text-[#1F1916] tabular-nums">{formatSol(feeSol, 4)}</span>
           </div>
           <div className="flex items-center justify-between pt-1.5 border-t border-[#1F1916]/10">
-            <span className="text-[#4B4039]">4. Metaplex Core Mint</span>
+            <span className="text-[#4B4039]">4. 1-of-1 Immutable Core Mint</span>
             <span className="text-[#D81B80] font-semibold">
               {wallet.publicKey ? `To ${truncateAddress(wallet.publicKey.toBase58(), 4, 4)}` : 'To Buyer Wallet'}
             </span>

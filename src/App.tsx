@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Provider as SpectrumProvider, lightTheme } from '@adobe/react-spectrum';
 import { auth, logOut, onAuthStateChanged, type User } from './lib/firebaseClient';
-import { fetchPersistedListingsAndEvents, persistAtomicEvent } from './lib/firestoreLedger';
+import {
+  cancelAndPurgeListing,
+  fetchCreatorListings,
+  fetchPersistedListingsAndEvents,
+  persistAtomicEvent,
+} from './lib/firestoreLedger';
 import { PorscheDesignSystemProvider } from '@porsche-design-system/components-react';
 import { ThemeProvider as PrimerThemeProvider } from '@primer/react';
 import './lib/materialWeb';
@@ -20,6 +25,7 @@ import {
   INITIAL_EDITIONS,
   INITIAL_HOLDINGS,
 } from './data/marketplaceData';
+import { MIN_LISTING_PRICE_SOL } from './lib/solanaConfig';
 import type {
   ActivityEntry,
   AtomicEventEntry,
@@ -29,15 +35,18 @@ import type {
 } from './types/marketplace';
 
 const DEFAULT_STUDIO_CONFIG: MintStudioConfig = {
-  title: 'Lucent Mint Study #01',
-  series: 'Refraction',
-  finish: 'Frosted Mint',
-  supplyCap: 25,
-  refractionDepth: 75,
-  baseRateSol: 0.85,
-  royaltyBps: 500,
-  publishMode: 'lazy-list',
-  notes: '',
+  name: '',
+  craftedBy: '',
+  nftType: 'Art',
+  sidenote: '',
+  protocol: 'solana',
+  beneficiaryAddress: '',
+  priceSol: MIN_LISTING_PRICE_SOL,
+  publishMode: 'mintmarket-listing',
+  symbol: 'MM1',
+  externalUrl: '',
+  customTraits: [],
+  uploadedMedia: null,
 };
 
 export default function App() {
@@ -74,11 +83,13 @@ export default function App() {
     void fetchPersistedListingsAndEvents().then(({ listings, events }) => {
       if (!active) return;
       if (listings.length > 0) {
-        setEditions((prev) => {
-          const seen = new Set(listings.map((l) => l.id));
-          const merged = [...listings, ...prev.filter((item) => !seen.has(item.id))];
-          return merged;
-        });
+        const validListings = listings.filter((item) => item.priceSol >= MIN_LISTING_PRICE_SOL);
+        if (validListings.length > 0) {
+          setEditions((prev) => {
+            const seen = new Set(validListings.map((l) => l.id));
+            return [...validListings, ...prev.filter((item) => !seen.has(item.id))];
+          });
+        }
       }
       if (events.length > 0) {
         setAtomicEvents((prev) => {
@@ -87,12 +98,31 @@ export default function App() {
         });
       }
     });
+
+    if (currentUser?.uid) {
+      void fetchCreatorListings(currentUser.uid).then((mine) => {
+        if (!active || mine.length === 0) return;
+        setEditions((prev) => {
+          const seen = new Set(mine.map((l) => l.id));
+          return [...mine, ...prev.filter((item) => !seen.has(item.id))];
+        });
+      });
+    }
+
     return () => {
       active = false;
     };
   }, [currentUser?.uid]);
 
   const ownedIds = useMemo(() => new Set(holdings.map((h) => h.id)), [holdings]);
+  const creatorListings = useMemo(() => {
+    if (!currentUser) return [];
+    return editions.filter(
+      (item) =>
+        item.creatorUid === currentUser.uid &&
+        (item.listingMode === 'lazy-voucher' || Boolean(item.voucher) || Boolean(item.storageBucket))
+    );
+  }, [editions, currentUser]);
 
   const handleAuthClick = useCallback(async () => {
     if (isSignedIn) {
@@ -130,12 +160,23 @@ export default function App() {
   const handleAtomicSettled = useCallback(
     (
       edition: MarketplaceEdition,
-      result: { txSignature: string; assetAddress: string; buyerPubkey: string }
+      result: {
+        txSignature: string;
+        assetAddress: string;
+        buyerPubkey: string;
+        purgedAtIso?: string;
+        permanentMetadataUri?: string;
+        originPointerMemo?: string;
+      }
     ) => {
       const settledEdition: MarketplaceEdition = {
         ...edition,
         listingMode: 'on-chain',
         status: 'minted',
+        storageState: 'purged_sold',
+        purgedAtIso: result.purgedAtIso ?? new Date().toISOString(),
+        permanentMetadataUri: result.permanentMetadataUri ?? edition.permanentMetadataUri,
+        originPointerMemo: result.originPointerMemo ?? edition.originPointerMemo,
         mintTxSignature: result.txSignature,
         mintedAssetAddress: result.assetAddress,
         buyerPubkey: result.buyerPubkey,
@@ -163,6 +204,38 @@ export default function App() {
       ]);
     },
     []
+  );
+
+  const handleCancelListing = useCallback(
+    async (edition: MarketplaceEdition) => {
+      const res = await cancelAndPurgeListing(edition);
+      setEditions((prev) =>
+        prev.map((item) =>
+          item.id === edition.id
+            ? {
+                ...item,
+                status: 'cancelled',
+                storageState: 'purged_cancelled',
+                purgedAtIso: res.purgedAtIso,
+              }
+            : item
+        )
+      );
+      handleAtomicEvent({
+        id: `ev-cancel-${Date.now()}`,
+        kind: 'CANCEL_LISTING',
+        stage: 'committed',
+        editionTitle: edition.title,
+        editionCode: edition.code,
+        amountSol: edition.priceSol,
+        lamports: Math.round(edition.priceSol * 1_000_000_000),
+        walletAddress: edition.creatorPubkey ?? edition.beneficiaryAddress,
+        detail: `Cancelled listing ${edition.code} and verified R2 purge of ${res.purgedKeys.length} object(s).`,
+        timestampIso: res.purgedAtIso,
+        timestampLabel: 'Just now',
+      });
+    },
+    [handleAtomicEvent]
   );
 
   const handleLazyListed = useCallback((newEdition: MarketplaceEdition) => {
@@ -205,15 +278,18 @@ export default function App() {
 
   const handleCloneToStudio = useCallback((edition: MarketplaceEdition) => {
     setStudioConfig({
-      title: `${edition.title} · Remix`,
-      series: edition.series,
-      finish: edition.finish,
-      supplyCap: edition.supplyCap,
-      refractionDepth: Math.min(100, Math.max(20, edition.resonanceIndex)),
-      baseRateSol: Math.max(0.1, Number((edition.priceSol * 0.65).toFixed(2))),
-      royaltyBps: edition.royaltyBps,
-      publishMode: 'lazy-list',
-      notes: edition.summary,
+      name: `${edition.title.slice(0, 24)} Remix`,
+      craftedBy: edition.craftedBy,
+      nftType: edition.nftType,
+      sidenote: edition.sidenote,
+      protocol: 'solana',
+      beneficiaryAddress: edition.beneficiaryAddress,
+      priceSol: Math.max(MIN_LISTING_PRICE_SOL, edition.priceSol),
+      publishMode: 'mintmarket-listing',
+      symbol: edition.optionalSymbol || 'MM1',
+      externalUrl: edition.externalUrl || '',
+      customTraits: edition.attributes ? [...edition.attributes] : [],
+      uploadedMedia: null,
     });
     setQuickLookEdition(null);
     setActiveTab('mint-machine');
@@ -271,6 +347,8 @@ export default function App() {
                       onNavigate={setActiveTab}
                       atomicEvents={atomicEvents}
                       onAtomicEvent={handleAtomicEvent}
+                      isSignedIn={isSignedIn}
+                      onRequireSignIn={() => setSignInModalOpen(true)}
                     />
                   )}
 
@@ -279,9 +357,13 @@ export default function App() {
                       holdings={holdings}
                       activity={activity}
                       atomicEvents={atomicEvents}
+                      currentUser={currentUser}
+                      creatorListings={creatorListings}
                       onInspectEdition={setQuickLookEdition}
                       onNavigate={setActiveTab}
                       onAtomicEvent={handleAtomicEvent}
+                      onCancelListing={handleCancelListing}
+                      onRequireSignIn={() => setSignInModalOpen(true)}
                     />
                   )}
                 </main>

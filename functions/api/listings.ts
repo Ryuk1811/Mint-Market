@@ -1,35 +1,32 @@
-import * as ed25519 from '@noble/ed25519';
-import bs58 from 'bs58';
 import { z } from 'zod';
 import type { Env } from './health';
+import { compressPayloadForStorage } from '../../src/lib/compression';
+import { verifyFirebaseBearerToken } from '../../src/lib/firebaseAuthServer';
+import {
+  LazyMintMetadataSchema,
+  LazyMintVoucherSchema,
+  verifyCreatorVoucherSignature,
+  verifyWalletMessageSignature,
+} from '../../src/lib/lazyMintVoucher';
+import {
+  attemptPinataHandoffBeforePurge,
+  extractR2KeyFromUrl,
+} from '../../src/lib/optionBHandoff';
+import {
+  deleteAndVerifyPurgeR2,
+  putCompressedR2Object,
+} from '../../src/lib/r2Storage';
 
 const ListingSubmitSchema = z.object({
-  voucher: z.object({
-    version: z.literal(1),
-    network: z.literal('mainnet-beta'),
-    listingId: z.string().uuid(),
-    creator: z.string().min(32).max(44),
-    metadataUri: z
-      .string()
-      .url()
-      .refine((u) => u.startsWith('https://'), 'Metadata URI must use https://'),
-    name: z.string().trim().min(1).max(32),
-    priceLamports: z.number().int().positive(),
-    royaltyBps: z.number().int().min(0).max(2500),
-    collectionAddress: z.string().min(32).max(44).optional(),
-    nonce: z.string().trim().min(12).max(64),
-    expiresAtUnix: z.number().int().positive(),
-  }),
-  metadata: z.object({
-    name: z.string().trim().min(1).max(32),
-    symbol: z.string().trim().min(1).max(10).default('MINT'),
-    description: z.string().trim().min(1).max(1000),
-    image: z
-      .string()
-      .url()
-      .refine((u) => u.startsWith('https://'), 'Image URL must use https://'),
-  }),
+  voucher: LazyMintVoucherSchema,
+  metadata: LazyMintMetadataSchema,
   creatorSignatureBase58: z.string().min(64).max(128),
+  mediaObjectKey: z.string().max(180).optional(),
+  rawBytes: z.number().int().nonnegative().optional(),
+  storedBytes: z.number().int().nonnegative().optional(),
+  compressionCodec: z.enum(['gzip', 'none']).optional(),
+  savingsPercent: z.number().min(0).max(100).optional(),
+  sha256: z.string().max(128).optional(),
 });
 
 const SettlePatchSchema = z.object({
@@ -38,24 +35,10 @@ const SettlePatchSchema = z.object({
   mintedAssetAddress: z.string().min(32).max(44).optional(),
   mintTxSignature: z.string().min(64).max(128).optional(),
   buyerPubkey: z.string().min(32).max(44).optional(),
+  cancelMessage: z.string().max(512).optional(),
+  cancelSignatureBase58: z.string().max(128).optional(),
+  mediaObjectKey: z.string().max(180).optional(),
 });
-
-function canonicalizeVoucher(v: z.infer<typeof ListingSubmitSchema>['voucher']): Uint8Array {
-  const canonical = [
-    'MINT_MARKET_LAZY_MINT_V1',
-    `network:${v.network}`,
-    `listing:${v.listingId}`,
-    `creator:${v.creator}`,
-    `name:${v.name}`,
-    `uri:${v.metadataUri}`,
-    `price_lamports:${v.priceLamports}`,
-    `royalty_bps:${v.royaltyBps}`,
-    `collection:${v.collectionAddress ?? 'none'}`,
-    `nonce:${v.nonce}`,
-    `expires_at:${v.expiresAtUnix}`,
-  ].join('\n');
-  return new TextEncoder().encode(canonical);
-}
 
 export const onRequestGet: PagesFunction<Env> = async ({ env }) => {
   if (!env.MINT_MARKET_DB) {
@@ -63,7 +46,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ env }) => {
       {
         listings: [],
         configured: false,
-        message: 'Bind [[d1_databases]] MINT_MARKET_DB in wrangler.toml to persist off-chain listings.',
+        message: 'Using Firestore ledger + Cloudflare R2 bucket mintmarket.',
       },
       { status: 200 }
     );
@@ -99,61 +82,70 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
 
   const { voucher, metadata, creatorSignatureBase58 } = parsed.data;
-  const nowUnix = Math.floor(Date.now() / 1000);
-  if (voucher.expiresAtUnix <= nowUnix) {
-    return Response.json({ error: 'Listing voucher is already expired' }, { status: 400 });
+  const verified = await verifyCreatorVoucherSignature(voucher, creatorSignatureBase58);
+  if (!verified.valid) {
+    return Response.json({ error: verified.reason ?? 'Creator signature verification failed' }, { status: 401 });
   }
 
-  try {
-    const pubBytes = bs58.decode(voucher.creator);
-    const sigBytes = bs58.decode(creatorSignatureBase58);
-    if (pubBytes.length !== 32 || sigBytes.length !== 64) {
-      return Response.json({ error: 'Malformed Ed25519 key or signature' }, { status: 400 });
-    }
-    const valid = await ed25519.verifyAsync(sigBytes, canonicalizeVoucher(voucher), pubBytes);
-    if (!valid) {
-      return Response.json({ error: 'Creator signature verification failed' }, { status: 401 });
-    }
-  } catch {
-    return Response.json({ error: 'Signature verification error' }, { status: 400 });
-  }
+  const authRes = await verifyFirebaseBearerToken(
+    request.headers.get('Authorization'),
+    env.FIREBASE_PROJECT_ID || 'mintmarket1'
+  );
+  const creatorUid = authRes.verified ? authRes.user.uid : 'wallet-only';
 
-  if (!env.MINT_MARKET_DB) {
-    return Response.json(
-      {
-        verified: true,
-        persisted: false,
-        listingId: voucher.listingId,
-        message: 'Voucher signature verified; using client Firestore ledger when D1 is unbound.',
-      },
-      { status: 202 }
-    );
-  }
+  const metadataKey = `metadata/${voucher.listingId}.json`;
+  const mediaObjectKey = parsed.data.mediaObjectKey || extractR2KeyFromUrl(metadata.image);
+  const compressedMeta = await compressPayloadForStorage(
+    new TextEncoder().encode(JSON.stringify(metadata)),
+    'application/json'
+  );
 
-  await env.MINT_MARKET_DB.prepare(
-    `INSERT INTO lazy_listings (
-      listing_id, creator_pubkey, name, metadata_uri, metadata_json,
-      price_lamports, royalty_bps, collection_address, nonce,
-      expires_at_unix, creator_signature, status
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'listed')`
-  )
-    .bind(
-      voucher.listingId,
-      voucher.creator,
-      voucher.name,
-      voucher.metadataUri,
-      JSON.stringify(metadata),
-      voucher.priceLamports,
-      voucher.royaltyBps,
-      voucher.collectionAddress ?? null,
-      voucher.nonce,
-      voucher.expiresAtUnix,
-      creatorSignatureBase58
+  await putCompressedR2Object({
+    env,
+    key: metadataKey,
+    bytes: compressedMeta.payload,
+    contentType: 'application/json',
+    codec: compressedMeta.codec,
+    customMetadata: {
+      'listing-id': voucher.listingId,
+      'creator-uid': creatorUid,
+      sha256: parsed.data.sha256 || compressedMeta.sha256,
+    },
+  });
+
+  if (env.MINT_MARKET_DB) {
+    await env.MINT_MARKET_DB.prepare(
+      `INSERT INTO lazy_listings (
+        listing_id, creator_pubkey, name, metadata_uri, metadata_json,
+        price_lamports, royalty_bps, collection_address, nonce,
+        expires_at_unix, creator_signature, status
+      ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'listed')`
     )
-    .run();
+      .bind(
+        voucher.listingId,
+        voucher.creator,
+        voucher.name,
+        voucher.metadataUri,
+        JSON.stringify(metadata),
+        voucher.priceLamports,
+        voucher.beneficiary,
+        voucher.nonce,
+        voucher.expiresAtUnix,
+        creatorSignatureBase58
+      )
+      .run();
+  }
 
   return Response.json(
-    { verified: true, persisted: true, listingId: voucher.listingId },
+    {
+      ok: true,
+      verified: true,
+      listingId: voucher.listingId,
+      storageBucket: env.R2_BUCKET_NAME || 'mintmarket',
+      mediaObjectKey,
+      metadataObjectKey: metadataKey,
+      storageState: 'active_r2',
+    },
     { status: 201 }
   );
 };
@@ -174,29 +166,111 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
     );
   }
 
-  if (!env.MINT_MARKET_DB) {
-    return Response.json({ updated: false, message: 'D1 not bound; synced via Firestore.' });
+  const {
+    listingId,
+    status,
+    mintedAssetAddress,
+    mintTxSignature,
+    buyerPubkey,
+    cancelMessage,
+    cancelSignatureBase58,
+    mediaObjectKey: explicitMediaKey,
+  } = parsed.data;
+
+  let mediaKey = explicitMediaKey || null;
+  let storedCreatorPubkey: string | undefined;
+  let storedMetaJson: string | undefined;
+
+  if (env.MINT_MARKET_DB) {
+    const row = await env.MINT_MARKET_DB.prepare(
+      'SELECT creator_pubkey, metadata_json FROM lazy_listings WHERE listing_id = ? LIMIT 1'
+    )
+      .bind(listingId)
+      .first<{ creator_pubkey?: string; metadata_json?: string }>();
+    storedCreatorPubkey = row?.creator_pubkey;
+    storedMetaJson = row?.metadata_json;
+    if (!mediaKey && storedMetaJson) {
+      try {
+        const parsedMeta = JSON.parse(storedMetaJson) as { image?: string };
+        mediaKey = extractR2KeyFromUrl(parsedMeta.image);
+      } catch {
+        // ignore
+      }
+    }
   }
 
-  const { listingId, status, mintedAssetAddress, mintTxSignature, buyerPubkey } = parsed.data;
-  await env.MINT_MARKET_DB.prepare(
-    `UPDATE lazy_listings
-     SET status = ?,
-         minted_asset_address = COALESCE(?, minted_asset_address),
-         mint_tx_signature = COALESCE(?, mint_tx_signature),
-         buyer_pubkey = COALESCE(?, buyer_pubkey),
-         minted_at = CASE WHEN ? = 'minted' THEN datetime('now') ELSE minted_at END
-     WHERE listing_id = ? AND status = 'listed'`
-  )
-    .bind(
-      status,
-      mintedAssetAddress ?? null,
-      mintTxSignature ?? null,
-      buyerPubkey ?? null,
-      status,
-      listingId
-    )
-    .run();
+  if (status === 'cancelled') {
+    const authRes = await verifyFirebaseBearerToken(
+      request.headers.get('Authorization'),
+      env.FIREBASE_PROJECT_ID || 'mintmarket1'
+    );
+    let walletAuthorized = false;
+    if (storedCreatorPubkey && cancelMessage && cancelSignatureBase58) {
+      walletAuthorized = await verifyWalletMessageSignature(
+        storedCreatorPubkey,
+        cancelMessage,
+        cancelSignatureBase58
+      );
+    }
+    if (!authRes.verified && !walletAuthorized) {
+      return Response.json(
+        { ok: false, error: 'Authentication required to cancel and purge listing.' },
+        { status: 401 }
+      );
+    }
+  }
 
-  return Response.json({ updated: true, listingId, status });
+  let handoff: { permanentImageUri?: string; permanentMetadataUri?: string } = {};
+  if (status === 'minted' && storedMetaJson) {
+    try {
+      const parsedMeta = LazyMintMetadataSchema.parse(JSON.parse(storedMetaJson));
+      handoff = await attemptPinataHandoffBeforePurge({
+        env,
+        listingId,
+        mediaKey,
+        metadata: parsedMeta,
+      });
+    } catch {
+      // ignore optional handoff failure
+    }
+  }
+
+  const metaKey = `metadata/${listingId}.json`;
+  const purgeKeys = [mediaKey, metaKey].filter((k): k is string => Boolean(k));
+  const purgeResult = await deleteAndVerifyPurgeR2(env, purgeKeys);
+  const storageState = status === 'minted' ? 'purged_sold' : 'purged_cancelled';
+  const purgedAtIso = new Date().toISOString();
+
+  if (env.MINT_MARKET_DB) {
+    await env.MINT_MARKET_DB.prepare(
+      `UPDATE lazy_listings
+       SET status = ?,
+           minted_asset_address = COALESCE(?, minted_asset_address),
+           mint_tx_signature = COALESCE(?, mint_tx_signature),
+           buyer_pubkey = COALESCE(?, buyer_pubkey),
+           minted_at = CASE WHEN ? = 'minted' THEN datetime('now') ELSE minted_at END
+       WHERE listing_id = ? AND status = 'listed'`
+    )
+      .bind(
+        status,
+        mintedAssetAddress ?? null,
+        mintTxSignature ?? null,
+        buyerPubkey ?? null,
+        status,
+        listingId
+      )
+      .run();
+  }
+
+  return Response.json({
+    ok: true,
+    listingId,
+    status,
+    storageState,
+    purgedAtIso,
+    purgedKeys: purgeResult.purgedKeys,
+    verifiedGone: purgeResult.verifiedGone,
+    permanentImageUri: handoff.permanentImageUri,
+    permanentMetadataUri: handoff.permanentMetadataUri,
+  });
 };

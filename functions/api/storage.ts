@@ -1,40 +1,68 @@
 import type { Env } from './health';
+import { gzipDecompressBytes } from '../../src/lib/compression';
+import { getR2Object, listR2UsageSummary } from '../../src/lib/r2Storage';
 
-export const onRequestGet: PagesFunction<Env> = async (context) => {
-  const { env, request } = context;
+function isSafeObjectKey(key: string): boolean {
+  return (
+    key.length > 0 &&
+    key.length <= 200 &&
+    /^(media|metadata)\/[a-zA-Z0-9_-]+\.(png|jpg|svg|json)$/.test(key) &&
+    !key.includes('..')
+  );
+}
+
+export const onRequestGet: PagesFunction<Env> = async ({ env, request }) => {
   const url = new URL(request.url);
-  const key = url.searchParams.get('key');
+  const key = (url.searchParams.get('key') ?? '').trim();
 
-  if (env.MINT_MARKET_R2) {
-    if (key) {
-      const object = await env.MINT_MARKET_R2.get(key);
-      if (!object) {
-        return Response.json({ error: 'Object not found' }, { status: 404 });
-      }
-      const headers = new Headers();
-      object.writeHttpMetadata(headers);
-      headers.set('etag', object.httpEtag);
-      return new Response(object.body, { headers });
+  if (!key) {
+    try {
+      const summary = await listR2UsageSummary(env);
+      return Response.json(summary);
+    } catch (err) {
+      return Response.json(
+        { ok: false, error: err instanceof Error ? err.message : 'Unable to read Cloudflare R2 bucket.' },
+        { status: 502 }
+      );
     }
-
-    const listed = await env.MINT_MARKET_R2.list({ limit: 50 });
-    return Response.json({
-      bucket: env.R2_BUCKET_NAME ?? 'mint-market-assets',
-      objects: listed.objects.map((o) => ({
-        key: o.key,
-        size: o.size,
-        uploaded: o.uploaded.toISOString(),
-      })),
-    });
   }
 
-  return Response.json(
-    {
-      bucket: env.R2_BUCKET_NAME ?? 'mint-market-assets',
-      mode: env.R2_S3_ENDPOINT ? 's3-compatible-env' : 'unconfigured',
-      message:
-        'Bind [[r2_buckets]] in wrangler.toml or configure R2_* environment secrets in Cloudflare Pages.',
-    },
-    { status: 200 }
-  );
+  if (!isSafeObjectKey(key)) {
+    return Response.json({ ok: false, error: 'Invalid object key.' }, { status: 400 });
+  }
+
+  const obj = await getR2Object(env, key);
+  if (!obj) {
+    return Response.json({ ok: false, error: 'Object purged or not found.' }, { status: 404 });
+  }
+
+  const acceptEncoding = request.headers.get('Accept-Encoding') || '';
+  const isSvg = obj.contentType.includes('svg') || key.endsWith('.svg');
+
+  const headers = new Headers();
+  headers.set('Content-Type', isSvg ? 'image/svg+xml; charset=utf-8' : obj.contentType);
+  headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+  headers.set('Access-Control-Allow-Origin', '*');
+  headers.set('Vary', 'Accept-Encoding');
+  if (obj.etag) headers.set('ETag', obj.etag);
+  if (isSvg) {
+    headers.set(
+      'Content-Security-Policy',
+      "default-src 'none'; script-src 'none'; object-src 'none'; style-src 'unsafe-inline'; sandbox"
+    );
+  }
+
+  if (obj.contentEncoding === 'gzip' && acceptEncoding.includes('gzip')) {
+    headers.set('Content-Encoding', 'gzip');
+    const copy = new Uint8Array(obj.bytes.byteLength);
+    copy.set(obj.bytes);
+    return new Response(copy.buffer, { headers });
+  }
+
+  const outBytes =
+    obj.contentEncoding === 'gzip' ? await gzipDecompressBytes(obj.bytes) : obj.bytes;
+  const copy = new Uint8Array(outBytes.byteLength);
+  copy.set(outBytes);
+  return new Response(copy.buffer, { headers });
 };

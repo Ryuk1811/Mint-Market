@@ -16,6 +16,8 @@ export const SOLANA_CAIP2_CHAIN = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp' as c
 export const DEFAULT_MAINNET_RPC_URL = 'https://api.mainnet-beta.solana.com';
 export const DEFAULT_MARKETPLACE_FEE_BPS = 250; // 2.5%
 export const MAX_MARKETPLACE_FEE_BPS = 1000; // 10% hard cap
+export const MIN_LISTING_PRICE_SOL = 1.0;
+export const MIN_LISTING_LAMPORTS = LAMPORTS_PER_SOL;
 
 export const MPL_CORE_PROGRAM_ID = new PublicKey(
   'CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d'
@@ -52,19 +54,17 @@ export function resolveMainnetRpcUrl(configuredUrl?: string): string {
   return parsed.toString();
 }
 
+function getViteEnvValue(key: string): string | undefined {
+  const meta = import.meta as unknown as { env?: Record<string, string | undefined> };
+  return meta?.env?.[key];
+}
+
 export function getClientMainnetRpcUrl(): string {
-  const envUrl =
-    typeof import.meta !== 'undefined' && import.meta.env
-      ? (import.meta.env.VITE_SOLANA_RPC_URL as string | undefined)
-      : undefined;
-  return resolveMainnetRpcUrl(envUrl);
+  return resolveMainnetRpcUrl(getViteEnvValue('VITE_SOLANA_RPC_URL'));
 }
 
 export function getClientMarketplaceFeeBps(): number {
-  const raw =
-    typeof import.meta !== 'undefined' && import.meta.env
-      ? (import.meta.env.VITE_MARKETPLACE_FEE_BPS as string | undefined)
-      : undefined;
+  const raw = getViteEnvValue('VITE_MARKETPLACE_FEE_BPS');
   const parsed = Number(raw ?? DEFAULT_MARKETPLACE_FEE_BPS);
   if (!Number.isFinite(parsed) || parsed < 0 || parsed > MAX_MARKETPLACE_FEE_BPS) {
     return DEFAULT_MARKETPLACE_FEE_BPS;
@@ -73,10 +73,7 @@ export function getClientMarketplaceFeeBps(): number {
 }
 
 export function getClientTreasuryAddress(): PublicKey | null {
-  const raw =
-    typeof import.meta !== 'undefined' && import.meta.env
-      ? (import.meta.env.VITE_MARKETPLACE_TREASURY_ADDRESS as string | undefined)
-      : undefined;
+  const raw = getViteEnvValue('VITE_MARKETPLACE_TREASURY_ADDRESS');
   if (!raw || !raw.trim()) {
     return null;
   }

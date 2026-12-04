@@ -2,40 +2,82 @@ import type { LazyMintMetadata, LazyMintVoucher } from '../lib/lazyMintVoucher';
 
 export type NavTabId = 'home' | 'docs' | 'mint-market' | 'mint-machine' | 'dashboard';
 
-export type MaterialFinish = 'Frosted Mint' | 'Silky Travertine' | 'Magenta Anodized';
+export type NftType =
+  | 'Art'
+  | 'Photo'
+  | 'Meme'
+  | 'Meta'
+  | 'Aesthetic'
+  | 'Random'
+  | 'Generative'
+  | '3D'
+  | 'Pixel'
+  | 'Collectible';
 
-export type EditionSeries =
-  | 'Refraction'
-  | 'Monolith'
-  | 'Botanical'
-  | 'Chrono'
-  | 'Studio Mint';
+export type ProtocolNetwork = 'solana';
+
+export type AllowedMediaMime = 'image/png' | 'image/jpeg' | 'image/svg+xml';
 
 export type AspectHint = '4:3' | '3:4' | '1:1';
 
 export type ListingMode = 'lazy-voucher' | 'on-chain';
 export type ListingStatus = 'listed' | 'settling' | 'minted' | 'cancelled';
-export type MintPublishMode = 'lazy-list' | 'self-mint';
+export type MintPublishMode = 'mintmarket-listing' | 'self-mint';
+export type StorageState =
+  | 'active_r2'
+  | 'purged_sold'
+  | 'purged_cancelled'
+  | 'uncompressed_seed';
+
+export interface CustomMetadataTrait {
+  trait_type: string;
+  value: string;
+}
+
+export interface UploadedMediaAsset {
+  url: string;
+  mimeType: AllowedMediaMime;
+  byteSize: number;
+  width: number;
+  height: number;
+  aspectRatioLabel: string;
+  aspectHint: AspectHint;
+  fileName: string;
+  objectKey?: string;
+  storageBucket?: string;
+  rawBytes?: number;
+  storedBytes?: number;
+  compressionCodec?: 'gzip' | 'none';
+  savingsPercent?: number;
+  sha256?: string;
+}
 
 export interface MarketplaceEdition {
   id: string;
   code: string;
   title: string;
-  series: EditionSeries;
-  finish: MaterialFinish;
-  creator: string;
+  nftType: NftType;
+  craftedBy: string;
+  sidenote: string;
+  protocol: ProtocolNetwork;
+  beneficiaryAddress: string;
   priceSol: number;
-  royaltyBps: number;
-  editionNumber: number;
-  supplyCap: number;
-  resonanceIndex: number;
+  supplyCap: 1;
+  royaltyBps: 0;
+  publishedAtIso: string;
+  publishedAtLabel: string;
   imageUrl: string;
+  imageMimeType?: AllowedMediaMime;
+  imageWidth?: number;
+  imageHeight?: number;
   aspect: AspectHint;
-  summary: string;
+  optionalSymbol?: string;
+  externalUrl?: string;
+  attributes?: CustomMetadataTrait[];
+  curatorScore: number;
   listingMode: ListingMode;
   status: ListingStatus;
   featuredOnShelf?: boolean;
-  masonryNote?: string;
   creatorPubkey?: string;
   creatorUid?: string;
   metadataUri?: string;
@@ -45,6 +87,18 @@ export interface MarketplaceEdition {
   mintedAssetAddress?: string;
   mintTxSignature?: string;
   buyerPubkey?: string;
+  storageBucket?: string;
+  mediaObjectKey?: string;
+  metadataObjectKey?: string;
+  storageState?: StorageState;
+  rawBytes?: number;
+  storedBytes?: number;
+  compressionCodec?: 'gzip' | 'none';
+  savingsPercent?: number;
+  sha256?: string;
+  originPointerMemo?: string;
+  permanentMetadataUri?: string;
+  purgedAtIso?: string;
 }
 
 export type AtomicEventKind =
@@ -92,23 +146,18 @@ export interface ActivityEntry {
 }
 
 export interface MintStudioConfig {
-  title: string;
-  series: EditionSeries;
-  finish: MaterialFinish;
-  supplyCap: number;
-  refractionDepth: number; // 10 to 100
-  baseRateSol: number;
-  royaltyBps: number; // 0 to 1500
+  name: string;
+  craftedBy: string;
+  nftType: NftType;
+  sidenote: string;
+  protocol: ProtocolNetwork;
+  beneficiaryAddress: string;
+  priceSol: number;
   publishMode: MintPublishMode;
-  notes: string;
-}
-
-export interface MintEstimate {
-  unitMintPriceSol: number;
-  studioFeeSol: number;
-  scarcityMultiplier: number;
-  rarityScore: number;
-  totalReserveSol: number;
+  symbol: string;
+  externalUrl: string;
+  customTraits: CustomMetadataTrait[];
+  uploadedMedia: UploadedMediaAsset | null;
 }
 
 export interface DocsSectionPage {

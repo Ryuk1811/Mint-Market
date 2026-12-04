@@ -9,6 +9,17 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    function isValidListingPayload(data) {
+      return data.creatorUid == request.auth.uid &&
+        data.title is string && data.title.size() > 0 && data.title.size() <= 32 &&
+        data.craftedBy is string && data.craftedBy.size() > 0 && data.craftedBy.size() <= 64 &&
+        data.sidenote is string && data.sidenote.size() > 0 && data.sidenote.size() <= 1000 &&
+        data.beneficiaryAddress is string && data.beneficiaryAddress.size() >= 32 && data.beneficiaryAddress.size() <= 44 &&
+        data.priceSol is number && data.priceSol >= 1.0 &&
+        data.supplyCap == 1 &&
+        data.royaltyBps == 0;
+    }
+
     match /users/{userId} {
       allow read: if true;
       allow write: if isOwner(userId);
@@ -16,7 +27,7 @@ service cloud.firestore {
 
     match /lazy_listings/{listingId} {
       allow read: if true;
-      allow create: if isAuthenticated() && request.resource.data.creatorUid == request.auth.uid;
+      allow create: if isAuthenticated() && isValidListingPayload(request.resource.data);
       allow update: if isAuthenticated() && (
         resource.data.creatorUid == request.auth.uid ||
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
@@ -27,6 +38,10 @@ service cloud.firestore {
           'mintTxSignature',
           'buyerPubkey',
           'minted_at',
+          'storageState',
+          'purgedAtIso',
+          'permanentMetadataUri',
+          'originPointerMemo',
           'updatedAt'
         ])
       );

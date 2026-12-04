@@ -1,18 +1,24 @@
+import { MIN_MEDIA_DIMENSION_PX } from '../lib/mediaValidation';
+import { MIN_LISTING_PRICE_SOL, isValidSolanaAddress } from '../lib/solanaConfig';
 import type {
   ActivityEntry,
-  EditionSeries,
   MarketplaceEdition,
-  MaterialFinish,
-  MintEstimate,
-  MintStudioConfig,
+  NftType,
 } from '../types/marketplace';
+
+export type DateRangeFilter = 'all' | '24h' | '7d' | '30d';
+export type StatusFilter = 'all' | 'listed' | 'minted';
+export type SortOption = 'finest' | 'newest' | 'price-asc' | 'price-desc';
 
 export interface FilterCriteria {
   query: string;
-  series: EditionSeries | 'All';
-  finish: MaterialFinish | 'All';
-  maxPriceSol: number;
-  sortBy: 'featured' | 'price-asc' | 'price-desc' | 'resonance-desc';
+  selectedTypes: readonly NftType[];
+  dateRange: DateRangeFilter;
+  minPriceSol: number;
+  maxPriceSol: number | null;
+  statusFilter: StatusFilter;
+  verifiedOnly: boolean;
+  sortBy: SortOption;
 }
 
 export function formatSol(amountSol: number, decimals: number = 2): string {
@@ -26,33 +32,111 @@ export function truncateAddress(address: string, head: number = 4, tail: number 
   return `${clean.slice(0, head)}...${clean.slice(-tail)}`;
 }
 
+/**
+ * Transparent multi-signal "Finest Items First" ranking score [0..100].
+ * Combines metadata completeness, >=720p media fidelity, active voucher/beneficiary provenance,
+ * curator quality score, and gentle recency decay.
+ */
+export function computeFinestScore(
+  item: MarketplaceEdition,
+  nowMs: number = Date.now()
+): number {
+  // 1. Metadata completeness (0..35)
+  let metadataScore = 10;
+  if (item.sidenote.trim().length >= 40) metadataScore += 12;
+  else if (item.sidenote.trim().length >= 16) metadataScore += 6;
+  if ((item.attributes?.length ?? 0) >= 2) metadataScore += 7;
+  if (item.externalUrl || item.optionalSymbol) metadataScore += 6;
+
+  // 2. Media fidelity (0..25)
+  let mediaScore = 14;
+  if (item.imageMimeType === 'image/svg+xml') {
+    mediaScore = 25;
+  } else if (
+    typeof item.imageWidth === 'number' &&
+    typeof item.imageHeight === 'number' &&
+    Math.min(item.imageWidth, item.imageHeight) >= MIN_MEDIA_DIMENSION_PX
+  ) {
+    const shortest = Math.min(item.imageWidth, item.imageHeight);
+    mediaScore = shortest >= 1080 ? 25 : 21;
+  }
+
+  // 3. Provenance & acquisition readiness (0..25)
+  let provenanceScore = 5;
+  if (isValidSolanaAddress(item.beneficiaryAddress)) provenanceScore += 7;
+  if (item.voucher && item.creatorSignatureBase58) provenanceScore += 8;
+  if (item.status === 'listed') provenanceScore += 5;
+
+  // 4. Curator signal (0..15)
+  const normalizedCurator = Math.max(0, Math.min(100, item.curatorScore || 75));
+  const curatorComponent = (normalizedCurator / 100) * 15;
+
+  const baseScore = metadataScore + mediaScore + provenanceScore + curatorComponent;
+
+  // 5. Recency decay D(dt) in [0.85, 1.00]
+  const publishedMs = Date.parse(item.publishedAtIso);
+  const ageDays = Number.isFinite(publishedMs)
+    ? Math.max(0, (nowMs - publishedMs) / (1000 * 60 * 60 * 24))
+    : 7;
+  const decayFactor = 0.85 + 0.15 * Math.exp(-ageDays / 21);
+
+  return Number((baseScore * decayFactor).toFixed(3));
+}
+
 export function filterAndSortListings(
   listings: readonly MarketplaceEdition[],
-  criteria: FilterCriteria
+  criteria: FilterCriteria,
+  nowMs: number = Date.now()
 ): MarketplaceEdition[] {
   const normalizedQuery = criteria.query.trim().toLowerCase();
+  const typeSet = new Set(criteria.selectedTypes);
+  const safeMinPrice = Math.max(MIN_LISTING_PRICE_SOL, criteria.minPriceSol || MIN_LISTING_PRICE_SOL);
+
+  const windowMs =
+    criteria.dateRange === '24h'
+      ? 24 * 60 * 60 * 1000
+      : criteria.dateRange === '7d'
+        ? 7 * 24 * 60 * 60 * 1000
+        : criteria.dateRange === '30d'
+          ? 30 * 24 * 60 * 60 * 1000
+          : null;
 
   const filtered = listings.filter((item) => {
     if (item.status === 'cancelled') {
       return false;
     }
-    if (criteria.series !== 'All' && item.series !== criteria.series) {
+    if (item.priceSol < MIN_LISTING_PRICE_SOL) {
       return false;
     }
-    if (criteria.finish !== 'All' && item.finish !== criteria.finish) {
+    if (typeSet.size > 0 && !typeSet.has(item.nftType)) {
       return false;
     }
-    if (item.priceSol > criteria.maxPriceSol) {
+    if (criteria.statusFilter !== 'all' && item.status !== criteria.statusFilter) {
       return false;
+    }
+    if (criteria.verifiedOnly && !(item.voucher && item.creatorSignatureBase58)) {
+      return false;
+    }
+    if (item.priceSol < safeMinPrice) {
+      return false;
+    }
+    if (criteria.maxPriceSol !== null && item.priceSol > criteria.maxPriceSol) {
+      return false;
+    }
+    if (windowMs !== null) {
+      const publishedMs = Date.parse(item.publishedAtIso);
+      if (!Number.isFinite(publishedMs) || nowMs - publishedMs > windowMs) {
+        return false;
+      }
     }
     if (!normalizedQuery) {
       return true;
     }
     return (
       item.title.toLowerCase().includes(normalizedQuery) ||
-      item.series.toLowerCase().includes(normalizedQuery) ||
-      item.finish.toLowerCase().includes(normalizedQuery) ||
-      item.creator.toLowerCase().includes(normalizedQuery) ||
+      item.craftedBy.toLowerCase().includes(normalizedQuery) ||
+      item.nftType.toLowerCase().includes(normalizedQuery) ||
+      item.sidenote.toLowerCase().includes(normalizedQuery) ||
       item.code.toLowerCase().includes(normalizedQuery)
     );
   });
@@ -65,56 +149,22 @@ export function filterAndSortListings(
     case 'price-desc':
       sorted.sort((a, b) => b.priceSol - a.priceSol);
       break;
-    case 'resonance-desc':
-      sorted.sort((a, b) => b.resonanceIndex - a.resonanceIndex);
+    case 'newest':
+      sorted.sort((a, b) => Date.parse(b.publishedAtIso) - Date.parse(a.publishedAtIso));
       break;
-    case 'featured':
+    case 'finest':
     default:
+      sorted.sort((a, b) => computeFinestScore(b, nowMs) - computeFinestScore(a, nowMs));
       break;
   }
   return sorted;
 }
 
-const FINISH_WEIGHT: Record<MaterialFinish, number> = {
-  'Frosted Mint': 1.15,
-  'Silky Travertine': 1.0,
-  'Magenta Anodized': 1.32,
-};
-
-/**
- * Computes live Mint Machine economics matching the LaTeX specification in Docs (in SOL):
- *   P_mint = B_0 * w_f * (1 + alpha * (D / 100)) * (100 / S)^0.35
- */
-export function calculateMintEstimate(config: MintStudioConfig): MintEstimate {
-  const clampedSupply = Math.max(1, Math.min(500, Math.round(config.supplyCap)));
-  const clampedDepth = Math.max(10, Math.min(100, config.refractionDepth));
-  const base = Math.max(0.05, config.baseRateSol);
-  const finishWeight = FINISH_WEIGHT[config.finish];
-
-  const scarcityMultiplier = Number(Math.pow(100 / clampedSupply, 0.35).toFixed(3));
-  const depthFactor = 1 + 0.45 * (clampedDepth / 100);
-  const unitMintPriceSol = Number((base * finishWeight * depthFactor * scarcityMultiplier).toFixed(3));
-  const studioFeeSol = Number((unitMintPriceSol * 0.025).toFixed(4));
-  const rarityScore = Math.min(
-    99,
-    Math.round(42 + (1 - clampedSupply / 500) * 34 + (clampedDepth / 100) * 20)
-  );
-  const totalReserveSol = Number((unitMintPriceSol * Math.min(clampedSupply, 10)).toFixed(3));
-
-  return {
-    unitMintPriceSol,
-    studioFeeSol,
-    scarcityMultiplier,
-    rarityScore,
-    totalReserveSol,
-  };
-}
-
 export interface DashboardSummary {
   portfolioValueSol: number;
   editionsHeld: number;
-  uniqueSeriesCount: number;
-  avgResonance: number;
+  uniqueTypesCount: number;
+  avgCuratorScore: number;
   recentVolumeSol: number;
 }
 
@@ -126,10 +176,10 @@ export function computeDashboardMetrics(
     holdings.reduce((sum, item) => sum + item.priceSol, 0).toFixed(3)
   );
   const editionsHeld = holdings.length;
-  const uniqueSeriesCount = new Set(holdings.map((h) => h.series)).size;
-  const avgResonance =
+  const uniqueTypesCount = new Set(holdings.map((h) => h.nftType)).size;
+  const avgCuratorScore =
     editionsHeld > 0
-      ? Math.round(holdings.reduce((sum, item) => sum + item.resonanceIndex, 0) / editionsHeld)
+      ? Math.round(holdings.reduce((sum, item) => sum + item.curatorScore, 0) / editionsHeld)
       : 0;
   const recentVolumeSol = Number(
     activity.reduce((sum, entry) => sum + entry.amountSol, 0).toFixed(3)
@@ -138,8 +188,8 @@ export function computeDashboardMetrics(
   return {
     portfolioValueSol,
     editionsHeld,
-    uniqueSeriesCount,
-    avgResonance,
+    uniqueTypesCount,
+    avgCuratorScore,
     recentVolumeSol,
   };
 }
@@ -207,7 +257,7 @@ export function parseMarkdownDocument(source: string): ParsedDocBlock[] {
           mathLines.push(lines[i]);
           i++;
         }
-        i++; // skip closing $$
+        i++;
         blocks.push({ type: 'display-math', content: mathLines.join('\n').trim() });
       }
       continue;
