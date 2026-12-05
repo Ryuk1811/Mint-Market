@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { SignInIcon, XIcon } from '@primer/octicons-react';
+import { formatAppError, formatCodeLine } from '../lib/errorCodes';
 import {
   signInWithEmail,
   signInWithGoogle,
@@ -11,31 +12,6 @@ interface SignInDialogProps {
   open: boolean;
   onClose: () => void;
   onSuccess?: (user: User) => void;
-}
-
-function formatAuthError(err: unknown): string {
-  const msg = err instanceof Error ? err.message : 'Authentication failed.';
-  if (msg.includes('auth/popup-closed-by-user')) {
-    return 'Sign-in cancelled: Google popup was closed.';
-  }
-  if (msg.includes('auth/popup-blocked')) {
-    return 'Popup was blocked by your browser. Please allow popups for this site and try again.';
-  }
-  if (msg.includes('auth/unauthorized-domain')) {
-    const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
-    return `Domain "${host}" is not authorized in Firebase Auth. Add it under Firebase Console → Authentication → Settings → Authorized domains.`;
-  }
-  if (
-    msg.includes('auth/user-not-found') ||
-    msg.includes('auth/wrong-password') ||
-    msg.includes('auth/invalid-credential')
-  ) {
-    return 'Invalid email or password. Please check your credentials.';
-  }
-  if (msg.includes('auth/email-already-in-use')) {
-    return 'This email is already registered. Switch to Sign In instead.';
-  }
-  return msg;
 }
 
 export function SignInDialog({ open, onClose, onSuccess }: SignInDialogProps) {
@@ -56,7 +32,7 @@ export function SignInDialog({ open, onClose, onSuccess }: SignInDialogProps) {
       onSuccess?.(user);
       onClose();
     } catch (err: unknown) {
-      setError(formatAuthError(err));
+      setError(formatAppError(err, 'MM-AUTH-401', 'Google sign-in failed.').display);
     } finally {
       setLoading(false);
     }
@@ -68,11 +44,11 @@ export function SignInDialog({ open, onClose, onSuccess }: SignInDialogProps) {
 
     const cleanEmail = email.trim();
     if (!cleanEmail || !cleanEmail.includes('@')) {
-      setError('Please enter a valid email address.');
+      setError(formatCodeLine('MM-AUTH-400', 'Enter a valid email address.'));
       return;
     }
     if (password.length < 6) {
-      setError('Password must be at least 6 characters.');
+      setError(formatCodeLine('MM-AUTH-400', 'Password must be at least 6 characters.'));
       return;
     }
 
@@ -85,7 +61,7 @@ export function SignInDialog({ open, onClose, onSuccess }: SignInDialogProps) {
       onSuccess?.(user);
       onClose();
     } catch (err: unknown) {
-      setError(formatAuthError(err));
+      setError(formatAppError(err, 'MM-AUTH-401', 'Authentication failed.').display);
     } finally {
       setLoading(false);
     }
@@ -105,10 +81,10 @@ export function SignInDialog({ open, onClose, onSuccess }: SignInDialogProps) {
         <div className="flex items-start justify-between gap-4 mb-5">
           <div>
             <h2 id="signin-dialog-title" className="font-heading text-xl font-bold text-[#1F1916]">
-              {mode === 'signin' ? 'Sign in to Mint Market' : 'Create Collector Account'}
+              {mode === 'signin' ? 'Sign in to Mint Market' : 'Create Account'}
             </h2>
             <p className="font-body text-xs text-[#4B4039] mt-1">
-              Connect via Google OAuth or your verified collector email
+              Sign in with Google or your email and password.
             </p>
           </div>
           <button
@@ -122,7 +98,6 @@ export function SignInDialog({ open, onClose, onSuccess }: SignInDialogProps) {
           </button>
         </div>
 
-        {/* Google OAuth Button */}
         <button
           type="button"
           onClick={handleGoogleSignIn}
@@ -158,15 +133,14 @@ export function SignInDialog({ open, onClose, onSuccess }: SignInDialogProps) {
           <div className="flex-1 h-px bg-[#1F1916]/15" />
         </div>
 
-        {/* Email & Password Form */}
-        <form onSubmit={handleEmailSubmit} className="space-y-3.5">
+        <form onSubmit={handleEmailSubmit} noValidate className="space-y-3.5">
           {mode === 'signup' && (
             <div>
               <label
                 htmlFor="display-name"
                 className="block font-heading text-xs font-medium text-[#1F1916] mb-1"
               >
-                Collector Name / Handle
+                Display Name
               </label>
               <input
                 id="display-name"
@@ -249,7 +223,7 @@ export function SignInDialog({ open, onClose, onSuccess }: SignInDialogProps) {
             >
               <SignInIcon size={14} />
               <span>
-                {loading ? 'Authenticating...' : mode === 'signin' ? 'Sign In' : 'Sign Up'}
+                {loading ? 'Signing in...' : mode === 'signin' ? 'Sign In' : 'Sign Up'}
               </span>
             </button>
           </div>

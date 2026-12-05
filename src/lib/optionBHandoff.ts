@@ -2,13 +2,12 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * Shared Edge- & Node-compatible Option B Pre-Purge Handoff + Post-Purge
- * Origin Provenance Pointer builder + Helius finality check.
+ * Shared Edge- & Node-compatible R2 Staging Key Extractor + Post-Purge
+ * Origin Provenance Pointer builder.
  */
 
-import { gzipDecompressBytes } from './compression';
 import type { LazyMintMetadata } from './lazyMintVoucher';
-import { getR2Object, type R2RuntimeEnv } from './r2Storage';
+import { CANONICAL_SITE_ORIGIN, normalizeCanonicalSiteOrigin } from './ipfsR2Archive';
 
 export interface OriginPointerRecord {
   listingId: string;
@@ -30,7 +29,9 @@ export interface OriginPointerRecord {
 export function extractR2KeyFromUrl(url: string | undefined): string | null {
   if (!url) return null;
   try {
-    const parsed = url.startsWith('http') ? new URL(url) : new URL(url, 'https://mintmarket.pages.dev');
+    const parsed = url.startsWith('http')
+      ? new URL(url)
+      : new URL(url, CANONICAL_SITE_ORIGIN);
     const keyParam = parsed.searchParams.get('key');
     if (keyParam && /^[a-zA-Z0-9/_.-]+$/.test(keyParam) && !keyParam.includes('..')) {
       return keyParam.replace(/^\/+/, '');
@@ -46,12 +47,11 @@ export function extractR2KeyFromUrl(url: string | undefined): string | null {
 }
 
 /**
- * Builds canonical Option B Origin Provenance Pointer JSON served when a 1-of-1
- * has been purged from R2 (post-sale or post-cancellation), ensuring wallets and
- * indexers on Solana always resolve provenance pointing back to this Mint Market site.
+ * Builds canonical Origin Provenance Pointer JSON for historical /api/metadata?id=... queries
+ * when staging objects have been purged post-sale (backed permanently by /ipfs/<cid>) or post-cancellation.
  */
 export function buildPurgedOriginPointerMetadata(record: OriginPointerRecord): LazyMintMetadata {
-  const cleanSite = record.originSite.replace(/\/+$/, '') || 'https://mintmarket.pages.dev';
+  const cleanSite = normalizeCanonicalSiteOrigin(record.originSite);
   const sealParams = new URLSearchParams({
     n: record.name.slice(0, 32),
     t: record.nftType,
@@ -65,8 +65,8 @@ export function buildPurgedOriginPointerMetadata(record: OriginPointerRecord): L
     symbol: (record.symbol || 'MM1').slice(0, 10),
     description:
       record.storageState === 'purged_sold'
-        ? `Originated on Mint Market (${cleanSite}). This 1-of-1 Solana NFT was settled atomically on Mainnet-Beta and its temporary staging objects were purged per Option B lifecycle.`
-        : `Originated on Mint Market (${cleanSite}). This 1-of-1 listing was cancelled by its creator and purged from staging storage.`,
+        ? `Originated on Mint Market (${cleanSite}). This 1-of-1 Solana NFT settled atomically on Mainnet-Beta with compressed immutable IPFS CID metadata hosted on Mint Market R2.`
+        : `Originated on Mint Market (${cleanSite}). This 1-of-1 listing was cancelled by its creator and purged completely from Cloudflare R2 storage.`,
     image: provenanceSealUrl,
     external_url: cleanSite,
     origin_provenance: {
@@ -131,85 +131,4 @@ export function buildProvenanceSealSvg(params: {
   <text x="88" y="490" font-family="monospace" font-size="18" fill="#4B4039">ID: ${esc(params.listingId.slice(0, 40))}</text>
   <text x="88" y="672" font-family="monospace" font-size="18" fill="#4B4039">STAGING STORAGE PURGED POST-SETTLEMENT · SOLANA MAINNET</text>
 </svg>`;
-}
-
-/**
- * Optional IPFS Pinata handoff prior to Cloudflare R2 deletion when PINATA_JWT is configured.
- * Decompresses R2 object cleanly before pinning so IPFS receives standard un-gzipped media & JSON.
- */
-export async function attemptPinataHandoffBeforePurge(params: {
-  env: R2RuntimeEnv & { PINATA_JWT?: string };
-  listingId: string;
-  mediaKey: string | null;
-  metadata: LazyMintMetadata;
-}): Promise<{ permanentImageUri?: string; permanentMetadataUri?: string }> {
-  const jwt = params.env.PINATA_JWT?.trim();
-  if (!jwt) return {};
-
-  try {
-    let permanentImageUri: string | undefined;
-    if (params.mediaKey) {
-      const mediaObj = await getR2Object(params.env, params.mediaKey);
-      if (mediaObj) {
-        const rawBytes =
-          mediaObj.contentEncoding === 'gzip'
-            ? await gzipDecompressBytes(mediaObj.bytes)
-            : mediaObj.bytes;
-        const form = new FormData();
-        const copy = new Uint8Array(rawBytes.byteLength);
-        copy.set(rawBytes);
-        const blob = new Blob([copy.buffer], { type: mediaObj.contentType });
-        form.append('file', blob, `${params.listingId}.${params.mediaKey.split('.').pop() || 'bin'}`);
-        const imgResp = await fetch('https://api.pinata.cloud/pinning/pinFileToIPFS', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${jwt}` },
-          body: form,
-        });
-        if (imgResp.ok) {
-          const imgJson = (await imgResp.json()) as { IpfsHash?: string };
-          if (imgJson.IpfsHash) {
-            permanentImageUri = `https://gateway.pinata.cloud/ipfs/${imgJson.IpfsHash}`;
-          }
-        }
-      }
-    }
-
-    const updatedMeta: LazyMintMetadata = permanentImageUri
-      ? {
-          ...params.metadata,
-          image: permanentImageUri,
-          origin_provenance: params.metadata.origin_provenance
-            ? {
-                ...params.metadata.origin_provenance,
-                permanent_image_uri: permanentImageUri,
-                storage_state: 'purged_sold',
-              }
-            : undefined,
-        }
-      : params.metadata;
-
-    const jsonResp = await fetch('https://api.pinata.cloud/pinning/pinJSONToIPFS', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${jwt}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        pinataContent: updatedMeta,
-        pinataMetadata: { name: `mintmarket-${params.listingId}.json` },
-      }),
-    });
-    if (jsonResp.ok) {
-      const jsonOut = (await jsonResp.json()) as { IpfsHash?: string };
-      if (jsonOut.IpfsHash) {
-        return {
-          permanentImageUri,
-          permanentMetadataUri: `https://gateway.pinata.cloud/ipfs/${jsonOut.IpfsHash}`,
-        };
-      }
-    }
-    return { permanentImageUri };
-  } catch {
-    return {};
-  }
 }

@@ -32,8 +32,8 @@ export function HomeView({ editions, onNavigate, onInspectEdition }: HomeViewPro
           </h1>
           <div className="font-body text-[15px] sm:text-base text-[#2A221D] max-w-2xl leading-relaxed">
             <PText>
-              Explore verified unique artifacts across gallery shelves on Solana Mainnet-Beta,
-              filter Mint Market by medium and quality, or craft your own 1-of-1 inside Mint
+              Explore verified 1-of-1 digital artworks curated across gallery shelves on Solana,
+              browse Mint Market by category and price, or create your own edition inside Mint
               Machine.
             </PText>
           </div>

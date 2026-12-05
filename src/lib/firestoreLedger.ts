@@ -71,6 +71,136 @@ export async function linkVerifiedWalletToUser(
   }
 }
 
+function stripUndefinedFields<T extends Record<string, unknown>>(obj: T): T {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) {
+      out[k] = v;
+    }
+  }
+  return out as T;
+}
+
+export async function checkSha256DuplicateInFirestore(
+  sha256?: string
+): Promise<{ duplicate: boolean; status?: string; listingId?: string }> {
+  const clean = sha256?.trim().toLowerCase();
+  if (!clean) return { duplicate: false };
+  try {
+    const snap = await getDocs(
+      query(collection(db, LISTINGS_COLLECTION), where('sha256', '==', clean), limit(5))
+    );
+    for (const docSnap of snap.docs) {
+      const data = docSnap.data() as Record<string, unknown>;
+      const status = String(data.status ?? 'listed');
+      if (status !== 'cancelled') {
+        return { duplicate: true, status, listingId: docSnap.id };
+      }
+    }
+  } catch {
+    // Non-fatal fallback; server /api/upload, /api/listings & /api/mint/prepare enforce full dedup
+  }
+  return { duplicate: false };
+}
+
+export interface PublishAuthOnlyListingResult {
+  edition: MarketplaceEdition;
+}
+
+/**
+ * Mint Machine Mode 1 ("MintMarket Listing"):
+ * Strictly Firebase-Auth-only (ZERO Solana wallet connection required, 0 SOL creator gas).
+ * Calls POST /api/listings (`mode: 'auth-listing'`) so the server seals the canonical
+ * Ed25519 Voucher via `MARKETPLACE_COSIGNER_SECRET`, runs SHA-256 & on-chain Marker checks,
+ * stores compressed metadata in Cloudflare R2, and mirrors ownership to Firestore.
+ */
+export async function publishAuthOnlyListingToBackend(
+  edition: MarketplaceEdition
+): Promise<MarketplaceEdition> {
+  const user = auth.currentUser;
+  const idToken = await getFirebaseIdToken();
+  if (!user || !idToken) {
+    throw new Error('MM-AUTH-401 · Sign in before publishing a listing.');
+  }
+  if (!edition.metadataPayload || !edition.metadataUri) {
+    throw new Error('MM-FRM-006 · Artwork details are incomplete.');
+  }
+
+  const resp = await fetch('/api/listings', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      mode: 'auth-listing',
+      listingId: edition.id,
+      name: edition.title,
+      craftedBy: edition.craftedBy,
+      nftType: edition.nftType,
+      beneficiaryAddress: edition.beneficiaryAddress,
+      priceSol: edition.priceSol,
+      metadataUri: edition.metadataUri,
+      metadata: edition.metadataPayload,
+      mediaObjectKey: edition.mediaObjectKey,
+      rawBytes: edition.rawBytes,
+      storedBytes: edition.storedBytes,
+      compressionCodec: edition.compressionCodec,
+      savingsPercent: edition.savingsPercent,
+      sha256: edition.sha256,
+    }),
+  });
+
+  const payload = (await resp.json()) as {
+    ok?: boolean;
+    error?: string;
+    voucher?: MarketplaceEdition['voucher'];
+    creatorSignatureBase58?: string;
+    creatorPubkey?: string;
+    artworkMarkerPubkey?: string;
+    listingMarkerPubkey?: string;
+    storageBucket?: string;
+    mediaObjectKey?: string;
+    metadataObjectKey?: string;
+    storageState?: 'active_r2';
+  };
+
+  if (!resp.ok || !payload.ok || !payload.voucher || !payload.creatorSignatureBase58) {
+    throw new Error(payload.error || 'MM-LST-500 · Could not publish this listing.');
+  }
+
+  const sealedEdition: MarketplaceEdition = {
+    ...edition,
+    creatorUid: user.uid,
+    creatorPubkey: payload.creatorPubkey ?? payload.voucher.creator,
+    voucher: payload.voucher,
+    creatorSignatureBase58: payload.creatorSignatureBase58,
+    artworkMarkerPubkey: payload.artworkMarkerPubkey,
+    listingMarkerPubkey: payload.listingMarkerPubkey,
+    storageBucket: payload.storageBucket ?? edition.storageBucket ?? 'mintmarket',
+    mediaObjectKey: payload.mediaObjectKey ?? edition.mediaObjectKey,
+    metadataObjectKey: payload.metadataObjectKey ?? `metadata/${edition.id}.json`,
+    storageState: payload.storageState ?? 'active_r2',
+  };
+
+  try {
+    await setDoc(
+      doc(db, LISTINGS_COLLECTION, sealedEdition.id),
+      stripUndefinedFields({
+        ...sealedEdition,
+        creatorUid: user.uid,
+        status: 'listed',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  } catch (err) {
+    console.warn('Firestore Auth-only listing mirror skipped:', err);
+  }
+
+  return sealedEdition;
+}
+
 export async function persistLazyListing(
   edition: MarketplaceEdition
 ): Promise<MarketplaceEdition> {
@@ -79,43 +209,47 @@ export async function persistLazyListing(
 
   // 1. Sync to Express / Cloudflare Pages /api/listings (stores compressed metadata to R2)
   if (edition.voucher && edition.metadataPayload && edition.creatorSignatureBase58) {
-    try {
-      const resp = await fetch('/api/listings', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
-        },
-        body: JSON.stringify({
-          voucher: edition.voucher,
-          metadata: edition.metadataPayload,
-          creatorSignatureBase58: edition.creatorSignatureBase58,
-          mediaObjectKey: edition.mediaObjectKey,
-          rawBytes: edition.rawBytes,
-          storedBytes: edition.storedBytes,
-          compressionCodec: edition.compressionCodec,
-          savingsPercent: edition.savingsPercent,
-          sha256: edition.sha256,
-        }),
-      });
-      if (resp.ok) {
-        const resJson = (await resp.json()) as {
-          storageBucket?: string;
-          mediaObjectKey?: string;
-          metadataObjectKey?: string;
-          storageState?: 'active_r2';
-        };
-        nextEdition = {
-          ...nextEdition,
-          storageBucket: resJson.storageBucket ?? nextEdition.storageBucket ?? 'mintmarket',
-          mediaObjectKey: resJson.mediaObjectKey ?? nextEdition.mediaObjectKey,
-          metadataObjectKey: resJson.metadataObjectKey ?? `metadata/${edition.id}.json`,
-          storageState: resJson.storageState ?? 'active_r2',
-        };
-      }
-    } catch {
-      // Backend may be unreachable offline; Firestore retains client record
+    const resp = await fetch('/api/listings', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+      },
+      body: JSON.stringify({
+        mode: 'signed-voucher',
+        voucher: edition.voucher,
+        metadata: edition.metadataPayload,
+        creatorSignatureBase58: edition.creatorSignatureBase58,
+        mediaObjectKey: edition.mediaObjectKey,
+        rawBytes: edition.rawBytes,
+        storedBytes: edition.storedBytes,
+        compressionCodec: edition.compressionCodec,
+        savingsPercent: edition.savingsPercent,
+        sha256: edition.sha256,
+      }),
+    });
+    const resJson = (await resp.json()) as {
+      ok?: boolean;
+      error?: string;
+      storageBucket?: string;
+      mediaObjectKey?: string;
+      metadataObjectKey?: string;
+      artworkMarkerPubkey?: string;
+      listingMarkerPubkey?: string;
+      storageState?: 'active_r2';
+    };
+    if (!resp.ok) {
+      throw new Error(resJson.error || 'MM-LST-500 · Could not save listing.');
     }
+    nextEdition = {
+      ...nextEdition,
+      storageBucket: resJson.storageBucket ?? nextEdition.storageBucket ?? 'mintmarket',
+      mediaObjectKey: resJson.mediaObjectKey ?? nextEdition.mediaObjectKey,
+      metadataObjectKey: resJson.metadataObjectKey ?? `metadata/${edition.id}.json`,
+      artworkMarkerPubkey: resJson.artworkMarkerPubkey ?? nextEdition.artworkMarkerPubkey,
+      listingMarkerPubkey: resJson.listingMarkerPubkey ?? nextEdition.listingMarkerPubkey,
+      storageState: resJson.storageState ?? 'active_r2',
+    };
   }
 
   // 2. Persist user ownership & parity metadata to Firestore `lazy_listings/{id}`
@@ -125,12 +259,15 @@ export async function persistLazyListing(
   nextEdition.creatorUid = user.uid;
 
   try {
-    await setDoc(doc(db, LISTINGS_COLLECTION, edition.id), {
-      ...nextEdition,
-      creatorUid: user.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(
+      doc(db, LISTINGS_COLLECTION, edition.id),
+      stripUndefinedFields({
+        ...nextEdition,
+        creatorUid: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
   } catch (err) {
     console.warn('Firestore listing persistence skipped:', err);
   }
@@ -160,16 +297,16 @@ export async function acquireListingSettlementLock(
       const data = snap.data() as Record<string, unknown>;
       const status = String(data.status ?? 'listed');
       if (status === 'minted') {
-        throw new Error('This lazy-mint voucher has already been minted on-chain.');
+        throw new Error('MM-LST-409 · This 1-of-1 artwork has already been sold.');
       }
       if (status === 'cancelled') {
-        throw new Error('This listing was cancelled by its creator.');
+        throw new Error('MM-LST-410 · This listing was cancelled by its creator.');
       }
       if (status === 'settling') {
         const settlingAtMs =
           typeof data.settlingAtMs === 'number' ? data.settlingAtMs : Date.now();
         if (Date.now() - settlingAtMs < 90_000 && data.settlingBy !== buyerPubkey) {
-          throw new Error('Another collector is currently settling this voucher. Try again shortly.');
+          throw new Error('MM-LST-409 · Another collector is currently checking out this piece. Try again shortly.');
         }
       }
 
@@ -226,18 +363,23 @@ export async function commitListingSettlement(
     originSite?: string;
     mediaObjectKey?: string;
     originPointerMemo?: string;
+    permanentMetadataUri?: string;
+    permanentImageUri?: string;
+    sha256?: string;
   }
 ): Promise<{
   purgedAtIso?: string;
   permanentMetadataUri?: string;
+  permanentImageUri?: string;
   verifiedGone?: boolean;
 }> {
   const idToken = await getFirebaseIdToken();
   let purgedAtIso: string | undefined;
-  let permanentMetadataUri: string | undefined;
+  let permanentMetadataUri: string | undefined = payload.permanentMetadataUri;
+  let permanentImageUri: string | undefined = payload.permanentImageUri;
   let verifiedGone = false;
 
-  // 1. Trigger Option B handoff + complete R2 object purge via /api/listings PATCH
+  // 1. Verify Mainnet finality + execute complete R2 object purge via /api/listings PATCH
   try {
     const resp = await fetch('/api/listings', {
       method: 'PATCH',
@@ -253,16 +395,21 @@ export async function commitListingSettlement(
         mintTxSignature: payload.mintTxSignature,
         originSite: payload.originSite,
         mediaObjectKey: payload.mediaObjectKey,
+        permanentMetadataUri: payload.permanentMetadataUri,
+        permanentImageUri: payload.permanentImageUri,
+        sha256: payload.sha256,
       }),
     });
     if (resp.ok) {
       const data = (await resp.json()) as {
         purgedAtIso?: string;
         permanentMetadataUri?: string;
+        permanentImageUri?: string;
         verifiedGone?: boolean;
       };
       purgedAtIso = data.purgedAtIso;
-      permanentMetadataUri = data.permanentMetadataUri;
+      permanentMetadataUri = data.permanentMetadataUri ?? permanentMetadataUri;
+      permanentImageUri = data.permanentImageUri ?? permanentImageUri;
       verifiedGone = Boolean(data.verifiedGone);
     }
   } catch {
@@ -281,6 +428,7 @@ export async function commitListingSettlement(
           storageState: 'purged_sold',
           purgedAtIso: purgedAtIso ?? new Date().toISOString(),
           ...(permanentMetadataUri ? { permanentMetadataUri } : {}),
+          ...(permanentImageUri ? { permanentImageUri } : {}),
           ...(payload.originPointerMemo ? { originPointerMemo: payload.originPointerMemo } : {}),
           buyerPubkey: payload.buyerPubkey,
           mintedAssetAddress: payload.mintedAssetAddress,
@@ -296,7 +444,7 @@ export async function commitListingSettlement(
     }
   }
 
-  return { purgedAtIso, permanentMetadataUri, verifiedGone };
+  return { purgedAtIso, permanentMetadataUri, permanentImageUri, verifiedGone };
 }
 
 export async function cancelAndPurgeListing(
@@ -310,7 +458,7 @@ export async function cancelAndPurgeListing(
 }> {
   const idToken = await getFirebaseIdToken();
   if (!idToken && !walletProof) {
-    throw new Error('Sign in with your account to cancel and purge this listing.');
+    throw new Error('MM-AUTH-401 · Sign in to cancel this listing.');
   }
 
   const resp = await fetch('/api/listings', {
@@ -341,7 +489,7 @@ export async function cancelAndPurgeListing(
   };
 
   if (!resp.ok || !data.ok) {
-    throw new Error(data.error || 'Failed to cancel and purge listing from Cloudflare R2.');
+    throw new Error(data.error || 'MM-LST-500 · Could not cancel this listing.');
   }
 
   const purgedAtIso = data.purgedAtIso ?? new Date().toISOString();

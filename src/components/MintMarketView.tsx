@@ -9,20 +9,16 @@ import type {
   NftType,
 } from '../types/marketplace';
 import {
-  computeFinestScore,
   filterAndSortListings,
   formatSol,
   type DateRangeFilter,
   type SortOption,
   type StatusFilter,
 } from '../utils/marketplaceLogic';
-import { AtomicEventsPanel } from './AtomicEventsPanel';
-import { ScopedWalletBar } from './ScopedWalletBar';
 
 interface MintMarketViewProps {
   editions: readonly MarketplaceEdition[];
   ownedIds: ReadonlySet<string>;
-  atomicEvents: readonly AtomicEventEntry[];
   onInspectEdition: (edition: MarketplaceEdition) => void;
   onRequestAtomicBuy: (edition: MarketplaceEdition) => void;
   onAtomicEvent: (event: AtomicEventEntry) => void;
@@ -36,15 +32,14 @@ const DATE_RANGE_OPTIONS: Array<{ key: DateRangeFilter; label: string }> = [
 ];
 
 const STATUS_OPTIONS: Array<{ key: StatusFilter; label: string }> = [
-  { key: 'all', label: 'All Statuses' },
-  { key: 'listed', label: 'Available Now' },
-  { key: 'minted', label: 'Minted On-Chain' },
+  { key: 'all', label: 'All' },
+  { key: 'listed', label: 'Available' },
+  { key: 'minted', label: 'Sold' },
 ];
 
 export function MintMarketView({
   editions,
   ownedIds,
-  atomicEvents,
   onInspectEdition,
   onRequestAtomicBuy,
   onAtomicEvent,
@@ -59,7 +54,6 @@ export function MintMarketView({
   const [verifiedOnly, setVerifiedOnly] = useState<boolean>(false);
   const [sortBy, setSortBy] = useState<SortOption>('finest');
   const [filtersExpanded, setFiltersExpanded] = useState(false);
-  const [eventsOpen, setEventsOpen] = useState(false);
   const [activeCardId, setActiveCardId] = useState<string | null>(null);
 
   const catalogMaxPrice = useMemo(() => {
@@ -93,7 +87,6 @@ export function MintMarketView({
     ]
   );
 
-  // Spacebar Quick Look trigger on focused/hovered card
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -133,23 +126,7 @@ export function MintMarketView({
 
   return (
     <div className="max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-20 space-y-5">
-      {/* Scoped Solana Mainnet Wallet Connection & Atomic Event Trigger */}
-      <ScopedWalletBar
-        scopeLabel="Mint Market"
-        eventsCount={atomicEvents.length}
-        eventsOpen={eventsOpen}
-        onToggleEvents={() => setEventsOpen((prev) => !prev)}
-        onAtomicEvent={onAtomicEvent}
-      />
-
-      {eventsOpen && (
-        <AtomicEventsPanel
-          events={atomicEvents}
-          title="Mint Market Atomic Events"
-        />
-      )}
-
-      {/* Command Search, Sort & Multi-Facet Filter Dock */}
+      {/* Search, Sort & Multi-Facet Filter Dock */}
       <div className="mm-glass-card rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3">
           <div className="flex-1">
@@ -168,8 +145,8 @@ export function MintMarketView({
               onSelectionChange={(key) => setSortBy((key as SortOption) ?? 'finest')}
               width="size-2400"
             >
-              <Item key="finest">Finest Items First</Item>
-              <Item key="newest">Newest Published</Item>
+              <Item key="finest">Featured</Item>
+              <Item key="newest">Newest</Item>
               <Item key="price-asc">Price: Low to High</Item>
               <Item key="price-desc">Price: High to Low</Item>
             </Picker>
@@ -178,7 +155,7 @@ export function MintMarketView({
               data-testid="market-result-count"
               className="font-heading text-xs font-medium text-[#4B4039] tabular-nums whitespace-nowrap"
             >
-              {filteredEditions.length} / {editions.length}
+              {filteredEditions.length} {filteredEditions.length === 1 ? 'edition' : 'editions'}
             </span>
 
             <button
@@ -201,11 +178,10 @@ export function MintMarketView({
 
         {filtersExpanded && (
           <div className="pt-4 border-t border-[#1F1916]/10 space-y-4">
-            {/* Multi-Select Type Filter: All, Specific Type, or Combination */}
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-heading text-xs font-semibold text-[#4B4039]">
-                  Filter by Type (Select single or combine multiple)
+                  Category
                 </span>
                 {selectedTypes.length > 0 && (
                   <button
@@ -213,7 +189,7 @@ export function MintMarketView({
                     onClick={() => setSelectedTypes([])}
                     className="font-heading text-[11px] font-semibold text-[#D81B80] hover:underline cursor-pointer"
                   >
-                    Clear Types
+                    Clear
                   </button>
                 )}
               </div>
@@ -267,10 +243,9 @@ export function MintMarketView({
               </div>
             </div>
 
-            {/* Publishing Date, Price Range (>= 1 SOL Floor), Status & Verification */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
               <Picker
-                label="Publishing Date"
+                label="Published"
                 selectedKey={dateRange}
                 onSelectionChange={(key) =>
                   setDateRange((key as DateRangeFilter) ?? 'all')
@@ -283,7 +258,7 @@ export function MintMarketView({
               </Picker>
 
               <Picker
-                label="Listing Status"
+                label="Availability"
                 selectedKey={statusFilter}
                 onSelectionChange={(key) =>
                   setStatusFilter((key as StatusFilter) ?? 'all')
@@ -342,7 +317,7 @@ export function MintMarketView({
                   onChange={(e) => setVerifiedOnly(e.target.checked)}
                   className="accent-[#D81B80] w-4 h-4 rounded"
                 />
-                <span>Signed Lazy-Mint Vouchers Only</span>
+                <span>Verified Listings Only</span>
               </label>
 
               <button
@@ -350,18 +325,17 @@ export function MintMarketView({
                 onClick={resetFilters}
                 className="px-4 py-2 rounded-xl bg-[#E8D8C3]/65 hover:bg-[#98E2C6]/45 border border-[#FFF8EE]/65 font-heading text-xs font-medium text-[#D81B80] cursor-pointer"
               >
-                Reset All Filters
+                Reset Filters
               </button>
             </div>
           </div>
         )}
       </div>
 
-      {/* Empty State */}
       {filteredEditions.length === 0 ? (
         <div className="mm-glass-card rounded-2xl p-12 text-center space-y-3">
           <h2 className="font-heading text-lg font-bold text-[#1F1916]">
-            No matching 1-of-1 artworks found
+            No matching artworks found
           </h2>
           <button
             type="button"
@@ -372,14 +346,11 @@ export function MintMarketView({
           </button>
         </div>
       ) : (
-        /* 5-Column Responsive Discovery Deck */
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4 sm:gap-5">
           {filteredEditions.map((edition) => {
             const isOwned = ownedIds.has(edition.id);
             const isMinted = edition.status === 'minted';
-            const hasLiveVoucher = Boolean(edition.voucher && edition.creatorSignatureBase58);
             const typeMeta = getNftTypeMeta(edition.nftType);
-            const finestScore = Math.round(computeFinestScore(edition));
 
             return (
               <article
@@ -389,24 +360,16 @@ export function MintMarketView({
                 onFocus={() => setActiveCardId(edition.id)}
                 className="mm-glass-card mm-glass-card-interactive rounded-2xl p-3.5 flex flex-col justify-between gap-3"
               >
-                {/* Top Card Header Row */}
                 <div className="flex items-start justify-between gap-2">
                   <h2 className="font-heading text-[13px] font-bold text-[#1F1916] leading-snug line-clamp-1">
                     {edition.title}
                   </h2>
-                  <span
-                    title="Finest Curation Index"
-                    className="font-heading text-[11px] font-bold text-[#D81B80] tabular-nums shrink-0"
-                  >
-                    {finestScore} FQ
-                  </span>
                 </div>
 
-                {/* Recessed Frosted Artwork Well */}
                 <button
                   type="button"
                   onClick={() => onInspectEdition(edition)}
-                  aria-label={`Quick Look ${edition.title}`}
+                  aria-label={`Inspect ${edition.title}`}
                   className="mm-glass-well rounded-xl p-1.5 overflow-hidden cursor-pointer border-0 text-left block w-full group focus-visible:outline-2 focus-visible:outline-[#D81B80]"
                 >
                   <img
@@ -417,7 +380,6 @@ export function MintMarketView({
                   />
                 </button>
 
-                {/* Structured Bottom Spec Rows */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
@@ -461,13 +423,7 @@ export function MintMarketView({
                           : 'text-[#D81B80] hover:underline'
                       }`}
                     >
-                      {isOwned
-                        ? 'Held ✓'
-                        : isMinted
-                          ? 'Minted'
-                          : hasLiveVoucher
-                            ? 'Buy & Mint'
-                            : 'Acquire'}
+                      {isOwned ? 'Owned' : isMinted ? 'Sold' : 'Collect'}
                     </button>
                   </div>
                 </div>

@@ -59,7 +59,7 @@ export default function App() {
   const [editions, setEditions] = useState<MarketplaceEdition[]>(INITIAL_EDITIONS);
   const [holdings, setHoldings] = useState<MarketplaceEdition[]>(INITIAL_HOLDINGS);
   const [activity, setActivity] = useState<ActivityEntry[]>(INITIAL_ACTIVITY);
-  const [atomicEvents, setAtomicEvents] = useState<AtomicEventEntry[]>([]);
+  const [, setAtomicEvents] = useState<AtomicEventEntry[]>([]);
   const [studioConfig, setStudioConfig] = useState<MintStudioConfig>(DEFAULT_STUDIO_CONFIG);
   const [quickLookEdition, setQuickLookEdition] = useState<MarketplaceEdition | null>(null);
   const [checkoutEdition, setCheckoutEdition] = useState<MarketplaceEdition | null>(null);
@@ -221,6 +221,17 @@ export default function App() {
             : item
         )
       );
+      setActivity((prev) => [
+        {
+          id: `act-cancel-${Date.now()}`,
+          action: 'Cancelled',
+          editionTitle: edition.title,
+          editionCode: edition.code,
+          amountSol: edition.priceSol,
+          timestampLabel: 'Just now',
+        },
+        ...prev,
+      ]);
       handleAtomicEvent({
         id: `ev-cancel-${Date.now()}`,
         kind: 'CANCEL_LISTING',
@@ -230,7 +241,7 @@ export default function App() {
         amountSol: edition.priceSol,
         lamports: Math.round(edition.priceSol * 1_000_000_000),
         walletAddress: edition.creatorPubkey ?? edition.beneficiaryAddress,
-        detail: `Cancelled listing ${edition.code} and verified R2 purge of ${res.purgedKeys.length} object(s).`,
+        detail: `Cancelled listing ${edition.code}.`,
         timestampIso: res.purgedAtIso,
         timestampLabel: 'Just now',
       });
@@ -276,25 +287,6 @@ export default function App() {
     []
   );
 
-  const handleCloneToStudio = useCallback((edition: MarketplaceEdition) => {
-    setStudioConfig({
-      name: `${edition.title.slice(0, 24)} Remix`,
-      craftedBy: edition.craftedBy,
-      nftType: edition.nftType,
-      sidenote: edition.sidenote,
-      protocol: 'solana',
-      beneficiaryAddress: edition.beneficiaryAddress,
-      priceSol: Math.max(MIN_LISTING_PRICE_SOL, edition.priceSol),
-      publishMode: 'mintmarket-listing',
-      symbol: edition.optionalSymbol || 'MM1',
-      externalUrl: edition.externalUrl || '',
-      customTraits: edition.attributes ? [...edition.attributes] : [],
-      uploadedMedia: null,
-    });
-    setQuickLookEdition(null);
-    setActiveTab('mint-machine');
-  }, []);
-
   return (
     <PorscheDesignSystemProvider>
       <SolanaWalletProvider>
@@ -306,7 +298,7 @@ export default function App() {
             UNSAFE_style={{ background: 'transparent', minHeight: '100vh' }}
           >
             <div className="mm-canvas-backdrop min-h-screen flex flex-col">
-              <div className="relative z-10 flex-1 flex flex-col">
+              <div className="relative z-10 flex-1 flex flex-col pt-24 sm:pt-28">
                 <TopNavBar
                   activeTab={activeTab}
                   onSelectTab={setActiveTab}
@@ -330,7 +322,6 @@ export default function App() {
                     <MintMarketView
                       editions={editions}
                       ownedIds={ownedIds}
-                      atomicEvents={atomicEvents}
                       onInspectEdition={setQuickLookEdition}
                       onRequestAtomicBuy={handleRequestAtomicBuy}
                       onAtomicEvent={handleAtomicEvent}
@@ -345,7 +336,6 @@ export default function App() {
                       onSelfMinted={handleSelfMinted}
                       nextSequenceNumber={editions.length + 1}
                       onNavigate={setActiveTab}
-                      atomicEvents={atomicEvents}
                       onAtomicEvent={handleAtomicEvent}
                       isSignedIn={isSignedIn}
                       onRequireSignIn={() => setSignInModalOpen(true)}
@@ -356,7 +346,6 @@ export default function App() {
                     <DashboardView
                       holdings={holdings}
                       activity={activity}
-                      atomicEvents={atomicEvents}
                       currentUser={currentUser}
                       creatorListings={creatorListings}
                       onInspectEdition={setQuickLookEdition}
@@ -374,14 +363,12 @@ export default function App() {
                 isOwned={quickLookEdition ? ownedIds.has(quickLookEdition.id) : false}
                 onClose={() => setQuickLookEdition(null)}
                 onAcquire={handleRequestAtomicBuy}
-                onCloneToStudio={handleCloneToStudio}
               />
 
               <AtomicCheckoutDialog
                 edition={checkoutEdition}
                 onClose={() => setCheckoutEdition(null)}
                 onSettled={handleAtomicSettled}
-                onCloneToStudio={handleCloneToStudio}
                 onAtomicEvent={handleAtomicEvent}
               />
 

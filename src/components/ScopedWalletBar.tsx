@@ -3,33 +3,26 @@ import { useWallet } from '@solana/wallet-adapter-react';
 import {
   CheckIcon,
   CopyIcon,
-  PulseIcon,
   ShieldCheckIcon,
   SyncIcon,
   XIcon,
 } from '@primer/octicons-react';
+import { formatAppError } from '../lib/errorCodes';
 import type { AtomicEventEntry } from '../types/marketplace';
 import { formatSol, truncateAddress } from '../utils/marketplaceLogic';
 import { useSolanaSession } from './SolanaWalletProvider';
 
 interface ScopedWalletBarProps {
   scopeLabel: 'Mint Market' | 'Mint Machine' | 'Dashboard';
-  eventsCount: number;
-  eventsOpen: boolean;
-  onToggleEvents: () => void;
   onAtomicEvent?: (event: AtomicEventEntry) => void;
 }
 
 export function ScopedWalletBar({
   scopeLabel,
-  eventsCount,
-  eventsOpen,
-  onToggleEvents,
   onAtomicEvent,
 }: ScopedWalletBarProps) {
   const { publicKey, connected, wallet, disconnect } = useWallet();
   const {
-    rpcStatus,
     solBalance,
     balanceLoading,
     siwsVerifiedAddress,
@@ -40,10 +33,10 @@ export function ScopedWalletBar({
   } = useSolanaSession();
 
   const [copied, setCopied] = useState(false);
-  const [siwsError, setSiwsError] = useState('');
+  const [verifyError, setVerifyError] = useState('');
 
   const address = publicKey?.toBase58() ?? '';
-  const isSiwsVerified = Boolean(address && siwsVerifiedAddress === address);
+  const isWalletVerified = Boolean(address && siwsVerifiedAddress === address);
 
   const handleCopy = async () => {
     if (!address) return;
@@ -52,41 +45,32 @@ export function ScopedWalletBar({
     window.setTimeout(() => setCopied(false), 1600);
   };
 
-  const handleSiwsVerify = async () => {
-    setSiwsError('');
+  const handleVerifyWallet = async () => {
+    setVerifyError('');
     try {
       await verifyWalletOwnership(onAtomicEvent);
     } catch (err) {
-      setSiwsError(err instanceof Error ? err.message : 'Verification cancelled.');
+      setVerifyError(
+        formatAppError(err, 'MM-WAL-401', 'Wallet ownership verification was cancelled.').display
+      );
     }
   };
 
   return (
     <section
-      aria-label={`${scopeLabel} Solana Mainnet Wallet Bar`}
+      aria-label={`${scopeLabel} Wallet`}
       className="mm-glass-card rounded-2xl px-4 py-3 sm:px-5 sm:py-3.5 space-y-2"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        {/* Left: Mainnet RPC & Wallet Identity */}
         <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 min-w-0">
           <span className="font-heading text-xs font-bold text-[#1F1916] whitespace-nowrap">
-            Solana Mainnet-Beta
+            Solana
           </span>
-          <span className="text-[#6C5E54] text-xs" aria-hidden="true">
-            ·
-          </span>
-          <button
-            type="button"
-            onClick={() => setWalletModalOpen(true)}
-            className="font-heading text-xs font-medium text-[#4B4039] hover:text-[#D81B80] cursor-pointer whitespace-nowrap"
-          >
-            {rpcStatus.label}
-          </button>
 
           {connected && address && (
             <>
               <span className="text-[#6C5E54] text-xs" aria-hidden="true">
-                ·
+                &middot;
               </span>
               <span className="font-heading text-xs font-bold text-[#D81B80] tabular-nums whitespace-nowrap">
                 {wallet?.adapter.name ? `${wallet.adapter.name}: ` : ''}
@@ -106,12 +90,11 @@ export function ScopedWalletBar({
           )}
         </div>
 
-        {/* Right: SOL Balance, SIWS Verify, Atomic Events & Connect Action */}
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           {connected && (
             <div className="px-3 py-1.5 rounded-xl mm-glass-mint font-heading text-xs font-bold text-[#1F1916] tabular-nums whitespace-nowrap">
               {balanceLoading
-                ? 'Syncing SOL...'
+                ? 'Updating...'
                 : solBalance === null
                   ? '-- SOL'
                   : formatSol(solBalance, 4)}
@@ -122,7 +105,7 @@ export function ScopedWalletBar({
             <button
               type="button"
               onClick={() => void refreshWalletData()}
-              aria-label="Refresh wallet balance and Mainnet assets"
+              aria-label="Refresh wallet balance"
               className="w-8 h-8 rounded-xl bg-[#E8D8C3]/65 hover:bg-[#98E2C6]/45 border border-[#FFF8EE]/60 text-[#1F1916] inline-flex items-center justify-center cursor-pointer shrink-0"
             >
               <SyncIcon size={13} />
@@ -132,38 +115,24 @@ export function ScopedWalletBar({
           {connected && (
             <button
               type="button"
-              onClick={() => void handleSiwsVerify()}
-              disabled={siwsVerifying || isSiwsVerified}
+              onClick={() => void handleVerifyWallet()}
+              disabled={siwsVerifying || isWalletVerified}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-heading text-xs font-semibold border transition-all whitespace-nowrap shrink-0 ${
-                isSiwsVerified
+                isWalletVerified
                   ? 'bg-[#98E2C6]/65 text-[#1F1916] border-[#FFF8EE]/75 cursor-default'
                   : 'bg-[#E8D8C3]/70 hover:bg-[#98E2C6]/45 text-[#1F1916] border-[#FFF8EE]/65 cursor-pointer'
               }`}
             >
               <ShieldCheckIcon size={13} />
               <span>
-                {isSiwsVerified
-                  ? 'SIWS Verified'
+                {isWalletVerified
+                  ? 'Verified'
                   : siwsVerifying
                     ? 'Verifying...'
-                    : 'Verify SIWS'}
+                    : 'Verify Wallet'}
               </span>
             </button>
           )}
-
-          <button
-            type="button"
-            onClick={onToggleEvents}
-            aria-expanded={eventsOpen}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl font-heading text-xs font-semibold border transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-              eventsOpen
-                ? 'bg-[#1F1916] text-[#FFF9FB] border-transparent'
-                : 'bg-[#E8D8C3]/65 hover:bg-[#98E2C6]/45 text-[#1F1916] border-[#FFF8EE]/65'
-            }`}
-          >
-            <PulseIcon size={13} />
-            <span>Atomic Events ({eventsCount})</span>
-          </button>
 
           {connected ? (
             <div className="inline-flex items-center gap-1.5">
@@ -197,9 +166,9 @@ export function ScopedWalletBar({
         </div>
       </div>
 
-      {siwsError && (
+      {verifyError && (
         <p className="font-body text-xs text-[#D81B80]" role="alert">
-          {siwsError}
+          {verifyError}
         </p>
       )}
     </section>

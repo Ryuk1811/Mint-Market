@@ -80,12 +80,12 @@ export async function validateMediaFileInBrowser(
   file: File
 ): Promise<BrowserMediaValidationResult> {
   if (file.size <= 0) {
-    return { valid: false, reason: 'Selected file is empty.' };
+    return { valid: false, reason: 'MM-MED-001 · Selected file is empty.' };
   }
   if (file.size > MAX_MEDIA_BYTES) {
     return {
       valid: false,
-      reason: `File size (${formatBytesCompact(file.size)}) exceeds the 2.00 MB limit.`,
+      reason: `MM-MED-002 · File size (${formatBytesCompact(file.size)}) exceeds the 2.00 MB limit.`,
     };
   }
 
@@ -93,7 +93,7 @@ export async function validateMediaFileInBrowser(
   if (!mimeType || !ALLOWED_MEDIA_MIME_SET.has(mimeType)) {
     return {
       valid: false,
-      reason: 'Only PNG, JPG/JPEG, and SVG artwork files are accepted.',
+      reason: 'MM-MED-003 · Only PNG, JPG, or SVG image files are accepted.',
     };
   }
 
@@ -101,7 +101,7 @@ export async function validateMediaFileInBrowser(
     const text = await file.text();
     const danger = detectDangerousSvgPatterns(text);
     if (danger) {
-      return { valid: false, reason: danger };
+      return { valid: false, reason: `MM-MED-005 · ${danger}` };
     }
     const dims = extractSvgDimensions(text);
     return {
@@ -120,7 +120,7 @@ export async function validateMediaFileInBrowser(
     if (shortestSide < MIN_MEDIA_DIMENSION_PX) {
       return {
         valid: false,
-        reason: `Image resolution (${dims.width}×${dims.height}) is below the 720p baseline (shortest side must be at least ${MIN_MEDIA_DIMENSION_PX}px).`,
+        reason: `MM-MED-004 · Image resolution (${dims.width}×${dims.height}) is too small. Shortest side must be at least ${MIN_MEDIA_DIMENSION_PX}px.`,
       };
     }
 
@@ -135,7 +135,10 @@ export async function validateMediaFileInBrowser(
   } catch (err) {
     return {
       valid: false,
-      reason: err instanceof Error ? err.message : 'Unable to verify raster image file.',
+      reason:
+        err instanceof Error
+          ? `MM-MED-005 · ${err.message}`
+          : 'MM-MED-005 · Unable to verify image file.',
     };
   }
 }

@@ -9,6 +9,7 @@ import {
 } from './marketplaceLogic';
 import { INITIAL_ACTIVITY, INITIAL_EDITIONS, INITIAL_HOLDINGS } from '../data/marketplaceData';
 import { detectDangerousSvgPatterns, parseBinaryRasterDimensions } from '../lib/mediaValidation';
+import { formatAppError, validateListingPriceInput } from '../lib/errorCodes';
 
 test('filterAndSortListings filters by single Type, multi-Type combinations, date, and >=1 SOL bounds', () => {
   const refNow = Date.parse('2026-12-04T12:00:00Z');
@@ -139,3 +140,55 @@ $$
   assert.ok(inline.some((t) => t.type === 'bold' && t.value === 'bold'));
   assert.ok(inline.some((t) => t.type === 'inline-math'));
 });
+
+test('validateListingPriceInput rejects every invalid format and accepts valid SOL amounts', () => {
+  assert.equal(validateListingPriceInput('', 1.0).errorCode, 'MM-PRC-001');
+  assert.equal(validateListingPriceInput('   ', 1.0).errorCode, 'MM-PRC-001');
+  assert.equal(validateListingPriceInput('-2.5', 1.0).errorCode, 'MM-PRC-002');
+  assert.equal(validateListingPriceInput('1.2.3', 1.0).errorCode, 'MM-PRC-003');
+  assert.equal(validateListingPriceInput('.', 1.0).errorCode, 'MM-PRC-003');
+  assert.equal(validateListingPriceInput('2.', 1.0).errorCode, 'MM-PRC-003');
+  assert.equal(validateListingPriceInput('abc', 1.0).errorCode, 'MM-PRC-004');
+  assert.equal(validateListingPriceInput('1e5', 1.0).errorCode, 'MM-PRC-004');
+  assert.equal(validateListingPriceInput('1.1234567890', 1.0).errorCode, 'MM-PRC-005');
+  assert.equal(validateListingPriceInput('0', 1.0).errorCode, 'MM-PRC-006');
+  assert.equal(validateListingPriceInput('0.99', 1.0).errorCode, 'MM-PRC-006');
+  assert.equal(validateListingPriceInput('1000001', 1.0).errorCode, 'MM-PRC-007');
+
+  const validInt = validateListingPriceInput('1', 1.0);
+  assert.equal(validInt.valid, true);
+  assert.equal(validInt.numericValue, 1);
+
+  const validDecimal = validateListingPriceInput(' 2.55 ', 1.0);
+  assert.equal(validDecimal.valid, true);
+  assert.equal(validDecimal.numericValue, 2.55);
+
+  const validNineDecimals = validateListingPriceInput('1.123456789', 1.0);
+  assert.equal(validNineDecimals.valid, true);
+  assert.equal(validNineDecimals.numericValue, 1.123456789);
+});
+
+test('formatAppError assigns clean MM-* error codes and strips infrastructure jargon', () => {
+  const rejected = formatAppError(new Error('User rejected the request.'));
+  assert.equal(rejected.code, 'MM-WAL-400');
+  assert.equal(rejected.display, 'MM-WAL-400 · Wallet approval was declined.');
+
+  const duplicate = formatAppError(
+    new Error('On-chain Marker (Abc123) already claimed on Mainnet-Beta.')
+  );
+  assert.equal(duplicate.code, 'MM-DUP-409');
+  assert.ok(!duplicate.display.includes('Mainnet-Beta'));
+  assert.ok(!duplicate.display.includes('Marker'));
+
+  const storageErr = formatAppError(
+    new Error('Staging media object was not found in Cloudflare R2.')
+  );
+  assert.equal(storageErr.code, 'MM-MED-404');
+  assert.ok(!storageErr.display.includes('R2'));
+  assert.ok(!storageErr.display.includes('Cloudflare'));
+
+  const rpcErr = formatAppError(new Error('Helius/Mainnet Marker verification RPC error (500).'));
+  assert.equal(rpcErr.code, 'MM-NET-503');
+  assert.ok(!rpcErr.display.includes('Helius'));
+});
+

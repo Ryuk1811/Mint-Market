@@ -15,7 +15,6 @@ import type { WalletContextState } from '@solana/wallet-adapter-react';
 import {
   ComputeBudgetProgram,
   Connection,
-  Ed25519Program,
   Keypair,
   LAMPORTS_PER_SOL,
   PublicKey,
@@ -28,17 +27,23 @@ import bs58 from 'bs58';
 import { estimateHeliusPriorityFee } from './heliusClient';
 import {
   buildOriginPointerMemoText,
-  decodeSolanaSignature,
   serializeLazyMintVoucher,
   verifyCreatorVoucherSignature,
   type LazyMintMetadata,
   type LazyMintVoucher,
 } from './lazyMintVoucher';
 import {
+  METAPLEX_CORE_PROTOCOL_FEE_LAMPORTS,
   MIN_LISTING_LAMPORTS,
   MIN_LISTING_PRICE_SOL,
+  NATIVE_MARKER_RENT_LAMPORTS,
+  PLATFORM_TREASURY_ADDRESS,
+  SELF_MINT_TOTAL_LAMPORTS,
   SOLANA_CLUSTER_ID,
+  SOLANA_MEMO_PROGRAM_ID,
   computeAtomicPriceSplit,
+  computeSelfMintFeeSplit,
+  estimateMarketBuyerOverhead,
   getClientMainnetRpcUrl,
   getClientMarketplaceFeeBps,
   getClientTreasuryAddress,
@@ -51,15 +56,39 @@ import type {
   NftType,
 } from '../types/marketplace';
 
-export const SOLANA_MEMO_PROGRAM_ID = new PublicKey(
-  'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr'
-);
+export { SOLANA_MEMO_PROGRAM_ID };
+
+export interface PrepareMintResponse {
+  ok: boolean;
+  listingId: string;
+  imageCid: string;
+  metadataCid: string;
+  permanentImageUri: string;
+  permanentMetadataUri: string;
+  pinnedMetadata: LazyMintMetadata;
+  artworkMarkerPubkey?: string;
+  listingMarkerPubkey?: string;
+  platformCosignerPubkey: string;
+  markerRentLamports: number;
+}
+
+export interface CosignMintResponse {
+  ok: boolean;
+  coSignedTransactionBase64: string;
+  treasuryLamports?: number;
+  beneficiaryLamports?: number;
+  coreAssetPubkey?: string;
+}
 
 export interface AtomicBuyAndMintParams {
   connection: Connection;
   wallet: WalletContextState;
   voucher: LazyMintVoucher;
   creatorSignatureBase58: string;
+  metadataPayload?: LazyMintMetadata;
+  imageUrl?: string;
+  imageMimeType?: AllowedMediaMime;
+  mediaObjectKey?: string;
   sha256?: string;
   originSite?: string;
   treasuryAddress?: PublicKey | null;
@@ -75,7 +104,12 @@ export interface AtomicBuyAndMintResult {
   priorityFeeMicroLamports: number;
   creatorPayoutLamports: number;
   marketplaceFeeLamports: number;
+  estimatedOverheadLamports: number;
   originPointerMemo: string;
+  permanentMetadataUri: string;
+  permanentImageUri: string;
+  artworkMarkerPubkey?: string;
+  listingMarkerPubkey?: string;
 }
 
 export interface ExecutedTransactionResult {
@@ -85,7 +119,50 @@ export interface ExecutedTransactionResult {
   priorityFeeMicroLamports: number;
   creatorPayoutLamports: number;
   marketplaceFeeLamports: number;
+  selfMintOverheadLamports?: number;
   originPointerMemo: string;
+  permanentMetadataUri: string;
+  permanentImageUri: string;
+  artworkMarkerPubkey?: string;
+  listingMarkerPubkey?: string;
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin);
+}
+
+function base64ToUint8(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+async function signAndBroadcastPartiallySignedTx(
+  wallet: WalletContextState,
+  connection: Connection,
+  tx: VersionedTransaction
+): Promise<string> {
+  if (wallet.signTransaction) {
+    const walletSignedTx = await wallet.signTransaction(tx);
+    return await connection.sendRawTransaction(walletSignedTx.serialize(), {
+      skipPreflight: false,
+      maxRetries: 3,
+    });
+  }
+  if (wallet.sendTransaction) {
+    return await wallet.sendTransaction(tx, connection, {
+      skipPreflight: false,
+      maxRetries: 3,
+    });
+  }
+  throw new Error('MM-WAL-400 · Connected wallet does not support transaction signing.');
 }
 
 export function createMainnetUmi(rpcUrl?: string, wallet?: WalletContextState) {
@@ -96,14 +173,10 @@ export function createMainnetUmi(rpcUrl?: string, wallet?: WalletContextState) {
   return umi;
 }
 
-/**
- * Constructs a deterministic HTTPS metadata URI under Metaplex Core's 200-byte limit
- * referencing the persisted listing/metadata record ID.
- */
 export function buildCompactMetadataUri(origin: string, listingId: string): string {
   const cleanOrigin = origin.startsWith('https://')
     ? origin.replace(/\/$/, '')
-    : 'https://mintmarket.pages.dev';
+    : 'https://mintmarket.org';
   return `${cleanOrigin}/api/metadata?id=${encodeURIComponent(listingId)}`;
 }
 
@@ -124,7 +197,7 @@ export function buildStandardMetadataPayload(params: {
 }): LazyMintMetadata {
   const safeOrigin = params.origin.startsWith('https://')
     ? params.origin.replace(/\/$/, '')
-    : 'https://mintmarket.pages.dev';
+    : 'https://mintmarket.org';
 
   const fullImageUrl = params.imageUrl.startsWith('https://')
     ? params.imageUrl
@@ -136,6 +209,7 @@ export function buildStandardMetadataPayload(params: {
     { trait_type: 'Supply', value: '1 of 1' },
     { trait_type: 'Protocol', value: 'Solana' },
     { trait_type: 'Royalty', value: '0%' },
+    { trait_type: 'Freeze Status', value: 'Unfrozen' },
     { trait_type: 'Originated Site', value: safeOrigin },
   ];
 
@@ -181,6 +255,65 @@ export function buildStandardMetadataPayload(params: {
   };
 }
 
+export async function prepareMintOnServer(input: {
+  mode: 'market-buy' | 'self-mint';
+  listingId: string;
+  buyerOrCreatorPubkey: string;
+  sha256?: string;
+  mediaObjectKey?: string;
+  originSite: string;
+  metadata: LazyMintMetadata;
+  voucher?: LazyMintVoucher;
+  creatorSignatureBase58?: string;
+}): Promise<PrepareMintResponse> {
+  const resp = await fetch('/api/mint/prepare', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const json = (await resp.json()) as Partial<PrepareMintResponse> & { error?: string };
+  if (!resp.ok || !json.ok || !json.permanentMetadataUri || !json.permanentImageUri) {
+    throw new Error(
+      json.error || 'MM-MNT-502 · Could not prepare artwork metadata for minting.'
+    );
+  }
+  return json as PrepareMintResponse;
+}
+
+export async function cosignAtomicTxOnServer(input: {
+  mode: 'market-buy' | 'self-mint';
+  transaction: VersionedTransaction;
+  listingId: string;
+  sha256?: string;
+  buyerOrCreatorPubkey: string;
+  expectedMetadataUri: string;
+  voucher?: LazyMintVoucher;
+  creatorSignatureBase58?: string;
+  selfMintOverheadLamports?: number;
+}): Promise<CosignMintResponse> {
+  const resp = await fetch('/api/mint/cosign', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      mode: input.mode,
+      transactionBase64: uint8ToBase64(input.transaction.serialize()),
+      listingId: input.listingId,
+      sha256: input.sha256,
+      buyerOrCreatorPubkey: input.buyerOrCreatorPubkey,
+      expectedMetadataUri: input.expectedMetadataUri,
+      voucher: input.voucher,
+      creatorSignatureBase58: input.creatorSignatureBase58,
+      selfMintOverheadLamports: input.selfMintOverheadLamports,
+    }),
+  });
+
+  const json = (await resp.json()) as Partial<CosignMintResponse> & { error?: string };
+  if (!resp.ok || !json.ok || !json.coSignedTransactionBase64) {
+    throw new Error(json.error || 'MM-TX-403 · Transaction validation failed. Please try again.');
+  }
+  return json as CosignMintResponse;
+}
+
 export async function persistMetadataRecordToBackend(
   listingId: string,
   metadata: LazyMintMetadata,
@@ -196,7 +329,7 @@ export async function persistMetadataRecordToBackend(
       body: JSON.stringify({ id: listingId, metadata }),
     });
   } catch {
-    // Non-fatal fallback if offline; query endpoint reconstructs pointer cleanly
+    // Non-fatal fallback
   }
 }
 
@@ -221,9 +354,9 @@ export interface SignLazyListingInput {
 }
 
 /**
- * Mint Machine Mode 1 ("MintMarket Listing"):
- * Signs an off-chain Ed25519 1-of-1 lazy-mint voucher with zero creator gas
- * and zero creator royalties, binding beneficiary payout address and >= 1 SOL price.
+ * Optional legacy wallet-signed Ed25519 listing helper (kept for compatibility).
+ * Note: Mint Machine Mode 1 ("MintMarket Listing") now uses Auth-only server voucher signing
+ * via `publishAuthOnlyListingToBackend` with ZERO Solana wallet requirement.
  */
 export async function signLazyListingVoucher(input: SignLazyListingInput): Promise<{
   voucher: LazyMintVoucher;
@@ -232,19 +365,19 @@ export async function signLazyListingVoucher(input: SignLazyListingInput): Promi
 }> {
   const { wallet, onStage } = input;
   if (!wallet.publicKey) {
-    throw new Error('Connect a Solana Mainnet wallet before publishing.');
+    throw new Error('MM-WAL-400 · Connect a Solana wallet before publishing.');
   }
   if (!wallet.signMessage) {
-    throw new Error('Connected wallet does not support off-chain message signing (signMessage).');
+    throw new Error('MM-WAL-400 · Connected wallet does not support message signing.');
   }
   if (!isValidSolanaAddress(input.beneficiaryAddress)) {
-    throw new Error('Enter a valid on-curve Solana Beneficiary Address.');
+    throw new Error('MM-FRM-004 · Enter a valid Solana wallet address.');
   }
   if (!Number.isFinite(input.priceSol) || input.priceSol < MIN_LISTING_PRICE_SOL) {
-    throw new Error(`Minimum listing price is strictly ${MIN_LISTING_PRICE_SOL.toFixed(2)} SOL.`);
+    throw new Error(`MM-PRC-006 · Minimum listing price is ${MIN_LISTING_PRICE_SOL.toFixed(2)} SOL.`);
   }
 
-  onStage?.('preparing', 'Building canonical 1-of-1 metadata & Ed25519 listing voucher...');
+  onStage?.('preparing', 'Preparing artwork metadata...');
 
   const metadata = buildStandardMetadataPayload({
     origin: input.origin,
@@ -279,6 +412,7 @@ export async function signLazyListingVoucher(input: SignLazyListingInput): Promi
     network: SOLANA_CLUSTER_ID,
     protocol: 'solana',
     listingId: input.listingId,
+    issuerRole: 'creator',
     creator: wallet.publicKey.toBase58(),
     beneficiary: input.beneficiaryAddress.trim(),
     nftType: input.nftType,
@@ -290,69 +424,102 @@ export async function signLazyListingVoucher(input: SignLazyListingInput): Promi
     supplyCap: 1,
     nonce,
     expiresAtUnix,
+    ...(input.sha256 ? { sha256: input.sha256 } : {}),
   };
 
   const canonicalBytes = serializeLazyMintVoucher(voucher);
-  onStage?.('signing', 'Approve off-chain Ed25519 MintMarket Listing voucher (0 SOL gas)...');
+  onStage?.('signing', 'Approve listing signature in your wallet...');
 
   const sigBytes = await wallet.signMessage(canonicalBytes);
   const creatorSignatureBase58 = bs58.encode(sigBytes);
 
   const verified = await verifyCreatorVoucherSignature(voucher, creatorSignatureBase58);
   if (!verified.valid) {
-    throw new Error(verified.reason ?? 'Ed25519 signature verification failed.');
+    throw new Error('MM-WAL-401 · Wallet signature verification failed.');
   }
 
-  onStage?.('committed', 'Creator voucher verified and published to Mint Market.');
+  onStage?.('committed', 'Listing verified and published to Mint Market.');
   return { voucher, metadata, creatorSignatureBase58 };
 }
 
 /**
- * Single Atomic Solana Mainnet-Beta Transaction:
- *   1. ComputeBudgetProgram.setComputeUnitLimit (simulated + 15% buffer)
+ * Single Atomic Mint Market Transaction (8.1% Flat Fee + Buyer Pays Network/Helius/Core/Marker Overhead):
+ *   1. ComputeBudgetProgram.setComputeUnitLimit
  *   2. ComputeBudgetProgram.setComputeUnitPrice (Helius priority fee)
- *   3. Ed25519SigVerify verifying creator's signed voucher (beneficiary, >= 1 SOL, 1-of-1, 0% royalty)
- *   4. SystemProgram.transfer from Buyer -> Creator Beneficiary Address (creator payout)
- *   5. SystemProgram.transfer from Buyer -> Platform Treasury (protocol fee, if configured)
- *   6. Metaplex Core `create` minting the immutable 1-of-1 NFT directly to Buyer
+ *   3. Ed25519SigVerify verifying voucher (Creator or Platform Cosigner)
+ *   4. SystemProgram.transfer Buyer -> Beneficiary (91.9%)
+ *   5. SystemProgram.transfer Buyer -> Platform Treasury 98iB...qWa (8.1%)
+ *   6. SystemProgram.createAccount Native Co-Signed Marker(s) (0 bytes, Memo-owned)
+ *   7. Unfrozen Metaplex Core `create` (ImmutableMetadata + Attributes, 0% royalty, mintmarket.org IPFS CIDv1 URI)
+ *   8. SPL Memo provenance pointer
  */
 export async function buildAtomicBuyAndMintTransaction(
-  params: AtomicBuyAndMintParams
+  params: AtomicBuyAndMintParams & {
+    onStage?: (stage: AtomicEventStage, detail: string) => void;
+  }
 ): Promise<AtomicBuyAndMintResult> {
-  const { connection, wallet, voucher, creatorSignatureBase58 } = params;
+  const { connection, wallet, voucher, creatorSignatureBase58, onStage } = params;
 
   if (!wallet.publicKey) {
-    throw new Error('Connect a Solana Mainnet wallet before purchasing.');
+    throw new Error('MM-WAL-400 · Connect a Solana wallet before purchasing.');
   }
 
   const verification = await verifyCreatorVoucherSignature(voucher, creatorSignatureBase58);
   if (!verification.valid) {
-    throw new Error(verification.reason ?? 'Invalid listing voucher signature.');
+    throw new Error('MM-CHK-403 · Listing verification failed. Refresh and try again.');
   }
 
   if (voucher.priceLamports < MIN_LISTING_LAMPORTS) {
-    throw new Error('Listing violates the 1.00 SOL minimum floor.');
+    throw new Error(`MM-PRC-006 · Minimum listing price is ${MIN_LISTING_PRICE_SOL.toFixed(2)} SOL.`);
   }
 
   const buyerPubkey = wallet.publicKey;
-  const creatorSignerPubkey = new PublicKey(voucher.creator);
   const beneficiaryPubkey = new PublicKey(voucher.beneficiary);
   const treasuryPubkey =
     params.treasuryAddress !== undefined ? params.treasuryAddress : getClientTreasuryAddress();
+  if (!treasuryPubkey || treasuryPubkey.toBase58() !== PLATFORM_TREASURY_ADDRESS) {
+    throw new Error('MM-CHK-500 · Unable to verify settlement destination.');
+  }
+
   const feeBps = params.marketplaceFeeBps ?? getClientMarketplaceFeeBps();
+  const split = computeAtomicPriceSplit(voucher.priceLamports / LAMPORTS_PER_SOL, feeBps, true);
 
-  const split = computeAtomicPriceSplit(
-    voucher.priceLamports / LAMPORTS_PER_SOL,
-    feeBps,
-    Boolean(treasuryPubkey)
-  );
+  const originSite =
+    params.originSite ||
+    (() => {
+      try {
+        return new URL(voucher.metadataUri).origin;
+      } catch {
+        return 'https://mintmarket.org';
+      }
+    })();
 
-  const voucherBytes = serializeLazyMintVoucher(voucher);
-  const creatorSigBytes = decodeSolanaSignature(creatorSignatureBase58);
-  const ed25519Ix = Ed25519Program.createInstructionWithPublicKey({
-    publicKey: creatorSignerPubkey.toBytes(),
-    message: voucherBytes,
-    signature: creatorSigBytes,
+  const metadataForPin =
+    params.metadataPayload ??
+    buildStandardMetadataPayload({
+      origin: originSite,
+      listingId: voucher.listingId,
+      name: voucher.name,
+      sidenote: `Mint Market 1-of-1 edition (${voucher.nftType}) crafted by ${voucher.craftedBy}.`,
+      craftedBy: voucher.craftedBy,
+      nftType: voucher.nftType,
+      beneficiaryAddress: voucher.beneficiary,
+      imageUrl: params.imageUrl || voucher.metadataUri,
+      imageMimeType: params.imageMimeType ?? 'image/png',
+      sha256: params.sha256 ?? voucher.sha256,
+    });
+
+  onStage?.('preparing', 'Preparing artwork metadata...');
+  const prepared = await prepareMintOnServer({
+    mode: 'market-buy',
+    listingId: voucher.listingId,
+    buyerOrCreatorPubkey: buyerPubkey.toBase58(),
+    sha256: params.sha256 ?? voucher.sha256,
+    mediaObjectKey: params.mediaObjectKey,
+    originSite,
+    metadata: metadataForPin,
+    voucher,
+    creatorSignatureBase58,
   });
 
   const paymentInstructions: TransactionInstruction[] = [];
@@ -366,7 +533,7 @@ export async function buildAtomicBuyAndMintTransaction(
     );
   }
 
-  if (treasuryPubkey && split.marketplaceFeeLamports > 0 && !buyerPubkey.equals(treasuryPubkey)) {
+  if (split.marketplaceFeeLamports > 0 && !buyerPubkey.equals(treasuryPubkey)) {
     paymentInstructions.push(
       SystemProgram.transfer({
         fromPubkey: buyerPubkey,
@@ -375,6 +542,21 @@ export async function buildAtomicBuyAndMintTransaction(
       })
     );
   }
+
+  // Native Co-Signed Marker creation instruction (prevents replay / bypass across flows)
+  const markerPubkeys = Array.from(
+    new Set([prepared.artworkMarkerPubkey, prepared.listingMarkerPubkey].filter(Boolean) as string[])
+  );
+  const markerRentLamports = prepared.markerRentLamports || NATIVE_MARKER_RENT_LAMPORTS;
+  const markerInstructions = markerPubkeys.map((markerAddress) =>
+    SystemProgram.createAccount({
+      fromPubkey: buyerPubkey,
+      newAccountPubkey: new PublicKey(markerAddress),
+      lamports: markerRentLamports,
+      space: 0,
+      programId: SOLANA_MEMO_PROGRAM_ID,
+    })
+  );
 
   const assetKeypair = Keypair.generate();
   const umi = createMainnetUmi(connection.rpcEndpoint, wallet);
@@ -386,17 +568,6 @@ export async function buildAtomicBuyAndMintTransaction(
     secretKey: fromWeb3JsKeypair(assetKeypair).secretKey,
   };
 
-  // Strict 1-of-1 immutable metadata + permanent on-chain origin provenance Attributes
-  const originSite =
-    params.originSite ||
-    (() => {
-      try {
-        return new URL(voucher.metadataUri).origin;
-      } catch {
-        return 'https://mintmarket.pages.dev';
-      }
-    })();
-
   const memoText = buildOriginPointerMemoText({
     originSite,
     listingId: voucher.listingId,
@@ -404,14 +575,15 @@ export async function buildAtomicBuyAndMintTransaction(
     nftType: voucher.nftType,
     craftedBy: voucher.craftedBy,
     beneficiaryAddress: voucher.beneficiary,
-    sha256: params.sha256,
-    metadataUri: voucher.metadataUri,
+    sha256: params.sha256 ?? voucher.sha256,
+    metadataUri: prepared.permanentMetadataUri,
   });
 
+  // Unfrozen 1-of-1 Metaplex Core asset (ImmutableMetadata + concise Attributes; zero FreezeDelegate)
   const coreMintBuilder = create(umi, {
     asset: umiAssetSigner,
     name: voucher.name,
-    uri: voucher.metadataUri,
+    uri: prepared.permanentMetadataUri,
     owner: fromWeb3JsPublicKey(buyerPubkey),
     plugins: [
       { type: 'ImmutableMetadata' },
@@ -421,12 +593,10 @@ export async function buildAtomicBuyAndMintTransaction(
           { key: 'origin_platform', value: 'Mint Market' },
           { key: 'origin_site', value: originSite },
           { key: 'listing_id', value: voucher.listingId },
-          { key: 'crafted_by', value: voucher.craftedBy.slice(0, 64) },
-          { key: 'nft_type', value: voucher.nftType },
-          { key: 'beneficiary', value: voucher.beneficiary },
           { key: 'supply', value: '1 of 1' },
           { key: 'royalty', value: '0%' },
-          ...(params.sha256 ? [{ key: 'sha256', value: params.sha256.slice(0, 64) }] : []),
+          { key: 'freeze', value: 'Unfrozen' },
+          ...(params.sha256 ? [{ key: 'sha256', value: params.sha256.slice(0, 32) }] : []),
         ],
       },
     ],
@@ -440,18 +610,22 @@ export async function buildAtomicBuyAndMintTransaction(
 
   const coreInstructions = coreMintBuilder.getInstructions().map(toWeb3JsInstruction);
   const atomicInstructions: TransactionInstruction[] = [
-    ed25519Ix,
     ...paymentInstructions,
+    ...markerInstructions,
     ...coreInstructions,
     memoIx,
   ];
 
+  onStage?.(
+    'simulating',
+    'Verifying pricing and network fees...'
+  );
   const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
   const simMessage = new TransactionMessage({
     payerKey: buyerPubkey,
     recentBlockhash: blockhash,
     instructions: [
-      ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }),
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 420_000 }),
       ...atomicInstructions,
     ],
   }).compileToV0Message();
@@ -460,21 +634,45 @@ export async function buildAtomicBuyAndMintTransaction(
   const simulation = await connection.simulateTransaction(simTx, {
     sigVerify: false,
     replaceRecentBlockhash: true,
+    accounts: {
+      encoding: 'base64',
+      addresses: [assetKeypair.publicKey.toBase58()],
+    },
   });
 
   if (simulation.value.err) {
     throw new Error(
-      `Pre-flight Mainnet simulation failed: ${JSON.stringify(simulation.value.err)}`
+      'MM-TX-422 · Transaction check failed. Verify your SOL balance and try again.'
     );
   }
 
-  const unitsConsumed = simulation.value.unitsConsumed ?? 180_000;
+  const unitsConsumed = simulation.value.unitsConsumed ?? 190_000;
   const computeUnitLimit = Math.min(1_400_000, Math.ceil(unitsConsumed * 1.15));
   const priorityFeeMicroLamports = await estimateHeliusPriorityFee(connection, [
     buyerPubkey,
     beneficiaryPubkey,
+    treasuryPubkey,
     assetKeypair.publicKey,
   ]);
+
+  const overheadEstimate = estimateMarketBuyerOverhead(voucher.priceLamports, {
+    signerCount: 2 + markerPubkeys.length,
+    computeUnitLimit,
+    priorityMicroLamports: priorityFeeMicroLamports,
+    markerCount: markerPubkeys.length,
+    markerRentLamports,
+  });
+
+  const buyerBalance = await connection.getBalance(buyerPubkey, 'confirmed');
+  if (buyerBalance < overheadEstimate.estimatedTotalBuyerLamports) {
+    throw new Error(
+      `MM-WAL-402 · Insufficient SOL balance. Need ~${(
+        overheadEstimate.estimatedTotalBuyerLamports / LAMPORTS_PER_SOL
+      ).toFixed(5)} SOL (including network and minting fees), wallet has ${(
+        buyerBalance / LAMPORTS_PER_SOL
+      ).toFixed(5)} SOL.`
+    );
+  }
 
   const finalMessage = new TransactionMessage({
     payerKey: buyerPubkey,
@@ -498,34 +696,58 @@ export async function buildAtomicBuyAndMintTransaction(
     priorityFeeMicroLamports,
     creatorPayoutLamports: split.creatorPayoutLamports,
     marketplaceFeeLamports: split.marketplaceFeeLamports,
+    estimatedOverheadLamports: overheadEstimate.totalOverheadLamports,
     originPointerMemo: memoText,
+    permanentMetadataUri: prepared.permanentMetadataUri,
+    permanentImageUri: prepared.permanentImageUri,
+    artworkMarkerPubkey: prepared.artworkMarkerPubkey,
+    listingMarkerPubkey: prepared.listingMarkerPubkey,
   };
 }
 
 /**
- * Executes the complete Atomic Buy & Mint transaction lifecycle with blockheight tracking.
+ * Executes the complete Atomic Buy & Mint transaction lifecycle:
+ * 1. Prepares compressed R2 CIDv1 URI + checks Marker locks
+ * 2. Simulates + builds single atomic tx (8.1% Treasury + 91.9% Beneficiary + Markers + Unfrozen Core NFT)
+ * 3. Server audits compiled instructions & attaches Native Marker co-signatures
+ * 4. Prompts buyer wallet ONCE and tracks Mainnet-Beta confirmation
  */
 export async function executeAtomicBuyAndMint(
   params: AtomicBuyAndMintParams & {
     onStage?: (stage: AtomicEventStage, detail: string) => void;
   }
 ): Promise<ExecutedTransactionResult> {
-  const { connection, wallet, onStage } = params;
-  if (!wallet.sendTransaction) {
-    throw new Error('Connected wallet does not support sending Solana transactions.');
+  const { connection, wallet, onStage, voucher } = params;
+  if (!wallet.publicKey) {
+    throw new Error('MM-WAL-400 · Connect a Solana wallet before purchasing.');
   }
 
-  onStage?.('simulating', 'Simulating Ed25519 voucher check, Beneficiary SOL split & 1-of-1 Core mint...');
   const built = await buildAtomicBuyAndMintTransaction(params);
 
-  onStage?.('signing', 'Approve the single atomic Buy & Mint transaction in your wallet...');
-  const txSignature = await wallet.sendTransaction(built.transaction, connection, {
-    skipPreflight: false,
-    maxRetries: 3,
+  onStage?.('signing', 'Validating purchase transaction...');
+  const cosigned = await cosignAtomicTxOnServer({
+    mode: 'market-buy',
+    transaction: built.transaction,
+    listingId: voucher.listingId,
+    sha256: params.sha256 ?? voucher.sha256,
+    buyerOrCreatorPubkey: wallet.publicKey.toBase58(),
+    expectedMetadataUri: built.permanentMetadataUri,
+    voucher,
+    creatorSignatureBase58: params.creatorSignatureBase58,
   });
 
-  onStage?.('broadcasting', `Transaction broadcast (${txSignature.slice(0, 8)}...); awaiting confirmation...`);
-  onStage?.('confirming', 'Tracking Mainnet-Beta blockheight finality...');
+  const coSignedTx = VersionedTransaction.deserialize(
+    base64ToUint8(cosigned.coSignedTransactionBase64)
+  );
+
+  onStage?.('signing', 'Approve the purchase in your wallet...');
+  const txSignature = await signAndBroadcastPartiallySignedTx(wallet, connection, coSignedTx);
+
+  onStage?.(
+    'broadcasting',
+    `Transaction submitted (${txSignature.slice(0, 8)}...); waiting for confirmation...`
+  );
+  onStage?.('confirming', 'Confirming on Solana...');
 
   const confirmation = await connection.confirmTransaction(
     {
@@ -537,10 +759,12 @@ export async function executeAtomicBuyAndMint(
   );
 
   if (confirmation.value.err) {
-    throw new Error(`On-chain atomic transaction reverted: ${JSON.stringify(confirmation.value.err)}`);
+    throw new Error(
+      'MM-TX-500 · Transaction did not confirm on Solana. Please check your wallet activity.'
+    );
   }
 
-  onStage?.('committed', 'Atomic Buy & Mint confirmed on Solana Mainnet-Beta.');
+  onStage?.('committed', 'Purchase confirmed on Solana.');
   return {
     txSignature,
     assetAddress: built.assetKeypair.publicKey.toBase58(),
@@ -549,6 +773,10 @@ export async function executeAtomicBuyAndMint(
     creatorPayoutLamports: built.creatorPayoutLamports,
     marketplaceFeeLamports: built.marketplaceFeeLamports,
     originPointerMemo: built.originPointerMemo,
+    permanentMetadataUri: built.permanentMetadataUri,
+    permanentImageUri: built.permanentImageUri,
+    artworkMarkerPubkey: built.artworkMarkerPubkey,
+    listingMarkerPubkey: built.listingMarkerPubkey,
   };
 }
 
@@ -563,6 +791,7 @@ export interface CreatorSelfMintParams {
   beneficiaryAddress: string;
   imageUrl: string;
   imageMimeType: AllowedMediaMime;
+  mediaObjectKey?: string;
   symbol?: string;
   externalUrl?: string;
   customTraits?: readonly CustomMetadataTrait[];
@@ -574,8 +803,11 @@ export interface CreatorSelfMintParams {
 
 /**
  * Mint Machine Mode 2 ("Self Mint"):
- * Mints a 1-of-1 immutable Metaplex Core NFT (0% royalties) directly into the creator's wallet
- * with on-chain origin Attributes & SPL Memo provenance pointer.
+ * Strictly Wallet-Only (no Firebase auth needed).
+ * Total single-signed atomic budget = strictly 0.025 SOL (25,000,000 lamports):
+ *   Net Platform Fee -> Treasury (98iB...qWa) = 25,000,000 - (Solana Base + Helius Priority + Core Mint/Rent + Marker Rent)
+ * Mints an unfrozen 1-of-1 immutable Metaplex Core NFT directly into creator wallet AND locks
+ * the Native artwork SHA-256 Marker so the same artwork cannot bypass Mint Market's 8.1% flow.
  */
 export async function executeCreatorSelfMint(
   params: CreatorSelfMintParams
@@ -588,16 +820,22 @@ export async function executeCreatorSelfMint(
 > {
   const { connection, wallet, onStage } = params;
   if (!wallet.publicKey) {
-    throw new Error('Connect a Solana Mainnet wallet before self-minting.');
-  }
-  if (!wallet.sendTransaction) {
-    throw new Error('Connected wallet does not support sending Solana transactions.');
+    throw new Error('MM-WAL-400 · Connect a Solana wallet before minting.');
   }
   if (!isValidSolanaAddress(params.beneficiaryAddress)) {
-    throw new Error('Enter a valid on-curve Solana Beneficiary Address.');
+    throw new Error('MM-FRM-004 · Enter a valid Solana wallet address.');
+  }
+  if (!params.sha256) {
+    throw new Error('MM-MED-400 · Upload a verified artwork image before minting.');
   }
 
-  onStage?.('preparing', 'Preparing 1-of-1 immutable Metaplex Core metadata & on-chain origin pointer...');
+  const creatorPubkey = wallet.publicKey;
+  const treasuryPubkey = getClientTreasuryAddress();
+  if (treasuryPubkey.toBase58() !== PLATFORM_TREASURY_ADDRESS) {
+    throw new Error('MM-MNT-500 · Unable to verify platform settlement destination.');
+  }
+
+  onStage?.('preparing', 'Preparing artwork metadata...');
   const metadata = buildStandardMetadataPayload({
     origin: params.origin,
     listingId: params.listingId,
@@ -614,14 +852,26 @@ export async function executeCreatorSelfMint(
     sha256: params.sha256,
   });
 
-  await persistMetadataRecordToBackend(params.listingId, metadata, params.authToken);
+  const prepared = await prepareMintOnServer({
+    mode: 'self-mint',
+    listingId: params.listingId,
+    buyerOrCreatorPubkey: creatorPubkey.toBase58(),
+    sha256: params.sha256,
+    mediaObjectKey: params.mediaObjectKey,
+    originSite: params.origin,
+    metadata,
+  });
 
-  const creatorPubkey = wallet.publicKey;
+  const markerPubkeys = Array.from(
+    new Set([prepared.artworkMarkerPubkey, prepared.listingMarkerPubkey].filter(Boolean) as string[])
+  );
+  const singleMarkerRent = prepared.markerRentLamports || NATIVE_MARKER_RENT_LAMPORTS;
+  const totalMarkerRentLamports = singleMarkerRent * markerPubkeys.length;
+
   const assetKeypair = Keypair.generate();
-  const metadataUri = buildCompactMetadataUri(params.origin, params.listingId);
   const safeOrigin = params.origin.startsWith('https://')
     ? params.origin.replace(/\/$/, '')
-    : 'https://mintmarket.pages.dev';
+    : 'https://mintmarket.org';
 
   const originPointerMemo = buildOriginPointerMemoText({
     originSite: safeOrigin,
@@ -631,7 +881,7 @@ export async function executeCreatorSelfMint(
     craftedBy: params.craftedBy.trim(),
     beneficiaryAddress: params.beneficiaryAddress.trim(),
     sha256: params.sha256,
-    metadataUri,
+    metadataUri: prepared.permanentMetadataUri,
   });
 
   const umi = createMainnetUmi(connection.rpcEndpoint, wallet);
@@ -643,10 +893,11 @@ export async function executeCreatorSelfMint(
     secretKey: fromWeb3JsKeypair(assetKeypair).secretKey,
   };
 
+  // Unfrozen 1-of-1 Metaplex Core asset (ImmutableMetadata + Attributes ONLY)
   const builder = create(umi, {
     asset: umiAssetSigner,
     name: params.name.trim().slice(0, 32),
-    uri: metadataUri,
+    uri: prepared.permanentMetadataUri,
     owner: fromWeb3JsPublicKey(creatorPubkey),
     plugins: [
       { type: 'ImmutableMetadata' },
@@ -656,16 +907,24 @@ export async function executeCreatorSelfMint(
           { key: 'origin_platform', value: 'Mint Market' },
           { key: 'origin_site', value: safeOrigin },
           { key: 'listing_id', value: params.listingId },
-          { key: 'crafted_by', value: params.craftedBy.trim().slice(0, 64) },
-          { key: 'nft_type', value: params.nftType },
-          { key: 'beneficiary', value: params.beneficiaryAddress.trim() },
           { key: 'supply', value: '1 of 1' },
           { key: 'royalty', value: '0%' },
-          ...(params.sha256 ? [{ key: 'sha256', value: params.sha256.slice(0, 64) }] : []),
+          { key: 'freeze', value: 'Unfrozen' },
+          { key: 'sha256', value: params.sha256.slice(0, 32) },
         ],
       },
     ],
   });
+
+  const markerInstructions = markerPubkeys.map((markerAddress) =>
+    SystemProgram.createAccount({
+      fromPubkey: creatorPubkey,
+      newAccountPubkey: new PublicKey(markerAddress),
+      lamports: singleMarkerRent,
+      space: 0,
+      programId: SOLANA_MEMO_PROGRAM_ID,
+    })
+  );
 
   const memoIx = new TransactionInstruction({
     programId: SOLANA_MEMO_PROGRAM_ID,
@@ -673,36 +932,101 @@ export async function executeCreatorSelfMint(
     data: Buffer.from(originPointerMemo, 'utf8'),
   });
 
-  const coreInstructions = [...builder.getInstructions().map(toWeb3JsInstruction), memoIx];
-  onStage?.('simulating', 'Simulating self-mint compute & rent requirements on Helius...');
+  const coreAndMarkerInstructions = [
+    ...markerInstructions,
+    ...builder.getInstructions().map(toWeb3JsInstruction),
+    memoIx,
+  ];
 
+  onStage?.('simulating', 'Calculating network and minting fees...');
   const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
+
   const simMessage = new TransactionMessage({
     payerKey: creatorPubkey,
     recentBlockhash: blockhash,
     instructions: [
-      ComputeBudgetProgram.setComputeUnitLimit({ units: 300_000 }),
-      ...coreInstructions,
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 320_000 }),
+      SystemProgram.transfer({
+        fromPubkey: creatorPubkey,
+        toPubkey: treasuryPubkey,
+        lamports: 1_000_000,
+      }),
+      ...coreAndMarkerInstructions,
     ],
   }).compileToV0Message();
 
   const simulation = await connection.simulateTransaction(new VersionedTransaction(simMessage), {
     sigVerify: false,
     replaceRecentBlockhash: true,
+    accounts: {
+      encoding: 'base64',
+      addresses: [assetKeypair.publicKey.toBase58()],
+    },
   });
 
   if (simulation.value.err) {
     throw new Error(
-      `Self-mint pre-flight simulation failed: ${JSON.stringify(simulation.value.err)}`
+      'MM-TX-422 · Mint check failed. Verify your SOL balance and try again.'
     );
   }
 
-  const unitsConsumed = simulation.value.unitsConsumed ?? 120_000;
+  const unitsConsumed = simulation.value.unitsConsumed ?? 140_000;
   const computeUnitLimit = Math.min(1_400_000, Math.ceil(unitsConsumed * 1.15));
   const priorityFeeMicroLamports = await estimateHeliusPriorityFee(connection, [
     creatorPubkey,
+    treasuryPubkey,
     assetKeypair.publicKey,
   ]);
+  const heliusPriorityFeeLamports = Math.ceil(
+    (computeUnitLimit * priorityFeeMicroLamports) / 1_000_000
+  );
+
+  // Measure actual simulated Core asset account size for accurate rent, plus Metaplex Core fee
+  let assetDataBytes = 420;
+  const simAccountDataB64 = simulation.value.accounts?.[0]?.data?.[0];
+  if (typeof simAccountDataB64 === 'string' && simAccountDataB64.length > 0) {
+    assetDataBytes = Math.max(256, atob(simAccountDataB64).length);
+  }
+  const coreRentLamports = await connection.getMinimumBalanceForRentExemption(assetDataBytes);
+  const coreMintAndRentLamports = coreRentLamports + METAPLEX_CORE_PROTOCOL_FEE_LAMPORTS;
+
+  const signerCount = 2 + markerPubkeys.length; // creator + asset + markers
+  let solanaBaseFeeLamports = signerCount * 5_000;
+  try {
+    const feeProbe = await connection.getFeeForMessage(simMessage, 'confirmed');
+    if (typeof feeProbe.value === 'number' && feeProbe.value > 0) {
+      solanaBaseFeeLamports = feeProbe.value;
+    }
+  } catch {
+    // Keep signerCount * 5_000 estimate
+  }
+
+  const feeSplit = computeSelfMintFeeSplit({
+    solanaBaseFeeLamports,
+    heliusPriorityFeeLamports,
+    coreMintAndRentLamports,
+    markerRentLamports: totalMarkerRentLamports,
+  });
+
+  const creatorBalance = await connection.getBalance(creatorPubkey, 'confirmed');
+  if (creatorBalance < SELF_MINT_TOTAL_LAMPORTS) {
+    throw new Error(
+      `MM-WAL-402 · Insufficient SOL balance. Minting requires 0.0250 SOL; wallet holds ${(
+        creatorBalance / LAMPORTS_PER_SOL
+      ).toFixed(5)} SOL.`
+    );
+  }
+
+  const treasuryInstructions: TransactionInstruction[] = [];
+  if (!creatorPubkey.equals(treasuryPubkey) && feeSplit.netPlatformFeeLamports > 0) {
+    treasuryInstructions.push(
+      SystemProgram.transfer({
+        fromPubkey: creatorPubkey,
+        toPubkey: treasuryPubkey,
+        lamports: feeSplit.netPlatformFeeLamports,
+      })
+    );
+  }
 
   const finalMessage = new TransactionMessage({
     payerKey: creatorPubkey,
@@ -710,20 +1034,36 @@ export async function executeCreatorSelfMint(
     instructions: [
       ComputeBudgetProgram.setComputeUnitLimit({ units: computeUnitLimit }),
       ComputeBudgetProgram.setComputeUnitPrice({ microLamports: priorityFeeMicroLamports }),
-      ...coreInstructions,
+      ...treasuryInstructions,
+      ...coreAndMarkerInstructions,
     ],
   }).compileToV0Message();
 
   const transaction = new VersionedTransaction(finalMessage);
   transaction.sign([assetKeypair]);
 
-  onStage?.('signing', 'Approve the 1-of-1 Self Mint transaction (gas & rent apply) in your wallet...');
-  const txSignature = await wallet.sendTransaction(transaction, connection, {
-    skipPreflight: false,
-    maxRetries: 3,
+  onStage?.('signing', 'Validating mint transaction...');
+  const cosigned = await cosignAtomicTxOnServer({
+    mode: 'self-mint',
+    transaction,
+    listingId: params.listingId,
+    sha256: params.sha256,
+    buyerOrCreatorPubkey: creatorPubkey.toBase58(),
+    expectedMetadataUri: prepared.permanentMetadataUri,
+    selfMintOverheadLamports: feeSplit.totalOverheadLamports,
   });
 
-  onStage?.('confirming', 'Confirming self-minted Metaplex Core asset on Mainnet-Beta...');
+  const coSignedTx = VersionedTransaction.deserialize(
+    base64ToUint8(cosigned.coSignedTransactionBase64)
+  );
+
+  onStage?.(
+    'signing',
+    'Approve the 0.025 SOL mint transaction in your wallet...'
+  );
+  const txSignature = await signAndBroadcastPartiallySignedTx(wallet, connection, coSignedTx);
+
+  onStage?.('confirming', 'Confirming artwork on Solana...');
   const confirmation = await connection.confirmTransaction(
     {
       signature: txSignature,
@@ -734,19 +1074,24 @@ export async function executeCreatorSelfMint(
   );
 
   if (confirmation.value.err) {
-    throw new Error(`Self-mint transaction failed: ${JSON.stringify(confirmation.value.err)}`);
+    throw new Error('MM-TX-500 · Mint transaction did not confirm on Solana. Please check your wallet.');
   }
 
-  onStage?.('committed', 'Self-minted 1-of-1 NFT confirmed in creator wallet.');
+  onStage?.('committed', '1-of-1 edition minted to your wallet.');
   return {
     txSignature,
     assetAddress: assetKeypair.publicKey.toBase58(),
     estimatedUnits: computeUnitLimit,
     priorityFeeMicroLamports,
     creatorPayoutLamports: 0,
-    marketplaceFeeLamports: 0,
-    metadata,
-    metadataUri,
+    marketplaceFeeLamports: feeSplit.netPlatformFeeLamports,
+    selfMintOverheadLamports: feeSplit.totalOverheadLamports,
+    metadata: prepared.pinnedMetadata ?? metadata,
+    metadataUri: prepared.permanentMetadataUri,
+    permanentMetadataUri: prepared.permanentMetadataUri,
+    permanentImageUri: prepared.permanentImageUri,
+    artworkMarkerPubkey: prepared.artworkMarkerPubkey,
+    listingMarkerPubkey: prepared.listingMarkerPubkey,
     originPointerMemo,
   };
 }

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { PButton, PHeading, PText } from '@porsche-design-system/components-react';
-import { CopyIcon, LinkExternalIcon, SparklesFillIcon, XIcon } from '@primer/octicons-react';
+import { PHeading, PText } from '@porsche-design-system/components-react';
+import { LinkExternalIcon, SparklesFillIcon, XIcon } from '@primer/octicons-react';
 import { getSolanaExplorerAddressUrl, getSolanaExplorerTxUrl } from '../lib/heliusClient';
 import { getNftTypeMeta } from '../lib/nftTypes';
 import type { MarketplaceEdition } from '../types/marketplace';
@@ -11,7 +11,6 @@ interface QuickLookDialogProps {
   isOwned: boolean;
   onClose: () => void;
   onAcquire: (edition: MarketplaceEdition) => void;
-  onCloneToStudio: (edition: MarketplaceEdition) => void;
 }
 
 export function QuickLookDialog({
@@ -19,7 +18,6 @@ export function QuickLookDialog({
   isOwned,
   onClose,
   onAcquire,
-  onCloneToStudio,
 }: QuickLookDialogProps) {
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
 
@@ -71,14 +69,12 @@ export function QuickLookDialog({
                 <span>{typeMeta.label}</span>
               </span>
               <span aria-hidden="true">&middot;</span>
-              <span>Solana 1-of-1</span>
-              <span aria-hidden="true">&middot;</span>
               <span>
                 {isMintedOnChain
-                  ? 'Minted On-Chain'
+                  ? 'Collected'
                   : hasLiveVoucher
-                    ? 'Signed Lazy Voucher'
-                    : 'Studio Reference'}
+                    ? 'Available'
+                    : 'Exhibition Piece'}
               </span>
             </div>
             <PHeading
@@ -126,16 +122,16 @@ export function QuickLookDialog({
                   </div>
                 </div>
                 <div className="mm-glass-well rounded-xl p-3.5">
-                  <div className="font-heading text-[11px] text-[#4B4039] mb-1">Provenance</div>
+                  <div className="font-heading text-[11px] text-[#4B4039] mb-1">Edition</div>
                   <div className="font-heading text-sm font-bold text-[#1F1916] truncate">
-                    1 of 1 &middot; 0% Royalty
+                    1-of-1 &middot; 0% Royalty
                   </div>
                 </div>
               </div>
 
               <div className="space-y-1 text-xs font-heading text-[#4B4039]">
-                <div>Crafted by: {edition.craftedBy}</div>
-                <div>Beneficiary: {truncateAddress(edition.beneficiaryAddress, 6, 6)}</div>
+                <div>Creator: {edition.craftedBy}</div>
+                <div>Payout: {truncateAddress(edition.beneficiaryAddress, 6, 6)}</div>
                 <div>Published: {edition.publishedAtLabel}</div>
               </div>
 
@@ -148,7 +144,7 @@ export function QuickLookDialog({
                       rel="noreferrer"
                       className="inline-flex items-center gap-1 text-[#D81B80] hover:underline"
                     >
-                      <span>Explorer Tx</span>
+                      <span>View Transaction</span>
                       <LinkExternalIcon size={12} />
                     </a>
                   )}
@@ -159,7 +155,7 @@ export function QuickLookDialog({
                       rel="noreferrer"
                       className="inline-flex items-center gap-1 text-[#1F1916] hover:underline"
                     >
-                      <span>Core Asset</span>
+                      <span>On-Chain Asset</span>
                       <LinkExternalIcon size={12} />
                     </a>
                   )}
@@ -171,34 +167,25 @@ export function QuickLookDialog({
               <button
                 type="button"
                 onClick={() => onAcquire(edition)}
-                disabled={isOwned || isMintedOnChain}
-                className={`relative overflow-hidden inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-heading text-xs font-semibold cursor-pointer transition-all ${
-                  isOwned || isMintedOnChain
+                disabled={isOwned || isMintedOnChain || !hasLiveVoucher}
+                className={`relative overflow-hidden inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-heading text-xs font-semibold transition-all ${
+                  isOwned || isMintedOnChain || !hasLiveVoucher
                     ? 'bg-[#98E2C6]/65 text-[#1F1916] border border-[#FFF8EE]/70 cursor-default'
-                    : 'bg-[#D81B80] text-[#FFF9FB] hover:brightness-105 shadow-md'
+                    : 'bg-[#D81B80] text-[#FFF9FB] hover:brightness-105 shadow-md cursor-pointer'
                 }`}
               >
                 <md-ripple></md-ripple>
                 <SparklesFillIcon size={14} />
                 <span>
                   {isOwned
-                    ? 'In Your Vault'
+                    ? 'Owned'
                     : isMintedOnChain
-                      ? 'Minted On-Chain'
-                      : `Buy & Mint · ${formatSol(edition.priceSol, 2)}`}
+                      ? 'Sold'
+                      : !hasLiveVoucher
+                        ? 'Exhibition Piece'
+                        : `Collect · ${formatSol(edition.priceSol, 2)}`}
                 </span>
               </button>
-
-              <PButton
-                type="button"
-                variant="secondary"
-                onClick={() => onCloneToStudio(edition)}
-              >
-                <span className="inline-flex items-center gap-1.5 font-heading text-xs">
-                  <CopyIcon size={13} />
-                  Load in Mint Machine
-                </span>
-              </PButton>
             </div>
           </div>
         </div>

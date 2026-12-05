@@ -97,8 +97,13 @@ export interface MarketplaceEdition {
   savingsPercent?: number;
   sha256?: string;
   originPointerMemo?: string;
+  permanentImageUri?: string;
   permanentMetadataUri?: string;
   purgedAtIso?: string;
+  artworkMarkerPubkey?: string;
+  listingMarkerPubkey?: string;
+  netPlatformFeeLamports?: number;
+  selfMintOverheadLamports?: number;
 }
 
 export type AtomicEventKind =
@@ -136,7 +141,7 @@ export interface AtomicEventEntry {
 
 export interface ActivityEntry {
   id: string;
-  action: 'Minted' | 'Acquired' | 'Listed' | 'Verified';
+  action: 'Minted' | 'Acquired' | 'Listed' | 'Verified' | 'Cancelled';
   editionTitle: string;
   editionCode: string;
   amountSol: number;

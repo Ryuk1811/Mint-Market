@@ -41,6 +41,7 @@ service cloud.firestore {
           'storageState',
           'purgedAtIso',
           'permanentMetadataUri',
+          'permanentImageUri',
           'originPointerMemo',
           'updatedAt'
         ])

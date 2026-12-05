@@ -10,6 +10,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { Keypair, VersionedTransaction } from '@solana/web3.js';
 import {
   compressPayloadForStorage,
   gzipDecompressBytes,
@@ -18,6 +19,7 @@ import { verifyFirebaseBearerToken } from './src/lib/firebaseAuthServer';
 import {
   LazyMintMetadataSchema,
   LazyMintVoucherSchema,
+  NFT_TYPE_VALUES,
   verifyCreatorVoucherSignature,
   verifyWalletMessageSignature,
 } from './src/lib/lazyMintVoucher';
@@ -31,12 +33,29 @@ import {
   parseBinaryRasterDimensions,
 } from './src/lib/mediaValidation';
 import {
-  attemptPinataHandoffBeforePurge,
+  CANONICAL_SITE_ORIGIN,
+  archivePreMintIpfsBundleToR2,
+  finalizePermanentIpfsArchiveInR2,
+  isMintMarketIpfsUri,
+  isValidIpfsCid,
+  purgeUnmintedIpfsObjectsForListing,
+} from './src/lib/ipfsR2Archive';
+import {
   buildProvenanceSealSvg,
   buildPurgedOriginPointerMetadata,
   extractR2KeyFromUrl,
   type OriginPointerRecord,
 } from './src/lib/optionBHandoff';
+import {
+  checkFirestoreSha256Exists,
+  checkMarkersAvailableOnChain,
+  deriveDeterministicMarkerKeypair,
+  derivePlatformCosignerKeypair,
+  inspectAndAuditAtomicTransaction,
+  resolveServerRpcEndpoint,
+  signPlatformLazyMintVoucher,
+  verifyTransactionFinalityOnChain,
+} from './src/lib/protocolSettlement';
 import {
   deleteAndVerifyPurgeR2,
   getR2Object,
@@ -45,9 +64,32 @@ import {
   putCompressedR2Object,
   resolveR2Target,
 } from './src/lib/r2Storage';
+import {
+  MIN_LISTING_LAMPORTS,
+  MIN_LISTING_PRICE_SOL,
+  NATIVE_MARKER_RENT_LAMPORTS,
+  PLATFORM_TREASURY_ADDRESS,
+  SOLANA_CLUSTER_ID,
+  isValidSolanaAddress,
+} from './src/lib/solanaConfig';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UPLOAD_STORAGE_DIR = path.join(os.tmpdir(), 'mintmarket-uploads');
+
+function getServerRuntimeEnv() {
+  return {
+    SITE_ORIGIN: process.env.SITE_ORIGIN,
+    HELIUS_API_KEY: process.env.HELIUS_API_KEY,
+    SOLANA_RPC_URL: process.env.SOLANA_RPC_URL,
+    SOLANA_RPC_FALLBACK_URL: process.env.SOLANA_RPC_FALLBACK_URL,
+    CLOUDFLARE_ACCOUNT_ID: process.env.CLOUDFLARE_ACCOUNT_ID,
+    R2_ACCESS_KEY_ID: process.env.R2_ACCESS_KEY_ID,
+    R2_SECRET_ACCESS_KEY: process.env.R2_SECRET_ACCESS_KEY,
+    R2_S3_ENDPOINT: process.env.R2_S3_ENDPOINT,
+    R2_BUCKET_NAME: process.env.R2_BUCKET_NAME,
+    R2_PUBLIC_BASE_URL: process.env.R2_PUBLIC_BASE_URL,
+  };
+}
 
 const ALLOWED_RPC_METHODS = new Set([
   'getHealth',
@@ -98,6 +140,21 @@ interface StoredListingRecord {
 const inMemoryListings = new Map<string, StoredListingRecord>();
 const inMemoryMetadata = new Map<string, z.infer<typeof LazyMintMetadataSchema>>();
 const inMemoryOriginPointers = new Map<string, OriginPointerRecord>();
+const inMemoryClaimedSha256 = new Set<string>();
+const inMemorySettlingLocks = new Map<string, { buyerPubkey: string; expiresAtMs: number }>();
+
+let ephemeralDevCosignerSecret: string | null = null;
+function resolveCosignerSecret(): string | null {
+  const configured = process.env.MARKETPLACE_COSIGNER_SECRET?.trim();
+  if (configured) return configured;
+  if (process.env.NODE_ENV === 'production') {
+    return null;
+  }
+  if (!ephemeralDevCosignerSecret) {
+    ephemeralDevCosignerSecret = crypto.randomBytes(32).toString('hex');
+  }
+  return ephemeralDevCosignerSecret;
+}
 
 const uploadMiddleware = multer({
   storage: multer.memoryStorage(),
@@ -107,7 +164,8 @@ const uploadMiddleware = multer({
   },
 });
 
-const ListingSubmitSchema = z.object({
+const SignedVoucherSubmitSchema = z.object({
+  mode: z.literal('signed-voucher').optional(),
   voucher: LazyMintVoucherSchema,
   metadata: LazyMintMetadataSchema,
   creatorSignatureBase58: z.string().min(64).max(128),
@@ -119,6 +177,31 @@ const ListingSubmitSchema = z.object({
   sha256: z.string().max(128).optional(),
 });
 
+const AuthOnlyListingSubmitSchema = z.object({
+  mode: z.literal('auth-listing'),
+  listingId: z.string().uuid(),
+  name: z.string().trim().min(1).max(32),
+  craftedBy: z.string().trim().min(1).max(64),
+  nftType: z.enum(NFT_TYPE_VALUES),
+  beneficiaryAddress: z
+    .string()
+    .refine(isValidSolanaAddress, 'Beneficiary address must be valid Solana address.'),
+  priceSol: z
+    .number()
+    .finite()
+    .min(MIN_LISTING_PRICE_SOL, 'Minimum listing price is strictly 1.00 SOL.'),
+  metadataUri: z.string().url().refine((u) => u.startsWith('https://')),
+  metadata: LazyMintMetadataSchema,
+  mediaObjectKey: z.string().max(180).optional(),
+  rawBytes: z.number().int().nonnegative().optional(),
+  storedBytes: z.number().int().nonnegative().optional(),
+  compressionCodec: z.enum(['gzip', 'none']).optional(),
+  savingsPercent: z.number().min(0).max(100).optional(),
+  sha256: z.string().max(128).optional(),
+});
+
+const ListingSubmitSchema = z.union([AuthOnlyListingSubmitSchema, SignedVoucherSubmitSchema]);
+
 const SettlePatchSchema = z.object({
   listingId: z.string().uuid(),
   status: z.enum(['minted', 'cancelled']),
@@ -126,9 +209,42 @@ const SettlePatchSchema = z.object({
   mintTxSignature: z.string().min(64).max(128).optional(),
   buyerPubkey: z.string().min(32).max(44).optional(),
   originSite: z.string().url().optional(),
+  permanentMetadataUri: z.string().url().optional(),
+  permanentImageUri: z.string().url().optional(),
+  sha256: z.string().max(128).optional(),
   cancelMessage: z.string().max(512).optional(),
   cancelSignatureBase58: z.string().max(128).optional(),
   mediaObjectKey: z.string().max(180).optional(),
+});
+
+const PrepareMintSchema = z.object({
+  mode: z.enum(['market-buy', 'self-mint']),
+  listingId: z.string().uuid(),
+  buyerOrCreatorPubkey: z.string().min(32).max(44),
+  sha256: z.string().max(128).optional(),
+  mediaObjectKey: z.string().max(200).optional(),
+  originSite: z.string().url().optional(),
+  metadata: LazyMintMetadataSchema,
+  voucher: LazyMintVoucherSchema.optional(),
+  creatorSignatureBase58: z.string().min(64).max(128).optional(),
+});
+
+const CosignMintSchema = z.object({
+  mode: z.enum(['market-buy', 'self-mint']),
+  transactionBase64: z.string().min(64).max(32_000),
+  listingId: z.string().uuid(),
+  sha256: z.string().max(128).optional(),
+  buyerOrCreatorPubkey: z.string().min(32).max(44),
+  expectedMetadataUri: z
+    .string()
+    .url()
+    .refine(
+      (u) => isMintMarketIpfsUri(u, process.env.SITE_ORIGIN),
+      'Expected canonical Mint Market IPFS CID URI (https://mintmarket.org/ipfs/<cid>)'
+    ),
+  voucher: LazyMintVoucherSchema.optional(),
+  creatorSignatureBase58: z.string().min(64).max(128).optional(),
+  selfMintOverheadLamports: z.number().int().positive().optional(),
 });
 
 async function ensureUploadDir() {
@@ -155,10 +271,10 @@ function isSafeObjectKey(key: string): boolean {
 function resolveRequestOrigin(req: Request): string {
   const host = req.get('x-forwarded-host') || req.get('host');
   const proto = req.get('x-forwarded-proto') || req.protocol || 'https';
-  if (host) {
+  if (host && !host.startsWith('localhost') && !host.startsWith('127.0.0.1')) {
     return `${proto}://${host}`;
   }
-  return 'https://mintmarket.pages.dev';
+  return process.env.SITE_ORIGIN?.trim() || CANONICAL_SITE_ORIGIN;
 }
 
 export function createApiRouter() {
@@ -169,15 +285,22 @@ export function createApiRouter() {
     const rpcUrl = process.env.SOLANA_RPC_URL || '';
     const heliusConfigured = Boolean(heliusKey.trim() || rpcUrl.toLowerCase().includes('helius'));
     const r2Target = resolveR2Target(process.env);
+    const siteOrigin = (process.env.SITE_ORIGIN || CANONICAL_SITE_ORIGIN).replace(/\/+$/, '');
 
     res.json({
       ok: true,
       app: process.env.APP_NAME ?? 'Mint Market',
+      siteOrigin,
       runtime: process.env.NODE_ENV === 'production' ? 'node-express-cloudflare' : 'node-express-dev',
       solanaNetwork: process.env.SOLANA_NETWORK ?? 'mainnet-beta',
+      treasuryAddress: PLATFORM_TREASURY_ADDRESS,
+      marketplaceFeeBps: 810,
+      selfMintTotalLamports: 25_000_000,
       heliusConfigured,
       solanaRpcConfigured: Boolean(heliusKey.trim() || rpcUrl.trim()),
-      cosignerConfigured: Boolean(process.env.MARKETPLACE_COSIGNER_SECRET),
+      cosignerConfigured: Boolean(resolveCosignerSecret()),
+      ipfsMode: 'r2-compressed-cidv1',
+      ipfsGatewayBase: `${siteOrigin}/ipfs`,
       r2Configured: r2Target.mode !== 'unconfigured',
       r2Mode: r2Target.mode,
       r2Bucket: r2Target.bucketName,
@@ -342,6 +465,68 @@ export function createApiRouter() {
       }
 
       const compressed = await compressPayloadForStorage(new Uint8Array(finalBuffer), mimeType);
+
+      // Early Anti-Duplication Guard: In-Memory + Firestore + On-Chain Marker
+      if (inMemoryClaimedSha256.has(compressed.sha256)) {
+        res.status(409).json({
+          ok: false,
+          error: 'Duplicate 1-of-1 artwork rejected: this media has already been minted on-chain.',
+        });
+        return;
+      }
+      for (const existingRec of inMemoryListings.values()) {
+        if (existingRec.sha256 === compressed.sha256 && existingRec.status !== 'cancelled') {
+          res.status(409).json({
+            ok: false,
+            error:
+              existingRec.status === 'minted'
+                ? 'Duplicate 1-of-1 artwork rejected: this media has already been minted.'
+                : 'Duplicate 1-of-1 artwork rejected: an active listing already uses this media.',
+          });
+          return;
+        }
+      }
+
+      const dupFs = await checkFirestoreSha256Exists(
+        process.env.FIREBASE_PROJECT_ID || 'mintmarket1',
+        compressed.sha256
+      );
+      if (dupFs.duplicate) {
+        res.status(409).json({
+          ok: false,
+          error:
+            dupFs.status === 'minted'
+              ? 'Duplicate 1-of-1 artwork rejected: this media has already been minted on-chain.'
+              : 'Duplicate 1-of-1 artwork rejected: this media is already active in Mint Market.',
+        });
+        return;
+      }
+
+      const cosignerSecret = resolveCosignerSecret();
+      if (cosignerSecret) {
+        try {
+          const markerKp = await deriveDeterministicMarkerKeypair(
+            cosignerSecret,
+            'artwork',
+            compressed.sha256
+          );
+          const markerCheck = await checkMarkersAvailableOnChain(
+            resolveServerRpcEndpoint(getServerRuntimeEnv()),
+            [markerKp.publicKey.toBase58()]
+          );
+          if (!markerCheck.available) {
+            res.status(409).json({
+              ok: false,
+              error:
+                'Duplicate 1-of-1 artwork rejected: on-chain Marker already claimed on Solana Mainnet-Beta.',
+            });
+            return;
+          }
+        } catch {
+          // Non-fatal during upload; prepare/cosign enforces strictly
+        }
+      }
+
       const safeFileName = `${crypto.randomUUID()}.${ext}`;
       const objectKey = `media/${safeFileName}`;
 
@@ -668,28 +853,139 @@ export function createApiRouter() {
       return;
     }
 
-    const verified = await verifyCreatorVoucherSignature(
-      parsed.data.voucher,
-      parsed.data.creatorSignatureBase58
-    );
-    if (!verified.valid) {
-      res.status(401).json({ ok: false, error: verified.reason ?? 'Invalid voucher signature' });
+    const projectId = process.env.FIREBASE_PROJECT_ID || 'mintmarket1';
+    const authRes = await verifyFirebaseBearerToken(req.headers.authorization, projectId);
+    if (!authRes.verified) {
+      res.status(401).json({
+        ok: false,
+        error: 'Account sign-in is required before publishing a Mint Market listing.',
+      });
       return;
     }
 
-    const authRes = await verifyFirebaseBearerToken(
-      req.headers.authorization,
-      process.env.FIREBASE_PROJECT_ID || 'mintmarket1'
-    );
-    const creatorUid = authRes.verified ? authRes.user.uid : undefined;
+    const creatorUid = authRes.user.uid;
+    const cosignerSecret = resolveCosignerSecret();
+    const rpcUrl = resolveServerRpcEndpoint(getServerRuntimeEnv());
 
-    const id = parsed.data.voucher.listingId;
+    let voucher: z.infer<typeof LazyMintVoucherSchema>;
+    let creatorSignatureBase58: string;
+    let metadata: z.infer<typeof LazyMintMetadataSchema>;
+    let sha256 = parsed.data.sha256?.trim().toLowerCase();
+
+    if (parsed.data.mode === 'auth-listing') {
+      if (!cosignerSecret) {
+        res.status(503).json({
+          ok: false,
+          error: 'MARKETPLACE_COSIGNER_SECRET is not configured on the server.',
+        });
+        return;
+      }
+
+      const signed = await signPlatformLazyMintVoucher(cosignerSecret, {
+        version: 1,
+        network: SOLANA_CLUSTER_ID,
+        protocol: 'solana',
+        listingId: parsed.data.listingId,
+        beneficiary: parsed.data.beneficiaryAddress.trim(),
+        nftType: parsed.data.nftType,
+        craftedBy: parsed.data.craftedBy,
+        metadataUri: parsed.data.metadataUri,
+        name: parsed.data.name,
+        priceLamports: Math.max(
+          MIN_LISTING_LAMPORTS,
+          Math.round(parsed.data.priceSol * 1_000_000_000)
+        ),
+        royaltyBps: 0,
+        supplyCap: 1,
+        nonce: crypto.randomBytes(12).toString('hex'),
+        expiresAtUnix: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 30,
+        sha256,
+      });
+      voucher = signed.voucher;
+      creatorSignatureBase58 = signed.creatorSignatureBase58;
+      metadata = parsed.data.metadata;
+    } else {
+      voucher = parsed.data.voucher;
+      creatorSignatureBase58 = parsed.data.creatorSignatureBase58;
+      metadata = parsed.data.metadata;
+      sha256 = sha256 || voucher.sha256?.trim().toLowerCase();
+      const verified = await verifyCreatorVoucherSignature(voucher, creatorSignatureBase58);
+      if (!verified.valid) {
+        res.status(401).json({ ok: false, error: verified.reason ?? 'Invalid voucher signature' });
+        return;
+      }
+    }
+
+    const id = voucher.listingId;
+
+    // Anti-Duplication Check across In-Memory, Firestore, and Solana On-Chain Markers
+    if (sha256) {
+      if (inMemoryClaimedSha256.has(sha256)) {
+        res.status(409).json({
+          ok: false,
+          error: 'This 1-of-1 artwork has already been minted on-chain.',
+        });
+        return;
+      }
+      for (const existingRec of inMemoryListings.values()) {
+        if (
+          existingRec.sha256 === sha256 &&
+          existingRec.voucher.listingId !== id &&
+          existingRec.status !== 'cancelled'
+        ) {
+          res.status(409).json({
+            ok: false,
+            error: 'Duplicate artwork rejected: another Mint Market listing already claims this artwork.',
+          });
+          return;
+        }
+      }
+      const dupFs = await checkFirestoreSha256Exists(projectId, sha256, id);
+      if (dupFs.duplicate) {
+        res.status(409).json({
+          ok: false,
+          error:
+            dupFs.status === 'minted'
+              ? 'This 1-of-1 artwork has already been minted on-chain.'
+              : 'This artwork already has an active Mint Market listing.',
+        });
+        return;
+      }
+    }
+
+    let artworkMarkerPubkey: string | undefined;
+    let listingMarkerPubkey: string | undefined;
+    if (cosignerSecret) {
+      const markerKeys: string[] = [];
+      if (sha256) {
+        const artKp = await deriveDeterministicMarkerKeypair(cosignerSecret, 'artwork', sha256);
+        artworkMarkerPubkey = artKp.publicKey.toBase58();
+        markerKeys.push(artworkMarkerPubkey);
+      }
+      const listKp = await deriveDeterministicMarkerKeypair(cosignerSecret, 'listing', id);
+      listingMarkerPubkey = listKp.publicKey.toBase58();
+      markerKeys.push(listingMarkerPubkey);
+
+      try {
+        const markerCheck = await checkMarkersAvailableOnChain(rpcUrl, markerKeys);
+        if (!markerCheck.available) {
+          res.status(409).json({
+            ok: false,
+            error: `On-chain Marker (${markerCheck.alreadyClaimedPubkey}) already exists; duplicate blocked.`,
+          });
+          return;
+        }
+      } catch {
+        // Non-fatal if local RPC rate limits on list
+      }
+    }
+
     const mediaObjectKey =
-      parsed.data.mediaObjectKey || extractR2KeyFromUrl(parsed.data.metadata.image);
+      parsed.data.mediaObjectKey || extractR2KeyFromUrl(metadata.image);
     const metadataObjectKey = `metadata/${id}.json`;
 
     const compressedMeta = await compressPayloadForStorage(
-      new TextEncoder().encode(JSON.stringify(parsed.data.metadata)),
+      new TextEncoder().encode(JSON.stringify(metadata)),
       'application/json'
     );
 
@@ -703,8 +999,8 @@ export function createApiRouter() {
         codec: compressedMeta.codec,
         customMetadata: {
           'listing-id': id,
-          'creator-uid': creatorUid || 'wallet-only',
-          sha256: parsed.data.sha256 || compressedMeta.sha256,
+          'creator-uid': creatorUid,
+          sha256: sha256 || compressedMeta.sha256,
         },
       });
     } catch (err) {
@@ -715,11 +1011,11 @@ export function createApiRouter() {
       return;
     }
 
-    inMemoryMetadata.set(id, parsed.data.metadata);
+    inMemoryMetadata.set(id, metadata);
     inMemoryListings.set(id, {
-      voucher: parsed.data.voucher,
-      metadata: parsed.data.metadata,
-      creatorSignatureBase58: parsed.data.creatorSignatureBase58,
+      voucher,
+      metadata,
+      creatorSignatureBase58,
       creatorUid,
       status: 'listed',
       storageBucket: bucketName,
@@ -730,19 +1026,381 @@ export function createApiRouter() {
       storedBytes: (parsed.data.storedBytes ?? 0) + compressedMeta.storedBytes,
       compressionCodec: parsed.data.compressionCodec ?? compressedMeta.codec,
       savingsPercent: parsed.data.savingsPercent ?? compressedMeta.savingsPercent,
-      sha256: parsed.data.sha256 ?? compressedMeta.sha256,
+      sha256: sha256 ?? compressedMeta.sha256,
       createdAtIso: new Date().toISOString(),
     });
 
     res.status(201).json({
       ok: true,
       id,
+      listingId: id,
       status: 'listed',
       verified: true,
+      voucher,
+      metadata,
+      creatorSignatureBase58,
       storageBucket: bucketName,
       mediaObjectKey,
       metadataObjectKey,
       storageState: 'active_r2',
+      sha256: sha256 ?? compressedMeta.sha256,
+      artworkMarkerPubkey,
+      listingMarkerPubkey,
+    });
+  });
+
+  router.post('/mint/prepare', async (req: Request, res: Response) => {
+    const cosignerSecret = resolveCosignerSecret();
+    if (!cosignerSecret) {
+      res.status(503).json({
+        ok: false,
+        error: 'MARKETPLACE_COSIGNER_SECRET is not configured on the server.',
+      });
+      return;
+    }
+
+    const parsed = PrepareMintSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ ok: false, error: 'Invalid prepare-mint payload.', issues: parsed.error.issues });
+      return;
+    }
+
+    const data = parsed.data;
+    const projectId = process.env.FIREBASE_PROJECT_ID || 'mintmarket1';
+    const rpcUrl = resolveServerRpcEndpoint(getServerRuntimeEnv());
+    const sha =
+      data.sha256?.trim().toLowerCase() || data.voucher?.sha256?.trim().toLowerCase() || '';
+
+    if (data.mode === 'market-buy') {
+      if (!data.voucher || !data.creatorSignatureBase58) {
+        res.status(400).json({ ok: false, error: 'Signed voucher & signature required.' });
+        return;
+      }
+      const sigCheck = await verifyCreatorVoucherSignature(
+        data.voucher,
+        data.creatorSignatureBase58
+      );
+      if (!sigCheck.valid) {
+        res.status(401).json({ ok: false, error: sigCheck.reason ?? 'Invalid listing voucher.' });
+        return;
+      }
+      if (data.voucher.priceLamports < MIN_LISTING_LAMPORTS) {
+        res.status(400).json({ ok: false, error: 'Listing violates minimum 1.00 SOL floor.' });
+        return;
+      }
+
+      const activeLock = inMemorySettlingLocks.get(data.listingId);
+      if (
+        activeLock &&
+        activeLock.expiresAtMs > Date.now() &&
+        activeLock.buyerPubkey !== data.buyerOrCreatorPubkey
+      ) {
+        res.status(409).json({
+          ok: false,
+          error: 'Another collector is currently settling this 1-of-1 listing.',
+        });
+        return;
+      }
+      inMemorySettlingLocks.set(data.listingId, {
+        buyerPubkey: data.buyerOrCreatorPubkey,
+        expiresAtMs: Date.now() + 90_000,
+      });
+    } else if (!sha) {
+      res.status(400).json({
+        ok: false,
+        error: 'Artwork SHA-256 digest is required for Self Mint anti-duplication.',
+      });
+      return;
+    }
+
+    if (sha) {
+      if (inMemoryClaimedSha256.has(sha)) {
+        res.status(409).json({ ok: false, error: 'Artwork has already been minted on-chain.' });
+        return;
+      }
+      const dupFs = await checkFirestoreSha256Exists(
+        projectId,
+        sha,
+        data.mode === 'market-buy' ? data.listingId : undefined
+      );
+      if (dupFs.duplicate) {
+        res.status(409).json({
+          ok: false,
+          error:
+            dupFs.status === 'minted'
+              ? 'This 1-of-1 artwork has already been minted and locked.'
+              : 'This artwork is already active in another Mint Market listing.',
+        });
+        return;
+      }
+    }
+
+    const markerPubkeys: string[] = [];
+    let artworkMarkerPubkey: string | undefined;
+    let listingMarkerPubkey: string | undefined;
+    if (sha) {
+      const artKp = await deriveDeterministicMarkerKeypair(cosignerSecret, 'artwork', sha);
+      artworkMarkerPubkey = artKp.publicKey.toBase58();
+      markerPubkeys.push(artworkMarkerPubkey);
+    } else {
+      const listKp = await deriveDeterministicMarkerKeypair(
+        cosignerSecret,
+        'listing',
+        data.listingId
+      );
+      listingMarkerPubkey = listKp.publicKey.toBase58();
+      markerPubkeys.push(listingMarkerPubkey);
+    }
+
+    try {
+      const markerAvail = await checkMarkersAvailableOnChain(rpcUrl, markerPubkeys);
+      if (!markerAvail.available) {
+        res.status(409).json({
+          ok: false,
+          error: `On-chain Marker (${markerAvail.alreadyClaimedPubkey}) already claimed on Mainnet-Beta.`,
+        });
+        return;
+      }
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed checking on-chain Marker availability.',
+      });
+      return;
+    }
+
+    const mediaKey =
+      data.mediaObjectKey ||
+      extractR2KeyFromUrl(data.metadata.image) ||
+      extractR2KeyFromUrl(data.metadata.properties?.files?.[0]?.uri);
+
+    if (!mediaKey) {
+      res.status(400).json({ ok: false, error: 'Missing mediaObjectKey for CIDv1 archive generation.' });
+      return;
+    }
+
+    let rawMediaBytes: Uint8Array | null = null;
+    let mediaMimeType = 'image/png';
+    const r2Obj = await getR2Object(process.env, mediaKey);
+    if (r2Obj) {
+      rawMediaBytes =
+        r2Obj.contentEncoding === 'gzip'
+          ? await gzipDecompressBytes(r2Obj.bytes)
+          : r2Obj.bytes;
+      mediaMimeType = r2Obj.contentType || 'image/png';
+    } else if (mediaKey.startsWith('media/')) {
+      const localName = mediaKey.slice('media/'.length);
+      if (/^[a-zA-Z0-9-]+\.(png|jpg|svg)$/.test(localName)) {
+        try {
+          const buf = await fs.readFile(path.join(UPLOAD_STORAGE_DIR, localName));
+          rawMediaBytes = new Uint8Array(buf);
+          mediaMimeType = localName.endsWith('.png')
+            ? 'image/png'
+            : localName.endsWith('.svg')
+              ? 'image/svg+xml'
+              : 'image/jpeg';
+        } catch {
+          rawMediaBytes = null;
+        }
+      }
+    }
+
+    if (!rawMediaBytes) {
+      res.status(404).json({ ok: false, error: 'Staging artwork binary not found in R2 or local store.' });
+      return;
+    }
+
+    try {
+      const originSite = data.originSite || resolveRequestOrigin(req);
+      const archived = await archivePreMintIpfsBundleToR2({
+        env: getServerRuntimeEnv(),
+        listingId: data.listingId,
+        imageBytes: rawMediaBytes,
+        imageMimeType: mediaMimeType,
+        metadata: data.metadata,
+        originSite,
+        lifecycleStatus: 'pending_finality',
+      });
+
+      if (!archived.storedInR2) {
+        const localIpfsDir = path.join(UPLOAD_STORAGE_DIR, 'ipfs');
+        await fs.mkdir(localIpfsDir, { recursive: true });
+        await fs.writeFile(
+          path.join(localIpfsDir, archived.imageCid),
+          archived.compressedImagePayload
+        );
+        await fs.writeFile(
+          path.join(localIpfsDir, `${archived.imageCid}.meta.json`),
+          JSON.stringify({ contentType: mediaMimeType, codec: archived.imageCodec })
+        );
+        await fs.writeFile(
+          path.join(localIpfsDir, archived.metadataCid),
+          archived.compressedMetadataPayload
+        );
+        await fs.writeFile(
+          path.join(localIpfsDir, `${archived.metadataCid}.meta.json`),
+          JSON.stringify({ contentType: 'application/json', codec: archived.metadataCodec })
+        );
+      }
+
+      if (data.mode === 'market-buy') {
+        const existingListing = inMemoryListings.get(data.listingId);
+        if (existingListing) {
+          inMemoryListings.set(data.listingId, {
+            ...existingListing,
+            permanentImageUri: archived.permanentImageUri,
+            permanentMetadataUri: archived.permanentMetadataUri,
+          });
+        }
+        const stagingMetaKey = `metadata/${data.listingId}.json`;
+        const existingMetaObj = await getR2Object(process.env, stagingMetaKey).catch(() => null);
+        if (existingMetaObj) {
+          await putCompressedR2Object({
+            env: process.env,
+            key: stagingMetaKey,
+            bytes: existingMetaObj.bytes,
+            contentType: 'application/json',
+            codec: existingMetaObj.contentEncoding === 'gzip' ? 'gzip' : 'none',
+            customMetadata: {
+              ...existingMetaObj.customMetadata,
+              'listing-id': data.listingId,
+              'staged-image-cid': archived.imageCid,
+              'staged-metadata-cid': archived.metadataCid,
+            },
+          }).catch(() => undefined);
+        }
+      }
+
+      const cosignerKp = await derivePlatformCosignerKeypair(cosignerSecret);
+      res.json({
+        ok: true,
+        listingId: data.listingId,
+        imageCid: archived.imageCid,
+        metadataCid: archived.metadataCid,
+        permanentImageUri: archived.permanentImageUri,
+        permanentMetadataUri: archived.permanentMetadataUri,
+        pinnedMetadata: archived.pinnedMetadata,
+        compressionStats: {
+          rawBytes: archived.totalRawBytes,
+          storedBytes: archived.totalStoredBytes,
+          savingsPercent: archived.savingsPercent,
+          imageCodec: archived.imageCodec,
+          metadataCodec: archived.metadataCodec,
+        },
+        artworkMarkerPubkey,
+        listingMarkerPubkey,
+        platformCosignerPubkey: cosignerKp.publicKey.toBase58(),
+        markerRentLamports: NATIVE_MARKER_RENT_LAMPORTS,
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Compressed R2 IPFS CID archival failed.',
+      });
+    }
+  });
+
+  router.post('/mint/cosign', async (req: Request, res: Response) => {
+    const cosignerSecret = resolveCosignerSecret();
+    if (!cosignerSecret) {
+      res.status(503).json({
+        ok: false,
+        error: 'MARKETPLACE_COSIGNER_SECRET is not configured on the server.',
+      });
+      return;
+    }
+
+    const parsed = CosignMintSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ ok: false, error: 'Invalid cosign request.', issues: parsed.error.issues });
+      return;
+    }
+
+    const data = parsed.data;
+    const sha =
+      data.sha256?.trim().toLowerCase() || data.voucher?.sha256?.trim().toLowerCase() || '';
+
+    const markerKeypairs: Keypair[] = [];
+    if (sha) {
+      markerKeypairs.push(await deriveDeterministicMarkerKeypair(cosignerSecret, 'artwork', sha));
+    } else {
+      markerKeypairs.push(
+        await deriveDeterministicMarkerKeypair(cosignerSecret, 'listing', data.listingId)
+      );
+    }
+
+    const expectedMarkerPubkeys = Array.from(
+      new Set(markerKeypairs.map((k) => k.publicKey.toBase58()))
+    );
+    const rpcUrl = resolveServerRpcEndpoint(getServerRuntimeEnv());
+    try {
+      const markerCheck = await checkMarkersAvailableOnChain(rpcUrl, expectedMarkerPubkeys);
+      if (!markerCheck.available) {
+        res.status(409).json({
+          ok: false,
+          error: `Marker ${markerCheck.alreadyClaimedPubkey} is already claimed on-chain.`,
+        });
+        return;
+      }
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed checking Marker accounts on-chain.',
+      });
+      return;
+    }
+
+    const txBytes = new Uint8Array(Buffer.from(data.transactionBase64, 'base64'));
+    const cosignerKp = await derivePlatformCosignerKeypair(cosignerSecret);
+
+    const audit =
+      data.mode === 'market-buy'
+        ? await (async () => {
+            if (!data.voucher || !data.creatorSignatureBase58) {
+              return { valid: false, reason: 'Voucher & signature missing for market-buy audit.' };
+            }
+            return inspectAndAuditAtomicTransaction({
+              mode: 'market-buy',
+              txBytes,
+              expectedBuyerPubkey: data.buyerOrCreatorPubkey,
+              expectedMetadataUri: data.expectedMetadataUri,
+              expectedMarkerPubkeys,
+              voucher: data.voucher,
+              creatorSignatureBase58: data.creatorSignatureBase58,
+              platformCosignerPubkey: cosignerKp.publicKey.toBase58(),
+            });
+          })()
+        : await (async () => {
+            if (typeof data.selfMintOverheadLamports !== 'number') {
+              return { valid: false, reason: 'Missing selfMintOverheadLamports for audit.' };
+            }
+            return inspectAndAuditAtomicTransaction({
+              mode: 'self-mint',
+              txBytes,
+              expectedCreatorPubkey: data.buyerOrCreatorPubkey,
+              expectedMetadataUri: data.expectedMetadataUri,
+              expectedMarkerPubkeys,
+              expectedOverheadLamports: data.selfMintOverheadLamports,
+            });
+          })();
+
+    if (!audit.valid) {
+      res.status(403).json({
+        ok: false,
+        error: audit.reason ?? 'Transaction failed protocol security audit.',
+      });
+      return;
+    }
+
+    const tx = VersionedTransaction.deserialize(txBytes);
+    tx.sign(markerKeypairs);
+
+    res.json({
+      ok: true,
+      coSignedTransactionBase64: Buffer.from(tx.serialize()).toString('base64'),
+      treasuryLamports: audit.treasuryLamports,
+      beneficiaryLamports: audit.beneficiaryLamports,
+      coreAssetPubkey: audit.coreAssetPubkey,
     });
   });
 
@@ -760,12 +1418,37 @@ export function createApiRouter() {
       mintTxSignature,
       buyerPubkey,
       originSite,
+      permanentImageUri,
+      permanentMetadataUri,
       cancelMessage,
       cancelSignatureBase58,
       mediaObjectKey: overrideMediaKey,
     } = parsed.data;
 
     const existing = inMemoryListings.get(listingId);
+
+    if (status === 'minted') {
+      if (!mintTxSignature) {
+        res.status(400).json({
+          ok: false,
+          error: 'mintTxSignature is required to finalize settlement and purge R2 staging.',
+        });
+        return;
+      }
+      const rpcUrl = resolveServerRpcEndpoint(getServerRuntimeEnv());
+      const finality = await verifyTransactionFinalityOnChain(rpcUrl, mintTxSignature);
+      if (!finality.confirmed) {
+        res.status(409).json({
+          ok: false,
+          error: finality.err ?? 'Solana Mainnet transaction finality not confirmed yet.',
+        });
+        return;
+      }
+      inMemorySettlingLocks.delete(listingId);
+      if (existing?.sha256) {
+        inMemoryClaimedSha256.add(existing.sha256);
+      }
+    }
 
     if (status === 'cancelled') {
       const authRes = await verifyFirebaseBearerToken(
@@ -799,6 +1482,7 @@ export function createApiRouter() {
         });
         return;
       }
+      inMemorySettlingLocks.delete(listingId);
     }
 
     const mediaKey =
@@ -806,26 +1490,61 @@ export function createApiRouter() {
       overrideMediaKey ??
       extractR2KeyFromUrl(existing?.metadata.image);
     const metaKey = existing?.metadataObjectKey ?? `metadata/${listingId}.json`;
+    const resolvedSite =
+      originSite ||
+      existing?.metadata.origin_provenance?.site ||
+      resolveRequestOrigin(req);
 
-    let handoff: { permanentImageUri?: string; permanentMetadataUri?: string } = {};
-    if (status === 'minted' && existing) {
-      handoff = await attemptPinataHandoffBeforePurge({
+    let archived: { permanentImageUri?: string; permanentMetadataUri?: string } = {
+      permanentImageUri: permanentImageUri ?? existing?.permanentImageUri,
+      permanentMetadataUri: permanentMetadataUri ?? existing?.permanentMetadataUri,
+    };
+    let extraPurgeKeys: string[] = [];
+
+    if (status === 'minted') {
+      archived = await finalizePermanentIpfsArchiveInR2({
         env: process.env,
         listingId,
+        permanentImageUri: archived.permanentImageUri,
+        permanentMetadataUri: archived.permanentMetadataUri,
         mediaKey,
-        metadata: existing.metadata,
+        fallbackMetadata: existing?.metadata,
+        originSite: resolvedSite,
+      });
+    } else {
+      const stagedMetaHead = await headR2Object(process.env, metaKey).catch(() => ({
+        exists: false,
+        size: 0,
+        customMetadata: {} as Record<string, string>,
+      }));
+      const stagedImgCid = stagedMetaHead.customMetadata['staged-image-cid'];
+      const stagedMetaCid = stagedMetaHead.customMetadata['staged-metadata-cid'];
+      extraPurgeKeys = await purgeUnmintedIpfsObjectsForListing({
+        env: process.env,
+        listingId,
+        candidateUris: [
+          permanentImageUri,
+          permanentMetadataUri,
+          existing?.permanentImageUri,
+          existing?.permanentMetadataUri,
+          stagedImgCid ? `${CANONICAL_SITE_ORIGIN}/ipfs/${stagedImgCid}` : undefined,
+          stagedMetaCid ? `${CANONICAL_SITE_ORIGIN}/ipfs/${stagedMetaCid}` : undefined,
+        ],
       });
     }
 
     const keysToPurge = [mediaKey, metaKey].filter((k): k is string => Boolean(k));
     const purgeResult = await deleteAndVerifyPurgeR2(process.env, keysToPurge);
+
+    if (mediaKey?.startsWith('media/')) {
+      const localFile = mediaKey.slice('media/'.length);
+      if (/^[a-zA-Z0-9-]+\.(png|jpg|svg)$/.test(localFile)) {
+        await fs.unlink(path.join(UPLOAD_STORAGE_DIR, localFile)).catch(() => {});
+      }
+    }
+
     const purgedAtIso = new Date().toISOString();
     const storageState = status === 'minted' ? 'purged_sold' : 'purged_cancelled';
-
-    const resolvedSite =
-      originSite ||
-      existing?.metadata.origin_provenance?.site ||
-      resolveRequestOrigin(req);
 
     const cachedMeta = inMemoryMetadata.get(listingId);
     inMemoryMetadata.delete(listingId);
@@ -857,8 +1576,8 @@ export function createApiRouter() {
       storageState,
       txSignature: mintTxSignature,
       mintedAssetAddress,
-      permanentImageUri: handoff.permanentImageUri,
-      permanentMetadataUri: handoff.permanentMetadataUri,
+      permanentImageUri: archived.permanentImageUri,
+      permanentMetadataUri: archived.permanentMetadataUri,
       purgedAtIso,
     });
 
@@ -871,8 +1590,8 @@ export function createApiRouter() {
         buyerPubkey: buyerPubkey ?? existing.buyerPubkey,
         mintedAssetAddress: mintedAssetAddress ?? existing.mintedAssetAddress,
         mintTxSignature: mintTxSignature ?? existing.mintTxSignature,
-        permanentImageUri: handoff.permanentImageUri,
-        permanentMetadataUri: handoff.permanentMetadataUri,
+        permanentImageUri: archived.permanentImageUri,
+        permanentMetadataUri: archived.permanentMetadataUri,
       });
     }
 
@@ -882,10 +1601,10 @@ export function createApiRouter() {
       status,
       storageState,
       purgedAtIso,
-      purgedKeys: purgeResult.purgedKeys,
+      purgedKeys: [...purgeResult.purgedKeys, ...extraPurgeKeys],
       verifiedGone: purgeResult.verifiedGone,
-      permanentImageUri: handoff.permanentImageUri,
-      permanentMetadataUri: handoff.permanentMetadataUri,
+      permanentImageUri: archived.permanentImageUri,
+      permanentMetadataUri: archived.permanentMetadataUri,
     });
   });
 
@@ -967,6 +1686,97 @@ export function createApiRouter() {
   return router;
 }
 
+async function handleIpfsGatewayGet(req: Request, res: Response) {
+  const rawCid = req.params.cid;
+  const cid = (Array.isArray(rawCid) ? rawCid[0] : rawCid ?? '').trim();
+  if (!cid || !isValidIpfsCid(cid)) {
+    res.status(400).json({ ok: false, error: 'Invalid IPFS CIDv1/CIDv0 identifier.' });
+    return;
+  }
+
+  const r2Key = `ipfs/${cid}`;
+  const acceptEncoding = req.get('accept-encoding') || '';
+
+  const sendPayload = async (
+    bytes: Uint8Array,
+    rawContentType: string,
+    contentEncoding?: string,
+    etag?: string
+  ) => {
+    const base = rawContentType.split(';')[0].trim().toLowerCase();
+    const safeType =
+      base === 'image/png' ||
+      base === 'image/jpeg' ||
+      base === 'image/svg+xml' ||
+      base === 'application/json'
+        ? base === 'image/svg+xml'
+          ? 'image/svg+xml; charset=utf-8'
+          : base === 'application/json'
+            ? 'application/json; charset=utf-8'
+            : base
+        : 'application/octet-stream';
+
+    res.setHeader('Content-Type', safeType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Vary', 'Accept-Encoding');
+    res.setHeader('X-Ipfs-Cid', cid);
+    if (etag) res.setHeader('ETag', etag);
+    if (safeType.startsWith('image/svg+xml')) {
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'none'; script-src 'none'; object-src 'none'; style-src 'unsafe-inline'; sandbox"
+      );
+    }
+
+    if (contentEncoding === 'gzip' && acceptEncoding.includes('gzip')) {
+      res.setHeader('Content-Encoding', 'gzip');
+      res.send(Buffer.from(bytes));
+      return;
+    }
+
+    const decoded = contentEncoding === 'gzip' ? await gzipDecompressBytes(bytes) : bytes;
+    res.send(Buffer.from(decoded));
+  };
+
+  try {
+    const obj = await getR2Object(process.env, r2Key);
+    if (obj) {
+      await sendPayload(obj.bytes, obj.contentType, obj.contentEncoding, obj.etag);
+      return;
+    }
+  } catch {
+    // Fall back to local tmp storage in dev
+  }
+
+  try {
+    const localIpfsDir = path.join(UPLOAD_STORAGE_DIR, 'ipfs');
+    const resolvedFile = path.resolve(localIpfsDir, cid);
+    if (!resolvedFile.startsWith(localIpfsDir + path.sep)) {
+      res.status(400).json({ ok: false, error: 'Invalid CID path.' });
+      return;
+    }
+    const data = new Uint8Array(await fs.readFile(resolvedFile));
+    let meta: { contentType?: string; codec?: string } = {};
+    try {
+      meta = JSON.parse(await fs.readFile(`${resolvedFile}.meta.json`, 'utf8')) as {
+        contentType?: string;
+        codec?: string;
+      };
+    } catch {
+      meta = {};
+    }
+    await sendPayload(
+      data,
+      meta.contentType || 'application/octet-stream',
+      meta.codec === 'gzip' ? 'gzip' : undefined
+    );
+  } catch {
+    res.status(404).json({ ok: false, error: 'IPFS object not found or purged.' });
+  }
+}
+
 async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT || 3000);
@@ -974,6 +1784,9 @@ async function startServer() {
 
   app.use(express.json({ limit: '2mb' }));
   app.use('/api', createApiRouter());
+  app.get('/ipfs/:cid', (req, res) => {
+    void handleIpfsGatewayGet(req, res);
+  });
 
   if (isProd) {
     const distPath = path.resolve(__dirname, 'dist');

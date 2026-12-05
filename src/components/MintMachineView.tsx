@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useConnection, useWallet } from '@solana/wallet-adapter-react';
-import { NumberField, TextArea, TextField } from '@adobe/react-spectrum';
+import { TextArea, TextField } from '@adobe/react-spectrum';
 import { PHeading } from '@porsche-design-system/components-react';
 import {
   CheckIcon,
@@ -13,11 +13,21 @@ import {
   UploadIcon,
 } from '@primer/octicons-react';
 import { ASSET_IMAGES } from '../data/marketplaceData';
-import { executeCreatorSelfMint, signLazyListingVoucher } from '../lib/atomicBuyAndMint';
 import {
+  buildCompactMetadataUri,
+  buildStandardMetadataPayload,
+  executeCreatorSelfMint,
+} from '../lib/atomicBuyAndMint';
+import {
+  formatAppError,
+  formatCodeLine,
+  validateListingPriceInput,
+} from '../lib/errorCodes';
+import {
+  checkSha256DuplicateInFirestore,
   commitListingSettlement,
   getFirebaseIdToken,
-  persistLazyListing,
+  publishAuthOnlyListingToBackend,
 } from '../lib/firestoreLedger';
 import { getSolanaExplorerAddressUrl, getSolanaExplorerTxUrl } from '../lib/heliusClient';
 import {
@@ -27,9 +37,10 @@ import {
 import { NFT_TYPES, getNftTypeMeta } from '../lib/nftTypes';
 import {
   MIN_LISTING_PRICE_SOL,
+  SELF_MINT_TOTAL_SOL,
   computeAtomicPriceSplit,
+  computeSelfMintFeeSplit,
   getClientMarketplaceFeeBps,
-  getClientTreasuryAddress,
   isValidSolanaAddress,
 } from '../lib/solanaConfig';
 import type {
@@ -40,8 +51,6 @@ import type {
   NavTabId,
 } from '../types/marketplace';
 import { formatSol, truncateAddress } from '../utils/marketplaceLogic';
-import { AtomicEventsPanel } from './AtomicEventsPanel';
-import { ScopedWalletBar } from './ScopedWalletBar';
 import { useSolanaSession } from './SolanaWalletProvider';
 
 interface MintMachineViewProps {
@@ -54,7 +63,6 @@ interface MintMachineViewProps {
   ) => void;
   nextSequenceNumber: number;
   onNavigate: (tab: NavTabId) => void;
-  atomicEvents: readonly AtomicEventEntry[];
   onAtomicEvent: (event: AtomicEventEntry) => void;
   isSignedIn: boolean;
   onRequireSignIn: () => void;
@@ -67,7 +75,6 @@ export function MintMachineView({
   onSelfMinted,
   nextSequenceNumber,
   onNavigate,
-  atomicEvents,
   onAtomicEvent,
   isSignedIn,
   onRequireSignIn,
@@ -77,11 +84,15 @@ export function MintMachineView({
   const { setWalletModalOpen, refreshWalletData } = useSolanaSession();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [eventsOpen, setEventsOpen] = useState(false);
   const [optionalOpen, setOptionalOpen] = useState(false);
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [mediaError, setMediaError] = useState('');
+  const [priceInput, setPriceInput] = useState<string>(() =>
+    Number.isFinite(config.priceSol) && config.priceSol >= MIN_LISTING_PRICE_SOL
+      ? config.priceSol.toFixed(2)
+      : MIN_LISTING_PRICE_SOL.toFixed(2)
+  );
   const [fieldErrors, setFieldErrors] = useState<{
     media?: string;
     name?: string;
@@ -100,7 +111,6 @@ export function MintMachineView({
     assetAddress?: string;
   } | null>(null);
 
-  // Auto-populate Beneficiary Address when creator first connects wallet if field is blank
   useEffect(() => {
     if (wallet.publicKey && !config.beneficiaryAddress.trim()) {
       onChangeConfig({
@@ -112,24 +122,55 @@ export function MintMachineView({
 
   const activeTypeMeta = useMemo(() => getNftTypeMeta(config.nftType), [config.nftType]);
   const previewImageUrl = config.uploadedMedia?.url ?? ASSET_IMAGES.prism;
-  const safePriceSol =
-    Number.isFinite(config.priceSol) && config.priceSol >= MIN_LISTING_PRICE_SOL
-      ? config.priceSol
-      : MIN_LISTING_PRICE_SOL;
 
-  const hasTreasury = Boolean(getClientTreasuryAddress());
+  const priceValidation = useMemo(
+    () => validateListingPriceInput(priceInput, MIN_LISTING_PRICE_SOL),
+    [priceInput]
+  );
+
+  const safePriceSol =
+    priceValidation.valid && typeof priceValidation.numericValue === 'number'
+      ? priceValidation.numericValue
+      : Number.isFinite(config.priceSol) && config.priceSol >= MIN_LISTING_PRICE_SOL
+        ? config.priceSol
+        : MIN_LISTING_PRICE_SOL;
+
   const feeBps = getClientMarketplaceFeeBps();
   const payoutSplit = useMemo(
-    () => computeAtomicPriceSplit(safePriceSol, feeBps, hasTreasury),
-    [safePriceSol, feeBps, hasTreasury]
+    () => computeAtomicPriceSplit(safePriceSol, feeBps, true),
+    [safePriceSol, feeBps]
+  );
+  const selfMintSplit = useMemo(() => computeSelfMintFeeSplit(), []);
+
+  const beneficiaryTrimmed = config.beneficiaryAddress.trim();
+  const beneficiaryValid = useMemo(
+    () => beneficiaryTrimmed.length > 0 && isValidSolanaAddress(beneficiaryTrimmed),
+    [beneficiaryTrimmed]
   );
 
-  const beneficiaryValid = useMemo(
-    () =>
-      config.beneficiaryAddress.trim().length > 0 &&
-      isValidSolanaAddress(config.beneficiaryAddress.trim()),
-    [config.beneficiaryAddress]
-  );
+  const handlePriceInputChange = (nextRaw: string) => {
+    setPriceInput(nextRaw);
+    setActionError('');
+    const check = validateListingPriceInput(nextRaw, MIN_LISTING_PRICE_SOL);
+    if (!check.valid) {
+      setFieldErrors((prev) => ({
+        ...prev,
+        priceSol: formatCodeLine(
+          check.errorCode ?? 'MM-PRC-004',
+          check.errorMessage ?? 'Enter a valid listing price.'
+        ),
+      }));
+      return;
+    }
+
+    setFieldErrors((prev) => ({ ...prev, priceSol: undefined }));
+    if (typeof check.numericValue === 'number') {
+      onChangeConfig({
+        ...config,
+        priceSol: check.numericValue,
+      });
+    }
+  };
 
   const handleSelectedFile = async (file: File) => {
     setMediaError('');
@@ -137,7 +178,13 @@ export function MintMachineView({
 
     const clientCheck = await validateMediaFileInBrowser(file);
     if (!clientCheck.valid || !clientCheck.mimeType) {
-      setMediaError(clientCheck.reason ?? 'Artwork failed validation.');
+      setMediaError(
+        formatAppError(
+          clientCheck.reason ?? 'Artwork file is invalid.',
+          'MM-MED-400',
+          'Artwork file could not be verified.'
+        ).display
+      );
       return;
     }
 
@@ -172,7 +219,7 @@ export function MintMachineView({
       };
 
       if (!resp.ok || !payload.ok || !payload.url || !payload.mimeType) {
-        throw new Error(payload.error || 'Server rejected artwork upload.');
+        throw new Error(payload.error || 'Artwork upload could not be processed.');
       }
 
       onChangeConfig({
@@ -197,7 +244,7 @@ export function MintMachineView({
         },
       });
     } catch (err) {
-      setMediaError(err instanceof Error ? err.message : 'Artwork upload failed.');
+      setMediaError(formatAppError(err, 'MM-MED-500', 'Artwork upload failed.').display);
     } finally {
       setUploadingMedia(false);
     }
@@ -211,25 +258,34 @@ export function MintMachineView({
     const cleanBeneficiary = config.beneficiaryAddress.trim();
 
     if (!config.uploadedMedia) {
-      errors.media = 'Upload verified PNG, JPG, or SVG artwork (max 2 MB, >= 720p) before publishing.';
+      errors.media = formatCodeLine(
+        'MM-FRM-005',
+        'Upload a PNG, JPG, or SVG artwork (max 2 MB, at least 720px) before publishing.'
+      );
     }
     if (!cleanName) {
-      errors.name = 'Enter an artwork Name (1-32 characters).';
+      errors.name = formatCodeLine('MM-FRM-001', 'Enter an artwork title (1–32 characters).');
     }
     if (!cleanCraftedBy) {
-      errors.craftedBy = 'Enter the creator alias under Crafted by.';
+      errors.craftedBy = formatCodeLine('MM-FRM-002', 'Enter the creator name.');
     }
     if (!cleanSidenote) {
-      errors.sidenote = 'Add a Sidenote describing the piece.';
+      errors.sidenote = formatCodeLine('MM-FRM-003', 'Add a description for this artwork.');
     }
     if (!cleanBeneficiary || !isValidSolanaAddress(cleanBeneficiary)) {
-      errors.beneficiaryAddress = 'Paste a valid on-curve Solana Mainnet Beneficiary Address.';
+      errors.beneficiaryAddress = formatCodeLine(
+        'MM-FRM-004',
+        'Enter a valid Solana wallet address.'
+      );
     }
-    if (
-      config.publishMode === 'mintmarket-listing' &&
-      (!Number.isFinite(config.priceSol) || config.priceSol < MIN_LISTING_PRICE_SOL)
-    ) {
-      errors.priceSol = `Minimum listing price is strictly ${MIN_LISTING_PRICE_SOL.toFixed(2)} SOL.`;
+    if (config.publishMode === 'mintmarket-listing') {
+      const check = validateListingPriceInput(priceInput, MIN_LISTING_PRICE_SOL);
+      if (!check.valid) {
+        errors.priceSol = formatCodeLine(
+          check.errorCode ?? 'MM-PRC-004',
+          check.errorMessage ?? `Minimum listing price is ${MIN_LISTING_PRICE_SOL.toFixed(2)} SOL.`
+        );
+      }
     }
 
     setFieldErrors(errors);
@@ -238,27 +294,51 @@ export function MintMachineView({
       return;
     }
 
-    if (config.publishMode === 'mintmarket-listing' && !isSignedIn) {
-      setActionError(
-        'Sign in with your account first so this Mint Market listing is linked to your Dashboard parity & cancel controls.'
-      );
-      onRequireSignIn();
-      return;
-    }
-
-    if (!wallet.connected || !wallet.publicKey) {
+    // Opposite strict access gates by mode:
+    // 1. MintMarket Listing -> Account Sign-In Required ONLY (no wallet connection required)
+    // 2. Self Mint -> Wallet Connection Required ONLY (no account sign-in required)
+    if (config.publishMode === 'mintmarket-listing') {
+      if (!isSignedIn) {
+        setActionError(
+          formatCodeLine('MM-AUTH-401', 'Sign in to publish a listing on Mint Market.')
+        );
+        onRequireSignIn();
+        return;
+      }
+    } else if (!wallet.connected || !wallet.publicKey) {
       setWalletModalOpen(true);
       return;
     }
 
-    const authToken = await getFirebaseIdToken();
     const media = config.uploadedMedia!;
-    const creatorSignerPubkey = wallet.publicKey.toBase58();
+    const dupFs = await checkSha256DuplicateInFirestore(media.sha256);
+    if (dupFs.duplicate) {
+      setActionError(
+        formatCodeLine(
+          'MM-DUP-409',
+          dupFs.status === 'minted'
+            ? 'This 1-of-1 artwork has already been minted.'
+            : 'An active Mint Market listing already exists for this artwork.'
+        )
+      );
+      return;
+    }
+
+    const authToken =
+      config.publishMode === 'mintmarket-listing' ? await getFirebaseIdToken() : undefined;
+    const actorAddress =
+      config.publishMode === 'mintmarket-listing'
+        ? cleanBeneficiary
+        : wallet.publicKey!.toBase58();
     const listingId = crypto.randomUUID();
     const code = `MM-${String(nextSequenceNumber).padStart(3, '0')}`;
     const origin =
-      typeof window !== 'undefined' ? window.location.origin : 'https://mintmarket.pages.dev';
-    const listingPriceSol = Math.max(MIN_LISTING_PRICE_SOL, Number(config.priceSol.toFixed(3)));
+      typeof window !== 'undefined' ? window.location.origin : 'https://mintmarket.org';
+    const validatedPrice =
+      config.publishMode === 'mintmarket-listing'
+        ? priceValidation.numericValue ?? MIN_LISTING_PRICE_SOL
+        : SELF_MINT_TOTAL_SOL;
+    const listingPriceSol = Math.max(MIN_LISTING_PRICE_SOL, Number(validatedPrice.toFixed(4)));
     const publishedAtIso = new Date().toISOString();
 
     const eventId = `ev-studio-${Date.now()}`;
@@ -276,12 +356,12 @@ export function MintMachineView({
         stage,
         editionTitle: cleanName,
         editionCode: code,
-        amountSol: config.publishMode === 'mintmarket-listing' ? listingPriceSol : 0,
+        amountSol: config.publishMode === 'mintmarket-listing' ? listingPriceSol : SELF_MINT_TOTAL_SOL,
         lamports:
           config.publishMode === 'mintmarket-listing'
             ? Math.round(listingPriceSol * 1_000_000_000)
-            : 0,
-        walletAddress: creatorSignerPubkey,
+            : 25_000_000,
+        walletAddress: actorAddress,
         detail,
         txSignature: extra?.txSignature,
         assetAddress: extra?.assetAddress,
@@ -295,27 +375,26 @@ export function MintMachineView({
 
     try {
       if (config.publishMode === 'mintmarket-listing') {
-        const signed = await signLazyListingVoucher({
-          wallet,
+        pushStageEvent('preparing', 'Publishing your 1-of-1 listing...');
+
+        const metadata = buildStandardMetadataPayload({
+          origin,
           listingId,
           name: cleanName,
+          symbol: config.symbol,
+          sidenote: cleanSidenote,
           craftedBy: cleanCraftedBy,
           nftType: config.nftType,
-          sidenote: cleanSidenote,
           beneficiaryAddress: cleanBeneficiary,
           imageUrl: media.url,
           imageMimeType: media.mimeType,
-          priceSol: listingPriceSol,
-          symbol: config.symbol,
           externalUrl: config.externalUrl,
           customTraits: config.customTraits,
           sha256: media.sha256,
-          authToken,
-          origin,
-          onStage: (stage, detail) => pushStageEvent(stage, detail),
         });
+        const metadataUri = buildCompactMetadataUri(origin, listingId);
 
-        const newEdition: MarketplaceEdition = {
+        const draftEdition: MarketplaceEdition = {
           id: listingId,
           code,
           title: cleanName,
@@ -336,18 +415,15 @@ export function MintMachineView({
           aspect: media.aspectHint,
           optionalSymbol: config.symbol.trim() || 'MM1',
           externalUrl: config.externalUrl.trim() || undefined,
-          attributes: signed.metadata.attributes.map((a) => ({
+          attributes: metadata.attributes.map((a) => ({
             trait_type: a.trait_type,
             value: String(a.value),
           })),
           curatorScore: 93,
           listingMode: 'lazy-voucher',
           status: 'listed',
-          creatorPubkey: creatorSignerPubkey,
-          metadataUri: signed.voucher.metadataUri,
-          metadataPayload: signed.metadata,
-          voucher: signed.voucher,
-          creatorSignatureBase58: signed.creatorSignatureBase58,
+          metadataUri,
+          metadataPayload: metadata,
           storageBucket: media.storageBucket ?? 'mintmarket',
           mediaObjectKey: media.objectKey,
           metadataObjectKey: `metadata/${listingId}.json`,
@@ -359,14 +435,15 @@ export function MintMachineView({
           sha256: media.sha256,
         };
 
-        const persistedEdition = await persistLazyListing(newEdition);
+        const persistedEdition = await publishAuthOnlyListingToBackend(draftEdition);
+        pushStageEvent('committed', `Published ${persistedEdition.title} (${code}) to Mint Market.`);
         onLazyListed(persistedEdition);
         setMintConfirmation({
           mode: 'mintmarket-listing',
-          message: `Published ${persistedEdition.title} (${code}) to Mint Market at ${formatSol(
+          message: `Published ${persistedEdition.title} (${code}) on Mint Market for ${formatSol(
             listingPriceSol,
             2
-          )} with 0 creator gas.`,
+          )}.`,
         });
       } else {
         const minted = await executeCreatorSelfMint({
@@ -380,6 +457,7 @@ export function MintMachineView({
           beneficiaryAddress: cleanBeneficiary,
           imageUrl: media.url,
           imageMimeType: media.mimeType,
+          mediaObjectKey: media.objectKey,
           symbol: config.symbol,
           externalUrl: config.externalUrl,
           customTraits: config.customTraits,
@@ -389,20 +467,26 @@ export function MintMachineView({
           onStage: (stage, detail) => pushStageEvent(stage, detail),
         });
 
-        // Mint Market R2 bucket is strictly for active listings — purge temp self-mint blobs immediately
         const purgeInfo = await commitListingSettlement(listingId, {
-          buyerPubkey: creatorSignerPubkey,
+          buyerPubkey: actorAddress,
           mintedAssetAddress: minted.assetAddress,
           mintTxSignature: minted.txSignature,
           originSite: origin,
           mediaObjectKey: media.objectKey,
           originPointerMemo: minted.originPointerMemo,
+          permanentMetadataUri: minted.permanentMetadataUri,
+          permanentImageUri: minted.permanentImageUri,
+          sha256: media.sha256,
         });
 
-        pushStageEvent('committed', 'Self-minted immutable 1-of-1 Metaplex Core NFT directly to wallet.', {
-          txSignature: minted.txSignature,
-          assetAddress: minted.assetAddress,
-        });
+        pushStageEvent(
+          'committed',
+          `Minted ${cleanName} (${code}) directly to wallet.`,
+          {
+            txSignature: minted.txSignature,
+            assetAddress: minted.assetAddress,
+          }
+        );
 
         const newEdition: MarketplaceEdition = {
           id: listingId,
@@ -413,12 +497,12 @@ export function MintMachineView({
           sidenote: cleanSidenote,
           protocol: 'solana',
           beneficiaryAddress: cleanBeneficiary,
-          priceSol: listingPriceSol,
+          priceSol: SELF_MINT_TOTAL_SOL,
           supplyCap: 1,
           royaltyBps: 0,
           publishedAtIso,
           publishedAtLabel: 'Just now',
-          imageUrl: media.url,
+          imageUrl: minted.permanentImageUri || media.url,
           imageMimeType: media.mimeType,
           imageWidth: media.width,
           imageHeight: media.height,
@@ -432,8 +516,8 @@ export function MintMachineView({
           curatorScore: 93,
           listingMode: 'on-chain',
           status: 'minted',
-          creatorPubkey: creatorSignerPubkey,
-          buyerPubkey: creatorSignerPubkey,
+          creatorPubkey: actorAddress,
+          buyerPubkey: actorAddress,
           metadataUri: minted.metadataUri,
           metadataPayload: minted.metadata,
           mintedAssetAddress: minted.assetAddress,
@@ -444,7 +528,12 @@ export function MintMachineView({
           storageState: 'purged_sold',
           purgedAtIso: purgeInfo.purgedAtIso ?? new Date().toISOString(),
           originPointerMemo: minted.originPointerMemo,
-          permanentMetadataUri: purgeInfo.permanentMetadataUri,
+          permanentMetadataUri: purgeInfo.permanentMetadataUri ?? minted.permanentMetadataUri,
+          permanentImageUri: purgeInfo.permanentImageUri ?? minted.permanentImageUri,
+          artworkMarkerPubkey: minted.artworkMarkerPubkey,
+          listingMarkerPubkey: minted.listingMarkerPubkey,
+          netPlatformFeeLamports: minted.marketplaceFeeLamports,
+          selfMintOverheadLamports: minted.selfMintOverheadLamports,
           sha256: media.sha256,
         };
 
@@ -455,15 +544,19 @@ export function MintMachineView({
         void refreshWalletData();
         setMintConfirmation({
           mode: 'self-mint',
-          message: `Self-minted ${newEdition.title} (${code}) to your Solana Mainnet wallet.`,
+          message: `Minted ${newEdition.title} (${code}) to your wallet.`,
           txSignature: minted.txSignature,
           assetAddress: minted.assetAddress,
         });
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Mint Machine operation failed or was cancelled.';
-      setActionError(msg);
-      pushStageEvent('rolled_back', msg);
+      const formatted = formatAppError(
+        err,
+        'MM-MNT-500',
+        'Mint Machine request could not be completed.'
+      );
+      setActionError(formatted.display);
+      pushStageEvent('rolled_back', formatted.display);
     } finally {
       setSubmitting(false);
     }
@@ -471,23 +564,6 @@ export function MintMachineView({
 
   return (
     <div className="max-w-[1340px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-20 space-y-6">
-      {/* Scoped Solana Mainnet Wallet Connection & Atomic Event Trigger */}
-      <ScopedWalletBar
-        scopeLabel="Mint Machine"
-        eventsCount={atomicEvents.length}
-        eventsOpen={eventsOpen}
-        onToggleEvents={() => setEventsOpen((prev) => !prev)}
-        onAtomicEvent={onAtomicEvent}
-      />
-
-      {eventsOpen && (
-        <AtomicEventsPanel
-          events={atomicEvents}
-          title="Mint Machine Atomic Events"
-        />
-      )}
-
-      {/* Studio Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
           <PHeading
@@ -498,14 +574,13 @@ export function MintMachineView({
             Mint Machine
           </PHeading>
           <p className="font-body text-xs sm:text-sm text-[#4B4039]">
-            No-code Solana Mainnet creation bench · PNG / JPG / SVG up to 2 MB · &ge; 720p baseline
+            Publish a 1-of-1 edition or mint directly to your wallet. PNG, JPG, or SVG up to 2 MB (minimum 720px).
           </p>
         </div>
       </div>
 
-      {/* 60/40 Asymmetric Bento Creation Workbench */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Bento Stage: Artwork Upload & Live Canvas Preview (7/12) */}
+        {/* Left Stage: Artwork Upload & Live Canvas Preview */}
         <div className="lg:col-span-7 flex flex-col gap-5">
           <div className="mm-glass-card rounded-2xl p-5 sm:p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -530,7 +605,6 @@ export function MintMachineView({
               </div>
             </div>
 
-            {/* Artwork Dropzone & Aspect-Safe Preview Well */}
             <div
               onDragOver={(e) => {
                 e.preventDefault();
@@ -583,87 +657,114 @@ export function MintMachineView({
                   <UploadIcon size={14} />
                   <span>
                     {uploadingMedia
-                      ? 'Verifying & Uploading...'
+                      ? 'Uploading...'
                       : config.uploadedMedia
                         ? 'Replace Artwork'
                         : 'Upload PNG / JPG / SVG'}
                   </span>
                 </button>
                 <span className="font-heading text-[11px] text-[#4B4039]">
-                  Max 2 MB · Any aspect ratio · &ge; 720p baseline
+                  Max 2 MB &middot; &ge; 720px
                 </span>
               </div>
 
               {config.uploadedMedia && (
                 <div
                   data-testid="uploaded-media-stats"
-                  className="font-heading text-[11px] text-[#1F1916] bg-[#98E2C6]/45 border border-[#FFF8EE]/75 rounded-lg px-3 py-1.5 tabular-nums text-center space-y-0.5"
+                  className="font-heading text-[11px] text-[#1F1916] bg-[#98E2C6]/45 border border-[#FFF8EE]/75 rounded-lg px-3 py-1.5 tabular-nums text-center"
                 >
-                  <div>
-                    {config.uploadedMedia.fileName} &middot; {config.uploadedMedia.width}&times;
-                    {config.uploadedMedia.height} ({config.uploadedMedia.aspectRatioLabel}) &middot;{' '}
-                    {formatBytesCompact(config.uploadedMedia.byteSize)}
-                  </div>
-                  {config.uploadedMedia.storageBucket && (
-                    <div className="text-[10px] text-[#4B4039]">
-                      R2: {config.uploadedMedia.storageBucket} &middot;{' '}
-                      {config.uploadedMedia.compressionCodec === 'gzip' ? 'compressed gzip' : 'stripped'}{' '}
-                      ({formatBytesCompact(config.uploadedMedia.storedBytes ?? config.uploadedMedia.byteSize)}, saved{' '}
-                      {config.uploadedMedia.savingsPercent ?? 0}%)
-                    </div>
-                  )}
+                  {config.uploadedMedia.fileName} &middot; {config.uploadedMedia.width}&times;
+                  {config.uploadedMedia.height} ({config.uploadedMedia.aspectRatioLabel}) &middot;{' '}
+                  {formatBytesCompact(config.uploadedMedia.byteSize)}
                 </div>
               )}
 
               {(mediaError || fieldErrors.media) && (
-                <p role="alert" className="font-body text-xs text-[#D81B80] font-semibold text-center">
+                <p role="alert" className="font-body text-xs text-[#D81B80] font-medium text-center">
                   {mediaError || fieldErrors.media}
                 </p>
               )}
             </div>
 
-            {/* Live Economic Summary Strip */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="mm-glass-mint rounded-xl p-3.5">
-                <div className="font-heading text-[11px] text-[#4B4039] mb-1">Listing Price</div>
-                <div
-                  data-testid="mint-unit-price"
-                  className="font-heading text-lg font-bold text-[#D81B80] tabular-nums"
-                >
-                  {formatSol(safePriceSol, 2)}
+            {config.publishMode === 'mintmarket-listing' ? (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="mm-glass-mint rounded-xl p-3.5">
+                  <div className="font-heading text-[11px] text-[#4B4039] mb-1">
+                    Listing Price
+                  </div>
+                  <div
+                    data-testid="mint-unit-price"
+                    className="font-heading text-lg font-bold text-[#D81B80] tabular-nums"
+                  >
+                    {formatSol(safePriceSol, 2)}
+                  </div>
                 </div>
-              </div>
 
-              <div className="mm-glass-well rounded-xl p-3.5">
-                <div className="font-heading text-[11px] text-[#4B4039] mb-1">Beneficiary Net</div>
-                <div className="font-heading text-lg font-bold text-[#1F1916] tabular-nums">
-                  {formatSol(payoutSplit.creatorPayoutLamports / 1_000_000_000, 3)}
+                <div className="mm-glass-well rounded-xl p-3.5">
+                  <div className="font-heading text-[11px] text-[#4B4039] mb-1">
+                    Creator Proceeds (91.9%)
+                  </div>
+                  <div className="font-heading text-lg font-bold text-[#1F1916] tabular-nums">
+                    {formatSol(payoutSplit.creatorPayoutLamports / 1_000_000_000, 3)}
+                  </div>
                 </div>
-              </div>
 
-              <div className="mm-glass-well rounded-xl p-3.5">
-                <div className="font-heading text-[11px] text-[#4B4039] mb-1">Platform Fee</div>
-                <div className="font-heading text-lg font-bold text-[#1F1916] tabular-nums">
-                  {hasTreasury
-                    ? formatSol(payoutSplit.marketplaceFeeLamports / 1_000_000_000, 4)
-                    : '0.00 SOL (0%)'}
+                <div className="mm-glass-well rounded-xl p-3.5">
+                  <div className="font-heading text-[11px] text-[#4B4039] mb-1">
+                    Platform Fee (8.1%)
+                  </div>
+                  <div className="font-heading text-lg font-bold text-[#1F1916] tabular-nums">
+                    {formatSol(payoutSplit.marketplaceFeeLamports / 1_000_000_000, 4)}
+                  </div>
                 </div>
               </div>
-            </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="mm-glass-mint rounded-xl p-3.5">
+                  <div className="font-heading text-[11px] text-[#4B4039] mb-1">
+                    Minting Total
+                  </div>
+                  <div
+                    data-testid="mint-unit-price"
+                    className="font-heading text-lg font-bold text-[#D81B80] tabular-nums"
+                  >
+                    {SELF_MINT_TOTAL_SOL.toFixed(3)} SOL
+                  </div>
+                </div>
+
+                <div className="mm-glass-well rounded-xl p-3.5">
+                  <div className="font-heading text-[11px] text-[#4B4039] mb-1">
+                    Est. Network &amp; Minting
+                  </div>
+                  <div className="font-heading text-lg font-bold text-[#1F1916] tabular-nums">
+                    ~{formatSol(selfMintSplit.totalOverheadLamports / 1_000_000_000, 4)}
+                  </div>
+                </div>
+
+                <div className="mm-glass-well rounded-xl p-3.5">
+                  <div className="font-heading text-[11px] text-[#4B4039] mb-1">
+                    Platform Fee
+                  </div>
+                  <div className="font-heading text-lg font-bold text-[#1F1916] tabular-nums">
+                    ~{formatSol(selfMintSplit.netPlatformFeeLamports / 1_000_000_000, 4)}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Right Bento Parameter Stack (5/12) */}
+        {/* Right Parameter Stack */}
         <div className="lg:col-span-5 flex flex-col gap-5">
-          {/* 01. Required & Optional Metadata */}
+          {/* Artwork Details */}
           <div className="mm-glass-card rounded-2xl p-5 space-y-4">
             <h2 className="font-heading text-sm font-bold text-[#1F1916]">
-              01. NFT Metadata &amp; Type
+              Artwork Details
             </h2>
 
             <div>
               <TextField
-                label="Name"
+                label="Title"
                 maxLength={32}
                 value={config.name}
                 onChange={(val) => {
@@ -681,7 +782,7 @@ export function MintMachineView({
 
             <div>
               <TextField
-                label="Crafted by"
+                label="Creator"
                 maxLength={64}
                 value={config.craftedBy}
                 onChange={(val) => {
@@ -697,14 +798,13 @@ export function MintMachineView({
               )}
             </div>
 
-            {/* Curated NFT Type Selector with Unique Palette Color Indicators */}
             <div className="space-y-2">
               <span className="block font-heading text-xs font-semibold text-[#1F1916]">
-                NFT Type
+                Category
               </span>
               <div
                 role="radiogroup"
-                aria-label="NFT Type"
+                aria-label="Category"
                 className="grid grid-cols-2 sm:grid-cols-3 gap-2"
               >
                 {NFT_TYPES.map((typeItem) => {
@@ -744,7 +844,7 @@ export function MintMachineView({
 
             <div>
               <TextArea
-                label="Sidenote"
+                label="Description"
                 maxLength={1000}
                 value={config.sidenote}
                 onChange={(val) => {
@@ -760,7 +860,6 @@ export function MintMachineView({
               )}
             </div>
 
-            {/* Optional Standard Metaplex Fields */}
             <div className="pt-2 border-t border-[#1F1916]/10">
               <button
                 type="button"
@@ -768,7 +867,7 @@ export function MintMachineView({
                 aria-expanded={optionalOpen}
                 className="w-full flex items-center justify-between font-heading text-xs font-semibold text-[#4B4039] hover:text-[#1F1916] cursor-pointer py-1"
               >
-                <span>Optional Metadata (Symbol, External Link, Traits)</span>
+                <span>Additional Details (Symbol, Link, Traits)</span>
                 {optionalOpen ? <ChevronUpIcon size={14} /> : <ChevronDownIcon size={14} />}
               </button>
 
@@ -783,7 +882,7 @@ export function MintMachineView({
                       width="100%"
                     />
                     <TextField
-                      label="External URL (Optional)"
+                      label="Website (Optional)"
                       value={config.externalUrl}
                       onChange={(val) => onChangeConfig({ ...config, externalUrl: val })}
                       width="100%"
@@ -793,7 +892,7 @@ export function MintMachineView({
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="font-heading text-[11px] font-semibold text-[#4B4039]">
-                        Custom Traits
+                        Traits
                       </span>
                       <button
                         type="button"
@@ -858,16 +957,15 @@ export function MintMachineView({
             </div>
           </div>
 
-          {/* 02. Protocol Selector (Directly Above Beneficiary Address) & Price */}
+          {/* Network, Payout & Listing Price */}
           <div className="mm-glass-card rounded-2xl p-5 space-y-4">
             <h2 className="font-heading text-sm font-bold text-[#1F1916]">
-              02. Protocol &amp; Beneficiary Address
+              Payout &amp; Pricing
             </h2>
 
-            {/* Protocol UI Selection Control Directly Above Beneficiary Address */}
             <div className="space-y-1.5">
               <span className="block font-heading text-xs font-semibold text-[#1F1916]">
-                Protocol
+                Network
               </span>
               <div className="flex flex-wrap gap-2">
                 <button
@@ -877,7 +975,6 @@ export function MintMachineView({
                   onClick={() => onChangeConfig({ ...config, protocol: 'solana' })}
                   className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#1F1916] text-[#FFF9FB] border border-[#FFF8EE]/35 font-heading text-xs font-semibold cursor-pointer shadow-sm"
                 >
-                  {/* Solana Three-Bar Emblem */}
                   <svg
                     width="16"
                     height="14"
@@ -908,14 +1005,13 @@ export function MintMachineView({
               </div>
             </div>
 
-            {/* Beneficiary Address Input */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="beneficiary-address-input"
                   className="font-heading text-xs font-semibold text-[#1F1916]"
                 >
-                  Beneficiary Address
+                  Payout Wallet Address
                 </label>
                 {wallet.publicKey && (
                   <button
@@ -936,25 +1032,31 @@ export function MintMachineView({
               <input
                 id="beneficiary-address-input"
                 type="text"
-                placeholder="Paste Solana Mainnet-Beta wallet address..."
+                placeholder="Enter Solana wallet address"
                 value={config.beneficiaryAddress}
                 onChange={(e) => {
-                  setFieldErrors((prev) => ({ ...prev, beneficiaryAddress: undefined }));
-                  onChangeConfig({ ...config, beneficiaryAddress: e.target.value });
+                  const nextVal = e.target.value;
+                  onChangeConfig({ ...config, beneficiaryAddress: nextVal });
+                  const clean = nextVal.trim();
+                  if (clean && !isValidSolanaAddress(clean)) {
+                    setFieldErrors((prev) => ({
+                      ...prev,
+                      beneficiaryAddress: formatCodeLine(
+                        'MM-FRM-004',
+                        'Enter a valid Solana wallet address.'
+                      ),
+                    }));
+                  } else {
+                    setFieldErrors((prev) => ({ ...prev, beneficiaryAddress: undefined }));
+                  }
                 }}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#FFF8EE]/80 border border-[#1F1916]/18 font-heading text-xs text-[#1F1916] focus:outline-none focus:border-[#D81B80]"
+                aria-invalid={Boolean(fieldErrors.beneficiaryAddress) || (Boolean(beneficiaryTrimmed) && !beneficiaryValid)}
+                className={`w-full px-3.5 py-2.5 rounded-xl bg-[#FFF8EE]/80 border font-heading text-xs text-[#1F1916] focus:outline-none ${
+                  fieldErrors.beneficiaryAddress
+                    ? 'border-[#D81B80]'
+                    : 'border-[#1F1916]/18 focus:border-[#D81B80]'
+                }`}
               />
-              {config.beneficiaryAddress.trim() && (
-                <p
-                  className={`font-body text-[11px] ${
-                    beneficiaryValid ? 'text-[#0F766E]' : 'text-[#D81B80]'
-                  }`}
-                >
-                  {beneficiaryValid
-                    ? 'Valid on-curve Solana Mainnet payout destination.'
-                    : 'Enter a valid on-curve Solana Mainnet Base58 public key.'}
-                </p>
-              )}
               {fieldErrors.beneficiaryAddress && (
                 <p className="font-body text-xs text-[#D81B80]" role="alert">
                   {fieldErrors.beneficiaryAddress}
@@ -962,39 +1064,62 @@ export function MintMachineView({
               )}
             </div>
 
-            {/* Strict >= 1.00 SOL Listing Price */}
-            <div>
-              <NumberField
-                label="Listing Price (SOL · Min 1.00 SOL)"
-                minValue={MIN_LISTING_PRICE_SOL}
-                step={0.05}
-                value={config.priceSol}
-                onChange={(val) => {
-                  setFieldErrors((prev) => ({ ...prev, priceSol: undefined }));
-                  onChangeConfig({
-                    ...config,
-                    priceSol: Number.isFinite(val) ? val : MIN_LISTING_PRICE_SOL,
-                  });
-                }}
-                width="100%"
-              />
-              {fieldErrors.priceSol && (
-                <p className="mt-1 font-body text-xs text-[#D81B80]" role="alert">
-                  {fieldErrors.priceSol}
-                </p>
-              )}
-            </div>
+            {config.publishMode === 'mintmarket-listing' ? (
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="listing-price-input"
+                  className="block font-heading text-xs font-semibold text-[#1F1916]"
+                >
+                  Listing Price (SOL)
+                </label>
+                <div
+                  className={`flex items-center rounded-xl bg-[#FFF8EE]/80 border transition-colors ${
+                    fieldErrors.priceSol
+                      ? 'border-[#D81B80]'
+                      : 'border-[#1F1916]/18 focus-within:border-[#D81B80]'
+                  }`}
+                >
+                  <input
+                    id="listing-price-input"
+                    data-testid="listing-price-input"
+                    type="text"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    placeholder="1.00"
+                    value={priceInput}
+                    onChange={(e) => handlePriceInputChange(e.target.value)}
+                    aria-invalid={Boolean(fieldErrors.priceSol)}
+                    className="w-full px-3.5 py-2.5 bg-transparent border-0 font-heading text-sm text-[#1F1916] tabular-nums focus:outline-none"
+                  />
+                  <span className="pr-3.5 font-heading text-xs font-semibold text-[#6C5E54] select-none shrink-0">
+                    SOL
+                  </span>
+                </div>
+                {fieldErrors.priceSol && (
+                  <p className="font-body text-xs text-[#D81B80]" role="alert">
+                    {fieldErrors.priceSol}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="rounded-xl bg-[#98E2C6]/30 border border-[#FFF8EE]/70 px-3.5 py-2.5 flex items-center justify-between gap-2 font-heading text-xs">
+                <span className="text-[#4B4039]">Minting Fee</span>
+                <span className="font-bold text-[#1F1916] tabular-nums">
+                  {SELF_MINT_TOTAL_SOL.toFixed(3)} SOL
+                </span>
+              </div>
+            )}
           </div>
 
-          {/* 03. Execution Mode */}
+          {/* Publishing Mode */}
           <div className="mm-glass-mint rounded-2xl p-5 space-y-4">
             <div className="space-y-2">
               <span className="block font-heading text-xs font-bold text-[#1F1916]">
-                03. Execution Mode
+                Publishing Mode
               </span>
               <div
                 role="tablist"
-                aria-label="Mint Machine Publishing Mode"
+                aria-label="Publishing Mode"
                 className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#E8D8C3]/65 border border-[#FFF8EE]/60"
               >
                 <button
@@ -1024,17 +1149,18 @@ export function MintMachineView({
                   Self Mint
                 </button>
               </div>
+
               <p className="font-body text-xs text-[#2A221D] leading-relaxed">
                 {config.publishMode === 'mintmarket-listing'
-                  ? 'Signs an off-chain Ed25519 voucher with 0 SOL creator gas. When collected, one atomic Solana transaction pays your Beneficiary Address, deducts the platform fee, and mints directly to the buyer.'
-                  : 'Compiles a Metaplex Core transaction with ImmutableMetadata & 0% royalties, minting directly to your connected Solana wallet.'}
+                  ? 'List your 1-of-1 artwork with your account — no wallet connection or upfront gas fees required. An 8.1% platform fee applies when sold.'
+                  : 'Mint your 1-of-1 artwork directly to your connected Solana wallet for 0.025 SOL total, including network and minting fees.'}
               </p>
             </div>
 
             {config.publishMode === 'mintmarket-listing' && !isSignedIn && (
               <div className="rounded-xl px-3.5 py-2.5 bg-[#FFF8EE]/75 border border-[#1F1916]/15 flex items-center justify-between gap-3">
                 <span className="font-body text-xs text-[#4B4039]">
-                  Sign in to link this Mint Market listing to your Dashboard &amp; purge controls.
+                  Sign in to publish and manage your listing.
                 </span>
                 <button
                   type="button"
@@ -1042,6 +1168,21 @@ export function MintMachineView({
                   className="px-3 py-1.5 rounded-lg bg-[#1F1916] text-[#FFF9FB] font-heading text-[11px] font-semibold cursor-pointer shrink-0"
                 >
                   Sign In
+                </button>
+              </div>
+            )}
+
+            {config.publishMode === 'self-mint' && !wallet.connected && (
+              <div className="rounded-xl px-3.5 py-2.5 bg-[#FFF8EE]/75 border border-[#1F1916]/15 flex items-center justify-between gap-3">
+                <span className="font-body text-xs text-[#4B4039]">
+                  Connect your Solana wallet to mint directly.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setWalletModalOpen(true)}
+                  className="px-3 py-1.5 rounded-lg bg-[#1F1916] text-[#FFF9FB] font-heading text-[11px] font-semibold cursor-pointer shrink-0"
+                >
+                  Connect Wallet
                 </button>
               </div>
             )}
@@ -1056,13 +1197,17 @@ export function MintMachineView({
               <md-ripple></md-ripple>
               <SparklesFillIcon size={15} />
               <span>
-                {!wallet.connected
-                  ? 'Connect Wallet to Continue'
-                  : submitting
-                    ? 'Processing...'
-                    : config.publishMode === 'mintmarket-listing'
-                      ? 'Publish MintMarket Listing (0 Gas)'
-                      : 'Execute Self Mint'}
+                {config.publishMode === 'mintmarket-listing'
+                  ? !isSignedIn
+                    ? 'Sign In to Publish'
+                    : submitting
+                      ? 'Publishing Listing...'
+                      : 'Publish Listing'
+                  : !wallet.connected
+                    ? 'Connect Wallet to Mint'
+                    : submitting
+                      ? 'Minting Artwork...'
+                      : 'Mint to Wallet (0.025 SOL)'}
               </span>
             </button>
 
@@ -1073,7 +1218,7 @@ export function MintMachineView({
             {actionError && (
               <div
                 role="alert"
-                className="rounded-xl px-4 py-3 border border-[#D81B80]/40 bg-[#D81B80]/10 font-body text-xs text-[#1F1916]"
+                className="rounded-xl px-4 py-3 border border-[#D81B80]/40 bg-[#D81B80]/10 font-body text-xs text-[#D81B80] font-medium"
               >
                 {actionError}
               </div>
@@ -1098,7 +1243,7 @@ export function MintMachineView({
                       rel="noreferrer"
                       className="inline-flex items-center gap-1 text-[#D81B80] font-semibold hover:underline"
                     >
-                      <span>Explorer Tx</span>
+                      <span>View Transaction</span>
                       <LinkExternalIcon size={12} />
                     </a>
                   )}
@@ -1109,7 +1254,7 @@ export function MintMachineView({
                       rel="noreferrer"
                       className="inline-flex items-center gap-1 text-[#1F1916] font-semibold hover:underline"
                     >
-                      <span>Core Asset</span>
+                      <span>On-Chain Asset</span>
                       <LinkExternalIcon size={12} />
                     </a>
                   )}

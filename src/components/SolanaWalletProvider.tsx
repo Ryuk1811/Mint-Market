@@ -119,12 +119,12 @@ function SolanaSessionBridge({
   const verifyWalletOwnership = useCallback(
     async (onAtomicEvent?: (event: AtomicEventEntry) => void): Promise<boolean> => {
       if (!publicKey) {
-        throw new Error('Connect a Solana Mainnet wallet first.');
+        throw new Error('MM-WAL-400 · Connect a Solana wallet first.');
       }
 
       setSiwsVerifying(true);
       const address = publicKey.toBase58();
-      const eventId = `ev-siws-${Date.now()}`;
+      const eventId = `ev-verify-${Date.now()}`;
       const emit = (
         stage: AtomicEventEntry['stage'],
         detail: string
@@ -133,8 +133,8 @@ function SolanaSessionBridge({
           id: eventId,
           kind: 'SIWS_VERIFY',
           stage,
-          editionTitle: 'Wallet Ownership (SIWS)',
-          editionCode: 'SIWS-V1',
+          editionTitle: 'Wallet Ownership',
+          editionCode: 'VERIFY',
           amountSol: 0,
           lamports: 0,
           walletAddress: address,
@@ -145,12 +145,12 @@ function SolanaSessionBridge({
       };
 
       try {
-        emit('preparing', 'Constructing domain-bound SIWS challenge...');
+        emit('preparing', 'Preparing wallet verification...');
         const nonceBytes = new Uint8Array(12);
         crypto.getRandomValues(nonceBytes);
         const nonce = bs58.encode(nonceBytes);
         const domain =
-          typeof window !== 'undefined' ? window.location.host : 'mintmarket.pages.dev';
+          typeof window !== 'undefined' ? window.location.host : 'mintmarket.org';
 
         const adapterWithFeatures = wallet?.adapter as unknown as {
           features?: Record<string, unknown>;
@@ -163,7 +163,7 @@ function SolanaSessionBridge({
         let verified = false;
         let sigBase58 = '';
 
-        emit('signing', 'Awaiting cryptographic wallet signature...');
+        emit('signing', 'Approve verification in your wallet...');
 
         if (
           adapterWithFeatures?.features &&
@@ -173,8 +173,8 @@ function SolanaSessionBridge({
           const out = await adapterWithFeatures.signIn({
             domain,
             address,
-            statement: 'Authenticate as a Mint Market collector/creator on Solana Mainnet-Beta.',
-            uri: typeof window !== 'undefined' ? window.location.origin : 'https://mintmarket.pages.dev',
+            statement: 'Verify wallet ownership on Mint Market.',
+            uri: typeof window !== 'undefined' ? window.location.origin : 'https://mintmarket.org',
             version: '1',
             chainId: 'mainnet',
             nonce,
@@ -188,22 +188,22 @@ function SolanaSessionBridge({
           sigBase58 = bs58.encode(rawSig);
           verified = await verifyWalletMessageSignature(address, statement, sigBase58);
         } else {
-          throw new Error('Connected wallet does not support SIWS or message signing.');
+          throw new Error('MM-WAL-400 · Connected wallet does not support message signing.');
         }
 
         if (!verified) {
-          emit('rolled_back', 'SIWS signature verification failed.');
+          emit('rolled_back', 'MM-WAL-401 · Wallet signature could not be verified.');
           return false;
         }
 
         setSiwsVerifiedAddress(address);
         await linkVerifiedWalletToUser(address, sigBase58);
-        emit('committed', 'Wallet address cryptographically verified via SIWS.');
+        emit('committed', 'Wallet ownership verified.');
         return true;
       } catch (err) {
         emit(
           'rolled_back',
-          err instanceof Error ? err.message : 'SIWS verification cancelled.'
+          err instanceof Error ? err.message : 'MM-WAL-401 · Wallet verification was cancelled.'
         );
         throw err;
       } finally {

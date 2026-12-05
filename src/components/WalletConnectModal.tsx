@@ -3,7 +3,7 @@ import { WalletReadyState } from '@solana/wallet-adapter-base';
 import { useWallet } from '@solana/wallet-adapter-react';
 import { PHeading } from '@porsche-design-system/components-react';
 import { CheckCircleIcon, LinkExternalIcon, PlugIcon, XIcon } from '@primer/octicons-react';
-import { useSolanaSession } from './SolanaWalletProvider';
+import { formatAppError } from '../lib/errorCodes';
 
 interface WalletConnectModalProps {
   open: boolean;
@@ -13,15 +13,11 @@ interface WalletConnectModalProps {
 export function WalletConnectModal({ open, onClose }: WalletConnectModalProps) {
   const { wallets, wallet: activeWallet, select, connect, disconnect, connecting, connected } =
     useWallet();
-  const { rpcStatus, setCustomHeliusRpc, resetHeliusRpc } = useSolanaSession();
 
-  const [rpcInput, setRpcInput] = useState('');
-  const [rpcError, setRpcError] = useState('');
   const [connectError, setConnectError] = useState('');
 
   useEffect(() => {
     if (!open) return;
-    setRpcError('');
     setConnectError('');
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -53,23 +49,8 @@ export function WalletConnectModal({ open, onClose }: WalletConnectModalProps) {
       }
     } catch (err) {
       setConnectError(
-        err instanceof Error ? err.message : 'Wallet connection was rejected.'
+        formatAppError(err, 'MM-WAL-400', 'Wallet connection was declined.').display
       );
-    }
-  };
-
-  const handleApplyRpc = () => {
-    setRpcError('');
-    const trimmed = rpcInput.trim();
-    if (!trimmed) {
-      setRpcError('Paste a Helius Mainnet RPC URL (https://mainnet.helius-rpc.com/?api-key=...).');
-      return;
-    }
-    try {
-      setCustomHeliusRpc(trimmed);
-      setRpcInput('');
-    } catch (err) {
-      setRpcError(err instanceof Error ? err.message : 'Invalid Mainnet RPC URL.');
     }
   };
 
@@ -95,7 +76,7 @@ export function WalletConnectModal({ open, onClose }: WalletConnectModalProps) {
               Connect Solana Wallet
             </PHeading>
             <p className="font-body text-xs text-[#4B4039]">
-              Mainnet-Beta · {rpcStatus.label}
+              Choose a wallet to collect artworks or mint directly to your address.
             </p>
           </div>
 
@@ -112,24 +93,18 @@ export function WalletConnectModal({ open, onClose }: WalletConnectModalProps) {
         {connectError && (
           <div
             role="alert"
-            className="rounded-xl px-4 py-3 border border-[#D81B80]/40 bg-[#D81B80]/10 font-body text-xs text-[#1F1916]"
+            className="rounded-xl px-4 py-3 border border-[#D81B80]/40 bg-[#D81B80]/10 font-body text-xs text-[#D81B80] font-medium"
           >
             {connectError}
           </div>
         )}
 
-        {/* Detected Browser Wallets */}
         <div className="space-y-2.5">
-          <div className="font-heading text-xs font-semibold text-[#4B4039]">
-            Available Wallets ({detectedWallets.length})
-          </div>
-
           {detectedWallets.length === 0 ? (
             <div className="mm-glass-well rounded-xl p-4 space-y-2.5">
               <p className="font-body text-xs text-[#2A221D] leading-relaxed">
-                No Solana Wallet Standard browser extension detected in this browser window.
-                Install Phantom, Solflare, or Backpack to sign lazy-mint vouchers and atomic
-                Mainnet-Beta transactions.
+                No Solana wallet extension was found in this browser. Install Phantom, Solflare, or
+                Backpack to collect artworks or mint directly to your wallet.
               </p>
               <div className="flex flex-wrap gap-2">
                 <a
@@ -229,50 +204,6 @@ export function WalletConnectModal({ open, onClose }: WalletConnectModalProps) {
                 Disconnect Wallet
               </button>
             </div>
-          )}
-        </div>
-
-        {/* Helius Mainnet RPC Configuration */}
-        <div className="pt-3 border-t border-[#1F1916]/10 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-heading text-xs font-semibold text-[#4B4039]">
-              Helius Mainnet RPC
-            </span>
-            <span className="font-heading text-[11px] text-[#D81B80] font-semibold">
-              {rpcStatus.heliusActive ? 'Helius Active' : 'Proxy / Fallback'}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <input
-              type="url"
-              value={rpcInput}
-              onChange={(e) => setRpcInput(e.target.value)}
-              placeholder="https://mainnet.helius-rpc.com/?api-key=..."
-              aria-label="Custom Helius Mainnet RPC URL"
-              className="flex-1 px-3 py-2 rounded-xl border border-[#1F1916]/16 bg-[#E8D8C3]/55 text-[#1F1916] placeholder-[#6C5E54] font-heading text-xs focus:outline-2 focus:outline-[#D81B80]"
-            />
-            <button
-              type="button"
-              onClick={handleApplyRpc}
-              className="px-3.5 py-2 rounded-xl bg-[#98E2C6]/65 hover:bg-[#98E2C6]/90 border border-[#FFF8EE]/65 font-heading text-xs font-semibold text-[#1F1916] cursor-pointer shrink-0"
-            >
-              Use RPC
-            </button>
-            {rpcStatus.mode === 'helius-direct' || rpcStatus.mode === 'custom-mainnet' ? (
-              <button
-                type="button"
-                onClick={() => void resetHeliusRpc()}
-                className="px-3 py-2 rounded-xl bg-[#E8D8C3]/70 hover:bg-[#E8D8C3] border border-[#FFF8EE]/65 font-heading text-xs text-[#4B4039] cursor-pointer shrink-0"
-              >
-                Proxy
-              </button>
-            ) : null}
-          </div>
-          {rpcError && (
-            <p className="font-body text-xs text-[#D81B80]" role="alert">
-              {rpcError}
-            </p>
           )}
         </div>
       </div>

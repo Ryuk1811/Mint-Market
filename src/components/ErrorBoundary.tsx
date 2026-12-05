@@ -1,4 +1,5 @@
 import React, { Component, type ErrorInfo, type ReactNode } from 'react';
+import { formatAppError } from '../lib/errorCodes';
 
 interface Props {
   children: ReactNode;
@@ -20,7 +21,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   public override componentDidCatch(error: Error, errorInfo: ErrorInfo): void {
-    console.error('Uncaught error in Mint Market:', error, errorInfo);
+    console.error('Mint Market error boundary caught exception:', error, errorInfo);
   }
 
   private handleReset = () => {
@@ -30,6 +31,10 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public override render(): ReactNode {
     if (this.state.hasError) {
+      const formatted = this.state.error
+        ? formatAppError(this.state.error, 'MM-APP-500', 'Unexpected display issue.')
+        : null;
+
       return (
         <div
           style={{
@@ -45,7 +50,7 @@ export class ErrorBoundary extends Component<Props, State> {
         >
           <div
             style={{
-              maxWidth: '520px',
+              maxWidth: '480px',
               width: '100%',
               backgroundColor: 'rgba(240, 228, 212, 0.88)',
               backdropFilter: 'blur(20px)',
@@ -55,58 +60,42 @@ export class ErrorBoundary extends Component<Props, State> {
               boxShadow: '0 20px 40px -15px rgba(74, 54, 36, 0.2)',
             }}
           >
-            <div
-              style={{
-                display: 'inline-block',
-                padding: '4px 10px',
-                borderRadius: '8px',
-                backgroundColor: 'rgba(152, 226, 198, 0.5)',
-                color: '#1F1916',
-                fontFamily: 'monospace',
-                fontSize: '12px',
-                fontWeight: 600,
-                marginBottom: '16px',
-              }}
-            >
-              MINT MARKET · RUNTIME RECOVERY
-            </div>
             <h1
               style={{
-                margin: '0 0 12px',
-                fontSize: '22px',
-                fontFamily: 'monospace',
+                margin: '0 0 10px',
+                fontSize: '20px',
+                fontFamily: 'Menlo, monospace',
                 fontWeight: 700,
                 color: '#1F1916',
               }}
             >
-              Interface Encountered an Issue
+              Something went wrong
             </h1>
             <p
               style={{
-                margin: '0 0 24px',
+                margin: '0 0 20px',
                 fontSize: '14px',
                 lineHeight: 1.6,
                 color: '#4B4039',
               }}
             >
-              A client runtime exception occurred during rendering. You can safely reload the
-              application below to restore the collector experience.
+              We ran into an unexpected problem displaying this view. Reload the page to continue.
             </p>
-            {this.state.error && (
-              <pre
+            {formatted && (
+              <p
                 style={{
-                  margin: '0 0 24px',
-                  padding: '12px',
-                  backgroundColor: 'rgba(31, 25, 22, 0.06)',
+                  margin: '0 0 22px',
+                  padding: '10px 12px',
+                  backgroundColor: 'rgba(216, 27, 128, 0.08)',
+                  border: '1px solid rgba(216, 27, 128, 0.25)',
                   borderRadius: '10px',
                   fontSize: '12px',
-                  overflowX: 'auto',
                   color: '#D81B80',
-                  fontFamily: 'monospace',
+                  fontFamily: 'Menlo, monospace',
                 }}
               >
-                {this.state.error.message || String(this.state.error)}
-              </pre>
+                {formatted.display}
+              </p>
             )}
             <button
               onClick={this.handleReset}
@@ -121,7 +110,7 @@ export class ErrorBoundary extends Component<Props, State> {
                 cursor: 'pointer',
               }}
             >
-              Reload Application
+              Reload Page
             </button>
           </div>
         </div>

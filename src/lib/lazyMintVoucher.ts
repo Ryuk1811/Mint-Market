@@ -111,6 +111,8 @@ export const LazyMintVoucherSchema = z.object({
   supplyCap: z.literal(1),
   nonce: z.string().trim().min(12).max(64),
   expiresAtUnix: z.number().int().positive(),
+  issuerRole: z.enum(['creator', 'platform']).optional(),
+  sha256: z.string().max(128).optional(),
 });
 
 export type LazyMintVoucher = z.infer<typeof LazyMintVoucherSchema>;
@@ -147,7 +149,7 @@ export function buildOriginPointerMemoText(params: {
 }
 
 /**
- * Produces a deterministic canonical UTF-8 payload for Ed25519 off-chain creator signing
+ * Produces a deterministic canonical UTF-8 payload for Ed25519 off-chain voucher signing
  * and on-chain Ed25519SigVerify atomic verification.
  */
 export function serializeLazyMintVoucher(voucher: LazyMintVoucher): Uint8Array {
@@ -168,6 +170,8 @@ export function serializeLazyMintVoucher(voucher: LazyMintVoucher): Uint8Array {
     `supply_cap:${validated.supplyCap}`,
     `nonce:${validated.nonce}`,
     `expires_at:${validated.expiresAtUnix}`,
+    ...(validated.sha256 ? [`sha256:${validated.sha256}`] : []),
+    ...(validated.issuerRole ? [`issuer:${validated.issuerRole}`] : []),
   ].join('\n');
 
   return new TextEncoder().encode(canonical);

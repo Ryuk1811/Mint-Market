@@ -1,12 +1,18 @@
 import { useState } from 'react';
+import { useWallet } from '@solana/wallet-adapter-react';
 import {
   ArrowUpRightIcon,
+  CheckIcon,
+  CopyIcon,
   SignInIcon,
   SignOutIcon,
+  SyncIcon,
   ThreeBarsIcon,
   XIcon,
 } from '@primer/octicons-react';
 import type { NavTabId } from '../types/marketplace';
+import { formatSol, truncateAddress } from '../utils/marketplaceLogic';
+import { useSolanaSession } from './SolanaWalletProvider';
 
 interface TopNavBarProps {
   activeTab: NavTabId;
@@ -31,7 +37,19 @@ export function TopNavBar({
   userName,
   onAuthClick,
 }: TopNavBarProps) {
+  const { publicKey, connected, wallet, disconnect } = useWallet();
+  const { solBalance, setWalletModalOpen, refreshWalletData } = useSolanaSession();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const address = publicKey?.toBase58() ?? '';
+
+  const handleCopy = async () => {
+    if (!address) return;
+    await navigator.clipboard.writeText(address);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1600);
+  };
 
   const handleSelect = (id: NavTabId) => {
     onSelectTab(id);
@@ -39,8 +57,8 @@ export function TopNavBar({
   };
 
   return (
-    <header className="sticky top-4 z-40 px-4 sm:px-6 lg:px-8 pt-2">
-      <div className="mm-glass-nav max-w-[1340px] mx-auto rounded-2xl px-4 sm:px-6 py-2.5 flex items-center justify-between gap-4 sm:gap-8">
+    <header className="fixed top-0 left-0 right-0 z-50 px-4 sm:px-6 lg:px-8 pt-4 pb-2 bg-transparent pointer-events-none">
+      <div className="mm-glass-nav max-w-[1380px] mx-auto rounded-2xl px-4 sm:px-6 py-3 flex items-center justify-between gap-3 sm:gap-6 pointer-events-auto shadow-lg">
         {/* Zone 1 (Left): Logo + Brand Name */}
         <button
           type="button"
@@ -79,7 +97,7 @@ export function TopNavBar({
 
         {/* Zone 2 (Center): Single-line Navigation Tabs */}
         <nav
-          className="hidden lg:flex items-center justify-center gap-2 xl:gap-4"
+          className="hidden lg:flex items-center justify-center gap-1.5 xl:gap-3"
           aria-label="Primary Views"
           role="tablist"
         >
@@ -92,7 +110,7 @@ export function TopNavBar({
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => handleSelect(item.id)}
-                className={`relative px-3.5 py-2 rounded-xl font-heading text-[13px] font-medium whitespace-nowrap shrink-0 transition-all duration-200 cursor-pointer border ${
+                className={`relative px-3 py-2 rounded-xl font-heading text-[13px] font-medium whitespace-nowrap shrink-0 transition-all duration-200 cursor-pointer border ${
                   isActive
                     ? 'text-[#1F1916] border-[#FFF8EE]/75 shadow-sm'
                     : 'text-[#4B4039] hover:text-[#1F1916] border-transparent hover:bg-[#98E2C6]/25'
@@ -119,12 +137,61 @@ export function TopNavBar({
           })}
         </nav>
 
-        {/* Zone 3 (Extreme Right): Sign in / Sign out Rounded-Rectangle Action */}
-        <div className="flex items-center gap-2.5 shrink-0">
+        {/* Zone 3 (Extreme Right): Wallet Connection & Auth Actions */}
+        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          {/* Wallet Button */}
+          {connected && address ? (
+            <div className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#E8D8C3]/70 border border-[#FFF8EE]/65 font-heading text-xs text-[#1F1916]">
+              <span className="font-bold text-[#D81B80] tabular-nums">
+                {solBalance === null ? '-- SOL' : formatSol(solBalance, 3)}
+              </span>
+              <span className="text-[#6C5E54]" aria-hidden="true">&middot;</span>
+              <span className="font-medium truncate max-w-[90px]">
+                {wallet?.adapter.name ? `${wallet.adapter.name}: ` : ''}
+                {truncateAddress(address, 3, 3)}
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleCopy()}
+                aria-label="Copy wallet address"
+                className="p-1 hover:text-[#D81B80] cursor-pointer"
+              >
+                {copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+              </button>
+              <button
+                type="button"
+                onClick={() => void refreshWalletData()}
+                aria-label="Refresh balance"
+                className="p-1 hover:text-[#D81B80] cursor-pointer"
+              >
+                <SyncIcon size={12} />
+              </button>
+              <button
+                type="button"
+                onClick={() => void disconnect()}
+                aria-label="Disconnect wallet"
+                className="p-1 hover:text-[#D81B80] cursor-pointer text-[#D81B80]"
+              >
+                <XIcon size={12} />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setWalletModalOpen(true)}
+              data-testid="navbar-connect-wallet"
+              className="relative overflow-hidden px-3.5 py-2 rounded-xl bg-[#98E2C6]/65 hover:bg-[#98E2C6]/90 border border-[#FFF8EE]/70 font-heading text-xs font-semibold text-[#1F1916] cursor-pointer whitespace-nowrap shadow-xs transition-all"
+            >
+              <md-ripple></md-ripple>
+              Connect Wallet
+            </button>
+          )}
+
+          {/* Sign In / Out Button */}
           <button
             type="button"
             onClick={onAuthClick}
-            className="relative overflow-hidden inline-flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-xl font-heading text-xs sm:text-[13px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-transform duration-150 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D81B80]"
+            className="relative overflow-hidden inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-xl font-heading text-xs sm:text-[13px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-transform duration-150 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D81B80]"
             style={
               isSignedIn
                 ? {
@@ -137,22 +204,22 @@ export function TopNavBar({
                     background: '#1F1916',
                     color: '#FFF9FB',
                     border: '1px solid rgba(255, 248, 238, 0.25)',
-                    boxShadow: '0 8px 20px -6px rgba(31, 25, 22, 0.45)',
+                    boxShadow: '0 6px 16px -4px rgba(31, 25, 22, 0.35)',
                   }
             }
           >
             <md-ripple></md-ripple>
             {isSignedIn ? (
               <>
-                <span className="hidden sm:inline text-[#1F1916]">{userName}</span>
+                <span className="hidden md:inline text-[#1F1916]">{userName}</span>
                 <span className="text-[#D81B80]">Sign out</span>
-                <SignOutIcon size={14} />
+                <SignOutIcon size={13} />
               </>
             ) : (
               <>
                 <span>Sign in</span>
                 <span className="text-[#98E2C6]" aria-hidden="true">
-                  <ArrowUpRightIcon size={14} />
+                  <ArrowUpRightIcon size={13} />
                 </span>
               </>
             )}
@@ -160,12 +227,12 @@ export function TopNavBar({
 
           <button
             type="button"
-            className="lg:hidden inline-flex items-center justify-center w-10 h-10 rounded-xl border border-[#FFF8EE]/65 bg-[#E8D8C3]/65 text-[#1F1916] cursor-pointer"
+            className="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-xl border border-[#FFF8EE]/65 bg-[#E8D8C3]/65 text-[#1F1916] cursor-pointer"
             onClick={() => setMobileMenuOpen((prev) => !prev)}
             aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
             aria-expanded={mobileMenuOpen}
           >
-            {mobileMenuOpen ? <XIcon size={18} /> : <ThreeBarsIcon size={18} />}
+            {mobileMenuOpen ? <XIcon size={16} /> : <ThreeBarsIcon size={16} />}
           </button>
         </div>
       </div>
@@ -173,9 +240,36 @@ export function TopNavBar({
       {/* Mobile Navigation Drawer */}
       {mobileMenuOpen && (
         <nav
-          className="lg:hidden mt-2.5 max-w-[1340px] mx-auto mm-glass-card rounded-2xl p-3 flex flex-col gap-1.5"
+          className="lg:hidden mt-2 max-w-[1380px] mx-auto mm-glass-card rounded-2xl p-3 flex flex-col gap-1.5 shadow-xl pointer-events-auto"
           aria-label="Mobile Navigation"
         >
+          {connected && address ? (
+            <div className="px-3 py-2.5 rounded-xl bg-[#E8D8C3]/70 border border-[#FFF8EE]/70 flex items-center justify-between gap-2 font-heading text-xs">
+              <span className="font-bold text-[#D81B80]">
+                {solBalance === null ? '-- SOL' : formatSol(solBalance, 3)}
+              </span>
+              <span className="text-[#1F1916] truncate">{truncateAddress(address, 4, 4)}</span>
+              <button
+                type="button"
+                onClick={() => void disconnect()}
+                className="text-[#D81B80] font-semibold cursor-pointer"
+              >
+                Disconnect
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setWalletModalOpen(true);
+              }}
+              className="w-full px-4 py-2.5 rounded-xl bg-[#98E2C6]/70 text-[#1F1916] font-heading text-xs font-semibold text-center cursor-pointer"
+            >
+              Connect Solana Wallet
+            </button>
+          )}
+
           {NAV_ITEMS.map((item) => {
             const isActive = activeTab === item.id;
             return (

@@ -13,6 +13,12 @@ import {
   parseBinaryRasterDimensions,
 } from '../../src/lib/mediaBinary';
 import { putCompressedR2Object } from '../../src/lib/r2Storage';
+import {
+  checkFirestoreSha256Exists,
+  checkMarkersAvailableOnChain,
+  deriveDeterministicMarkerKeypair,
+  resolveServerRpcEndpoint,
+} from '../../src/lib/protocolSettlement';
 
 function sanitizeEdgeSvg(rawSvg: string): string {
   return rawSvg
@@ -119,6 +125,49 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
 
   const compressed = await compressPayloadForStorage(storedBytesInput, mimeType);
+
+  const projectId = env.FIREBASE_PROJECT_ID || 'mintmarket1';
+  const dup = await checkFirestoreSha256Exists(projectId, compressed.sha256);
+  if (dup.duplicate) {
+    return Response.json(
+      {
+        ok: false,
+        error:
+          dup.status === 'minted'
+            ? 'Duplicate 1-of-1 artwork rejected: this media has already been minted on-chain.'
+            : 'Duplicate 1-of-1 artwork rejected: this media is already active in Mint Market.',
+      },
+      { status: 409 }
+    );
+  }
+
+  const cosignerSecret = env.MARKETPLACE_COSIGNER_SECRET?.trim();
+  if (cosignerSecret) {
+    const markerKp = await deriveDeterministicMarkerKeypair(
+      cosignerSecret,
+      'artwork',
+      compressed.sha256
+    );
+    const rpcUrl = resolveServerRpcEndpoint(env);
+    try {
+      const markerCheck = await checkMarkersAvailableOnChain(rpcUrl, [
+        markerKp.publicKey.toBase58(),
+      ]);
+      if (!markerCheck.available) {
+        return Response.json(
+          {
+            ok: false,
+            error:
+              'Duplicate 1-of-1 artwork rejected: an on-chain Marker already exists for this media on Solana Mainnet-Beta.',
+          },
+          { status: 409 }
+        );
+      }
+    } catch {
+      // Non-fatal if fallback RPC rate-limits during upload; prepare/cosign enforces strictly
+    }
+  }
+
   const key = `media/${crypto.randomUUID()}.${ext}`;
 
   const putRes = await putCompressedR2Object({

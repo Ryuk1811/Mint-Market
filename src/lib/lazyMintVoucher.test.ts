@@ -1,7 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as ed25519 from '@noble/ed25519';
-import { Keypair, LAMPORTS_PER_SOL } from '@solana/web3.js';
+import { create, mplCore } from '@metaplex-foundation/mpl-core';
+import { signerIdentity } from '@metaplex-foundation/umi';
+import { createUmi } from '@metaplex-foundation/umi-bundle-defaults';
+import {
+  fromWeb3JsPublicKey,
+  toWeb3JsInstruction,
+} from '@metaplex-foundation/umi-web3js-adapters';
+import {
+  ComputeBudgetProgram,
+  Keypair,
+  LAMPORTS_PER_SOL,
+  PublicKey,
+  SystemProgram,
+  TransactionInstruction,
+  TransactionMessage,
+  VersionedTransaction,
+} from '@solana/web3.js';
 import bs58 from 'bs58';
 import {
   LazyMintVoucherSchema,
@@ -11,7 +27,24 @@ import {
   verifyWalletMessageSignature,
   type LazyMintVoucher,
 } from './lazyMintVoucher';
-import { computeAtomicPriceSplit, resolveMainnetRpcUrl } from './solanaConfig';
+import {
+  deriveDeterministicMarkerKeypair,
+  derivePlatformCosignerKeypair,
+  inspectAndAuditAtomicTransaction,
+  signPlatformLazyMintVoucher,
+} from './protocolSettlement';
+import {
+  DEFAULT_MARKETPLACE_FEE_BPS,
+  NATIVE_MARKER_RENT_LAMPORTS,
+  PLATFORM_TREASURY_ADDRESS,
+  SELF_MINT_TOTAL_LAMPORTS,
+  SOLANA_MEMO_PROGRAM_ID,
+  computeAtomicPriceSplit,
+  computeSelfMintFeeSplit,
+  resolveMainnetRpcUrl,
+} from './solanaConfig';
+
+const TEST_SECRET = 'test-mintmarket-protocol-cosigner-secret-2026';
 
 test('resolveMainnetRpcUrl rejects devnet/testnet and enforces mainnet HTTPS', () => {
   assert.equal(resolveMainnetRpcUrl(), 'https://api.mainnet-beta.solana.com');
@@ -23,14 +56,43 @@ test('resolveMainnetRpcUrl rejects devnet/testnet and enforces mainnet HTTPS', (
   assert.throws(() => resolveMainnetRpcUrl('https://api.testnet.solana.com'));
 });
 
-test('computeAtomicPriceSplit splits SOL price into exact integer lamports', () => {
-  const split = computeAtomicPriceSplit(2, 250, true);
+test('computeAtomicPriceSplit enforces canonical 8.1% (810 bps) split into exact integer lamports', () => {
+  assert.equal(PLATFORM_TREASURY_ADDRESS, '98iB5m7uiZgjnSaLSovHS4qyNpzrZdzgCdFLegTNZqWa');
+  assert.equal(DEFAULT_MARKETPLACE_FEE_BPS, 810);
+
+  const split = computeAtomicPriceSplit(2, DEFAULT_MARKETPLACE_FEE_BPS, true);
   assert.equal(split.totalLamports, 2 * LAMPORTS_PER_SOL);
-  assert.equal(split.marketplaceFeeLamports, Math.floor(2 * LAMPORTS_PER_SOL * 0.025));
+  assert.equal(split.marketplaceFeeLamports, Math.floor(2 * LAMPORTS_PER_SOL * 0.081));
+  assert.equal(split.creatorPayoutLamports, split.totalLamports - split.marketplaceFeeLamports);
   assert.equal(split.creatorPayoutLamports + split.marketplaceFeeLamports, split.totalLamports);
 });
 
-test('creator Ed25519 voucher enforces >=1 SOL, 1-of-1, 0% royalty, beneficiary binding & rejects tampering', async () => {
+test('computeSelfMintFeeSplit obeys exact 0.025 SOL atomic budget sum & rejects excessive overhead', () => {
+  const split = computeSelfMintFeeSplit({
+    solanaBaseFeeLamports: 15_000,
+    heliusPriorityFeeLamports: 22_500,
+    coreMintAndRentLamports: 4_350_000,
+    markerRentLamports: NATIVE_MARKER_RENT_LAMPORTS,
+  });
+
+  assert.equal(split.totalSelfMintLamports, SELF_MINT_TOTAL_LAMPORTS);
+  assert.equal(
+    split.totalOverheadLamports + split.netPlatformFeeLamports,
+    SELF_MINT_TOTAL_LAMPORTS
+  );
+  assert.ok(split.netPlatformFeeLamports > 15_000_000);
+
+  assert.throws(() =>
+    computeSelfMintFeeSplit({
+      solanaBaseFeeLamports: 50_000,
+      heliusPriorityFeeLamports: 5_000_000,
+      coreMintAndRentLamports: 21_000_000,
+      markerRentLamports: NATIVE_MARKER_RENT_LAMPORTS,
+    })
+  );
+});
+
+test('creator & platform Ed25519 vouchers enforce >=1 SOL, 1-of-1, 0% royalty, beneficiary binding & reject tampering', async () => {
   const creator = Keypair.generate();
   const beneficiary = Keypair.generate();
   const secretSeed = creator.secretKey.slice(0, 32);
@@ -44,7 +106,8 @@ test('creator Ed25519 voucher enforces >=1 SOL, 1-of-1, 0% royalty, beneficiary 
     beneficiary: beneficiary.publicKey.toBase58(),
     nftType: 'Art',
     craftedBy: 'Atelier Solis',
-    metadataUri: 'https://mintmarket.pages.dev/api/metadata?id=550e8400-e29b-41d4-a716-446655440000',
+    metadataUri:
+      'https://mintmarket.org/api/metadata?id=550e8400-e29b-41d4-a716-446655440000',
     name: 'Mint Prism 1-of-1',
     priceLamports: LAMPORTS_PER_SOL,
     royaltyBps: 0,
@@ -83,12 +146,236 @@ test('creator Ed25519 voucher enforces >=1 SOL, 1-of-1, 0% royalty, beneficiary 
   // Expired voucher fails check
   const expiredRes = await verifyCreatorVoucherSignature(voucher, sigBase58, 4_102_444_801);
   assert.equal(expiredRes.valid, false);
+
+  // Platform Auth-Only voucher seals deterministically without user wallet
+  const cosignerKp = await derivePlatformCosignerKeypair(TEST_SECRET);
+  const platformSealed = await signPlatformLazyMintVoucher(TEST_SECRET, {
+    version: 1,
+    network: 'mainnet-beta',
+    protocol: 'solana',
+    listingId: voucher.listingId,
+    beneficiary: beneficiary.publicKey.toBase58(),
+    nftType: 'Art',
+    craftedBy: 'Auth Studio',
+    metadataUri: voucher.metadataUri,
+    name: 'Auth Only 1-of-1',
+    priceLamports: 2 * LAMPORTS_PER_SOL,
+    royaltyBps: 0,
+    supplyCap: 1,
+    nonce: 'auth-nonce-9876543210',
+    expiresAtUnix: 4_102_444_800,
+    sha256: 'a'.repeat(64),
+  });
+  assert.equal(platformSealed.voucher.issuerRole, 'platform');
+  assert.equal(platformSealed.voucher.creator, cosignerKp.publicKey.toBase58());
+  const verifiedPlatform = await verifyCreatorVoucherSignature(
+    platformSealed.voucher,
+    platformSealed.creatorSignatureBase58,
+    1_700_000_000
+  );
+  assert.equal(verifiedPlatform.valid, true);
+});
+
+test('deriveDeterministicMarkerKeypair yields identical artwork lock across flows', async () => {
+  const sha = 'f4e3d2c1b0a9'.padEnd(64, '0');
+  const m1 = await deriveDeterministicMarkerKeypair(TEST_SECRET, 'artwork', sha);
+  const m2 = await deriveDeterministicMarkerKeypair(TEST_SECRET, 'artwork', sha.toUpperCase());
+  const l1 = await deriveDeterministicMarkerKeypair(
+    TEST_SECRET,
+    'listing',
+    '550e8400-e29b-41d4-a716-446655440000'
+  );
+  assert.equal(m1.publicKey.toBase58(), m2.publicKey.toBase58());
+  assert.notEqual(m1.publicKey.toBase58(), l1.publicKey.toBase58());
+});
+
+test('inspectAndAuditAtomicTransaction passes valid 8.1% market-buy & 0.025 SOL self-mint and blocks freeze/underpay/spoof', async () => {
+  const buyer = Keypair.generate();
+  const beneficiary = Keypair.generate();
+  const treasuryPubkey = new PublicKey(PLATFORM_TREASURY_ADDRESS);
+  const sha = 'b'.repeat(64);
+  const listingId = '550e8400-e29b-41d4-a716-446655440000';
+  const ipfsUri = 'https://mintmarket.org/ipfs/bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku';
+
+  const artMarker = await deriveDeterministicMarkerKeypair(TEST_SECRET, 'artwork', sha);
+  const listMarker = await deriveDeterministicMarkerKeypair(TEST_SECRET, 'listing', listingId);
+  const sealed = await signPlatformLazyMintVoucher(TEST_SECRET, {
+    version: 1,
+    network: 'mainnet-beta',
+    protocol: 'solana',
+    listingId,
+    beneficiary: beneficiary.publicKey.toBase58(),
+    nftType: 'Art',
+    craftedBy: 'Studio Zero',
+    metadataUri: `https://mintmarket.org/api/metadata?id=${listingId}`,
+    name: 'Audit Edition 1',
+    priceLamports: 2 * LAMPORTS_PER_SOL,
+    royaltyBps: 0,
+    supplyCap: 1,
+    nonce: 'audit-nonce-123456',
+    expiresAtUnix: 4_102_444_800,
+    sha256: sha,
+  });
+
+  const split = computeAtomicPriceSplit(2, 810, true);
+  const toUmiSigner = (kp: Keypair) => ({
+    publicKey: fromWeb3JsPublicKey(kp.publicKey),
+    signMessage: async () => new Uint8Array(64),
+    signTransaction: async <T,>(t: T) => t,
+    signAllTransactions: async <T,>(ts: T[]) => ts,
+  });
+  const umi = createUmi('https://api.mainnet-beta.solana.com')
+    .use(mplCore())
+    .use(signerIdentity(toUmiSigner(buyer)));
+
+  const buildMarketTx = (opts?: { tamperTreasuryLamports?: number; injectFreeze?: boolean }) => {
+    const assetKp = Keypair.generate();
+    const coreBuilder = create(umi, {
+      asset: toUmiSigner(assetKp),
+      owner: fromWeb3JsPublicKey(buyer.publicKey),
+      name: 'Audit Edition 1',
+      uri: ipfsUri,
+      plugins: opts?.injectFreeze
+        ? [{ type: 'FreezeDelegate', frozen: true }]
+        : [{ type: 'ImmutableMetadata' }],
+    });
+
+    const msg = new TransactionMessage({
+      payerKey: buyer.publicKey,
+      recentBlockhash: Keypair.generate().publicKey.toBase58(),
+      instructions: [
+        ComputeBudgetProgram.setComputeUnitLimit({ units: 200_000 }),
+        SystemProgram.transfer({
+          fromPubkey: buyer.publicKey,
+          toPubkey: beneficiary.publicKey,
+          lamports: split.creatorPayoutLamports,
+        }),
+        SystemProgram.transfer({
+          fromPubkey: buyer.publicKey,
+          toPubkey: treasuryPubkey,
+          lamports: opts?.tamperTreasuryLamports ?? split.marketplaceFeeLamports,
+        }),
+        SystemProgram.createAccount({
+          fromPubkey: buyer.publicKey,
+          newAccountPubkey: artMarker.publicKey,
+          lamports: NATIVE_MARKER_RENT_LAMPORTS,
+          space: 0,
+          programId: SOLANA_MEMO_PROGRAM_ID,
+        }),
+        ...coreBuilder.getInstructions().map(toWeb3JsInstruction),
+        new TransactionInstruction({
+          programId: SOLANA_MEMO_PROGRAM_ID,
+          keys: [{ pubkey: buyer.publicKey, isSigner: true, isWritable: false }],
+          data: Buffer.from('MINTMARKET_ORIGIN_V1|test', 'utf8'),
+        }),
+      ],
+    }).compileToV0Message();
+
+    const raw = new VersionedTransaction(msg).serialize();
+    assert.ok(raw.length <= 1232, `Tx exceeded Solana 1232 MTU: ${raw.length}`);
+    return raw;
+  };
+
+  // Valid atomic 8.1% market-buy passes audit
+  const okAudit = await inspectAndAuditAtomicTransaction({
+    mode: 'market-buy',
+    txBytes: buildMarketTx(),
+    expectedBuyerPubkey: buyer.publicKey.toBase58(),
+    expectedMetadataUri: ipfsUri,
+    expectedMarkerPubkeys: [artMarker.publicKey.toBase58()],
+    voucher: sealed.voucher,
+    creatorSignatureBase58: sealed.creatorSignatureBase58,
+  });
+  assert.equal(okAudit.valid, true, okAudit.reason);
+  assert.equal(okAudit.treasuryLamports, split.marketplaceFeeLamports);
+
+  // Underpaid Treasury rejected
+  const underpayAudit = await inspectAndAuditAtomicTransaction({
+    mode: 'market-buy',
+    txBytes: buildMarketTx({ tamperTreasuryLamports: split.marketplaceFeeLamports - 10_000 }),
+    expectedBuyerPubkey: buyer.publicKey.toBase58(),
+    expectedMetadataUri: ipfsUri,
+    expectedMarkerPubkeys: [artMarker.publicKey.toBase58()],
+    voucher: sealed.voucher,
+    creatorSignatureBase58: sealed.creatorSignatureBase58,
+  });
+  assert.equal(underpayAudit.valid, false);
+
+  // Frozen asset rejected
+  const freezeAudit = await inspectAndAuditAtomicTransaction({
+    mode: 'market-buy',
+    txBytes: buildMarketTx({ injectFreeze: true }),
+    expectedBuyerPubkey: buyer.publicKey.toBase58(),
+    expectedMetadataUri: ipfsUri,
+    expectedMarkerPubkeys: [artMarker.publicKey.toBase58()],
+    voucher: sealed.voucher,
+    creatorSignatureBase58: sealed.creatorSignatureBase58,
+  });
+  assert.equal(freezeAudit.valid, false);
+
+  // Valid 0.025 SOL self-mint passes & rejects spoofed > 0.015 SOL overhead
+  const selfSplit = computeSelfMintFeeSplit();
+  const selfAsset = Keypair.generate();
+  const selfCore = create(umi, {
+    asset: toUmiSigner(selfAsset),
+    owner: fromWeb3JsPublicKey(buyer.publicKey),
+    name: 'Self Mint Audit',
+    uri: ipfsUri,
+    plugins: [{ type: 'ImmutableMetadata' }],
+  });
+
+  const selfMsg = new TransactionMessage({
+    payerKey: buyer.publicKey,
+    recentBlockhash: Keypair.generate().publicKey.toBase58(),
+    instructions: [
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 160_000 }),
+      SystemProgram.transfer({
+        fromPubkey: buyer.publicKey,
+        toPubkey: treasuryPubkey,
+        lamports: selfSplit.netPlatformFeeLamports,
+      }),
+      SystemProgram.createAccount({
+        fromPubkey: buyer.publicKey,
+        newAccountPubkey: artMarker.publicKey,
+        lamports: NATIVE_MARKER_RENT_LAMPORTS,
+        space: 0,
+        programId: SOLANA_MEMO_PROGRAM_ID,
+      }),
+      ...selfCore.getInstructions().map(toWeb3JsInstruction),
+      new TransactionInstruction({
+        programId: SOLANA_MEMO_PROGRAM_ID,
+        keys: [{ pubkey: buyer.publicKey, isSigner: true, isWritable: false }],
+        data: Buffer.from('MINTMARKET_ORIGIN_V1|self', 'utf8'),
+      }),
+    ],
+  }).compileToV0Message();
+  const selfBytes = new VersionedTransaction(selfMsg).serialize();
+
+  const okSelfAudit = await inspectAndAuditAtomicTransaction({
+    mode: 'self-mint',
+    txBytes: selfBytes,
+    expectedCreatorPubkey: buyer.publicKey.toBase58(),
+    expectedMetadataUri: ipfsUri,
+    expectedMarkerPubkeys: [artMarker.publicKey.toBase58()],
+    expectedOverheadLamports: selfSplit.totalOverheadLamports,
+  });
+  assert.equal(okSelfAudit.valid, true, okSelfAudit.reason);
+
+  const spoofSelfAudit = await inspectAndAuditAtomicTransaction({
+    mode: 'self-mint',
+    txBytes: selfBytes,
+    expectedCreatorPubkey: buyer.publicKey.toBase58(),
+    expectedMetadataUri: ipfsUri,
+    expectedMarkerPubkeys: [artMarker.publicKey.toBase58()],
+    expectedOverheadLamports: 19_000_000,
+  });
+  assert.equal(spoofSelfAudit.valid, false);
 });
 
 test('SIWS domain-bound statement verifies against wallet Ed25519 signature', async () => {
   const wallet = Keypair.generate();
   const statement = buildSiwsStatement({
-    domain: 'mintmarket.pages.dev',
+    domain: 'mintmarket.org',
     address: wallet.publicKey.toBase58(),
     nonce: 'siws-nonce-987654321',
   });

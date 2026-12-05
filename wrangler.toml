@@ -8,7 +8,8 @@ APP_NAME = "Mint Market"
 R2_BUCKET_NAME = "mintmarket"
 FIREBASE_PROJECT_ID = "mintmarket1"
 SOLANA_NETWORK = "mainnet-beta"
-MARKETPLACE_FEE_BPS = "250"
+MARKETPLACE_FEE_BPS = "810"
+MARKETPLACE_TREASURY_ADDRESS = "98iB5m7uiZgjnSaLSovHS4qyNpzrZdzgCdFLegTNZqWa"
 
 # Native R2 bucket binding for Cloudflare Pages Functions (bucket: mintmarket):
 # [[r2_buckets]]
