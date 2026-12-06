@@ -40,9 +40,6 @@ import { NFT_TYPES, getNftTypeMeta } from '../lib/nftTypes';
 import {
   MIN_LISTING_PRICE_SOL,
   SELF_MINT_TOTAL_SOL,
-  computeAtomicPriceSplit,
-  computeSelfMintFeeSplit,
-  getClientMarketplaceFeeBps,
   isValidSolanaAddress,
 } from '../lib/solanaConfig';
 import type {
@@ -133,20 +130,6 @@ export function MintMachineView({
     () => validateListingPriceInput(priceInput, MIN_LISTING_PRICE_SOL),
     [priceInput]
   );
-
-  const safePriceSol =
-    priceValidation.valid && typeof priceValidation.numericValue === 'number'
-      ? priceValidation.numericValue
-      : Number.isFinite(config.priceSol) && config.priceSol >= MIN_LISTING_PRICE_SOL
-        ? config.priceSol
-        : MIN_LISTING_PRICE_SOL;
-
-  const feeBps = getClientMarketplaceFeeBps();
-  const payoutSplit = useMemo(
-    () => computeAtomicPriceSplit(safePriceSol, feeBps, true),
-    [safePriceSol, feeBps]
-  );
-  const selfMintSplit = useMemo(() => computeSelfMintFeeSplit(), []);
 
   const beneficiaryTrimmed = config.beneficiaryAddress.trim();
   const beneficiaryValid = useMemo(
@@ -602,8 +585,11 @@ export function MintMachineView({
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Stage: Artwork Upload & Live Canvas Preview */}
-        <div className="lg:col-span-7 flex flex-col gap-5">
+        {/* Left Stage: Artwork Upload & Live Canvas Preview (tidally locked on desktop scroll) */}
+        <div
+          data-testid="mint-machine-artwork-stage"
+          className="lg:col-span-7 lg:sticky lg:top-28 lg:self-start flex flex-col gap-5"
+        >
           <div className="mm-glass-card rounded-2xl p-5 sm:p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
@@ -707,72 +693,6 @@ export function MintMachineView({
                 </p>
               )}
             </div>
-
-            {config.publishMode === 'mintmarket-listing' ? (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="mm-glass-mint rounded-xl p-3.5">
-                  <div className="font-heading text-[11px] text-[#4B4039] mb-1">
-                    Listing Price
-                  </div>
-                  <div
-                    data-testid="mint-unit-price"
-                    className="font-heading text-lg font-bold text-[#D81B80] tabular-nums"
-                  >
-                    {formatSol(safePriceSol, 2)}
-                  </div>
-                </div>
-
-                <div className="mm-glass-well rounded-xl p-3.5">
-                  <div className="font-heading text-[11px] text-[#4B4039] mb-1">
-                    Creator Proceeds (91.9%)
-                  </div>
-                  <div className="font-heading text-lg font-bold text-[#1F1916] tabular-nums">
-                    {formatSol(payoutSplit.creatorPayoutLamports / 1_000_000_000, 3)}
-                  </div>
-                </div>
-
-                <div className="mm-glass-well rounded-xl p-3.5">
-                  <div className="font-heading text-[11px] text-[#4B4039] mb-1">
-                    Platform Fee (8.1%)
-                  </div>
-                  <div className="font-heading text-lg font-bold text-[#1F1916] tabular-nums">
-                    {formatSol(payoutSplit.marketplaceFeeLamports / 1_000_000_000, 4)}
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="mm-glass-mint rounded-xl p-3.5">
-                  <div className="font-heading text-[11px] text-[#4B4039] mb-1">
-                    Minting Total
-                  </div>
-                  <div
-                    data-testid="mint-unit-price"
-                    className="font-heading text-lg font-bold text-[#D81B80] tabular-nums"
-                  >
-                    {SELF_MINT_TOTAL_SOL.toFixed(3)} SOL
-                  </div>
-                </div>
-
-                <div className="mm-glass-well rounded-xl p-3.5">
-                  <div className="font-heading text-[11px] text-[#4B4039] mb-1">
-                    Est. Network &amp; Minting
-                  </div>
-                  <div className="font-heading text-lg font-bold text-[#1F1916] tabular-nums">
-                    ~{formatSol(selfMintSplit.totalOverheadLamports / 1_000_000_000, 4)}
-                  </div>
-                </div>
-
-                <div className="mm-glass-well rounded-xl p-3.5">
-                  <div className="font-heading text-[11px] text-[#4B4039] mb-1">
-                    Platform Fee
-                  </div>
-                  <div className="font-heading text-lg font-bold text-[#1F1916] tabular-nums">
-                    ~{formatSol(selfMintSplit.netPlatformFeeLamports / 1_000_000_000, 4)}
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
         </div>
 
@@ -1306,10 +1226,10 @@ export function MintMachineView({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onNavigate('dashboard')}
+                    onClick={() => onNavigate('portfolio')}
                     className="text-[#1F1916] font-semibold hover:underline cursor-pointer"
                   >
-                    Open Dashboard &rarr;
+                    Open Portfolio &rarr;
                   </button>
                 </div>
               </div>

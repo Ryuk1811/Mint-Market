@@ -1,6 +1,6 @@
 import type { LazyMintMetadata, LazyMintVoucher } from '../lib/lazyMintVoucher';
 
-export type NavTabId = 'home' | 'docs' | 'mint-market' | 'mint-machine' | 'dashboard';
+export type NavTabId = 'home' | 'docs' | 'mint-market' | 'mint-machine' | 'portfolio';
 
 export type NftType =
   | 'Art'

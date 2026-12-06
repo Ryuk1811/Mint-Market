@@ -18,7 +18,7 @@ import { HomeView } from './components/HomeView';
 import { DocsView } from './components/DocsView';
 import { MintMarketView } from './components/MintMarketView';
 import { MintMachineView } from './components/MintMachineView';
-import { DashboardView } from './components/DashboardView';
+import { PortfolioView } from './components/PortfolioView';
 import { QuickLookDialog } from './components/QuickLookDialog';
 import { SignInDialog } from './components/SignInDialog';
 import {
@@ -34,7 +34,7 @@ import type {
   MintStudioConfig,
   NavTabId,
 } from './types/marketplace';
-import { formatSol } from './utils/marketplaceLogic';
+import { formatSol, isUserMarketListing } from './utils/marketplaceLogic';
 
 const DEFAULT_STUDIO_CONFIG: MintStudioConfig = {
   name: '',
@@ -123,11 +123,7 @@ function MarketplaceShell() {
   const ownedIds = useMemo(() => new Set(holdings.map((h) => h.id)), [holdings]);
   const creatorListings = useMemo(() => {
     if (!currentUser) return [];
-    return editions.filter(
-      (item) =>
-        item.creatorUid === currentUser.uid &&
-        (item.listingMode === 'lazy-voucher' || Boolean(item.voucher) || Boolean(item.storageBucket))
-    );
+    return editions.filter((item) => isUserMarketListing(item, currentUser.uid));
   }, [editions, currentUser]);
 
   // Auto-resume queued purchase intent once user finishes connecting their Solana wallet
@@ -389,15 +385,12 @@ function MarketplaceShell() {
                 />
               )}
 
-              {activeTab === 'dashboard' && (
-                <DashboardView
-                  holdings={holdings}
-                  activity={activity}
+              {activeTab === 'portfolio' && (
+                <PortfolioView
                   currentUser={currentUser}
                   creatorListings={creatorListings}
                   onInspectEdition={setQuickLookEdition}
                   onNavigate={setActiveTab}
-                  onAtomicEvent={handleAtomicEvent}
                   onCancelListing={handleCancelListing}
                   onRequireSignIn={() => setSignInModalOpen(true)}
                 />

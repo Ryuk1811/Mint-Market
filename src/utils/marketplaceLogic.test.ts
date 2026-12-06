@@ -1,15 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  computeDashboardMetrics,
   computeFinestScore,
+  computePortfolioCounts,
   filterAndSortListings,
+  filterPortfolioListings,
+  isUserMarketListing,
   parseMarkdownDocument,
   resolveEditionActionState,
   resolveMintMachineActionState,
   tokenizeInlineMarkdown,
 } from './marketplaceLogic';
-import { INITIAL_ACTIVITY, INITIAL_EDITIONS, INITIAL_HOLDINGS } from '../data/marketplaceData';
+import { INITIAL_EDITIONS } from '../data/marketplaceData';
 import { detectDangerousSvgPatterns, parseBinaryRasterDimensions } from '../lib/mediaValidation';
 import { formatAppError, validateListingPriceInput } from '../lib/errorCodes';
 import type { MarketplaceEdition } from '../types/marketplace';
@@ -93,12 +95,78 @@ test('filterAndSortListings defaults to Finest Items First and enforces >=1.0 SO
   assert.ok(asc[0].priceSol <= asc[asc.length - 1].priceSol);
 });
 
-test('computeDashboardMetrics aggregates SOL valuation, unique NFT types, and curation score', () => {
-  const summary = computeDashboardMetrics(INITIAL_HOLDINGS, INITIAL_ACTIVITY);
-  assert.equal(summary.editionsHeld, 3);
-  assert.equal(summary.portfolioValueSol, Number((1.45 + 1.05 + 1.85).toFixed(3)));
-  assert.equal(summary.uniqueTypesCount, 3);
-  assert.equal(summary.recentVolumeSol, Number((1.45 + 1.05 + 1.85).toFixed(3)));
+test('isUserMarketListing excludes self-mints and other creators while keeping user market listings across states', () => {
+  const uid = 'creator-uid-1';
+  const listedWork: MarketplaceEdition = {
+    ...INITIAL_EDITIONS[0],
+    id: 'list-1',
+    code: 'MM-101',
+    creatorUid: uid,
+    listingMode: 'lazy-voucher',
+    status: 'listed',
+    storageBucket: 'mintmarket',
+  };
+  const soldWork: MarketplaceEdition = {
+    ...INITIAL_EDITIONS[1],
+    id: 'list-2',
+    code: 'MM-102',
+    creatorUid: uid,
+    listingMode: 'on-chain',
+    status: 'minted',
+    storageBucket: 'mintmarket',
+    mintTxSignature: 'tx123',
+  };
+  const cancelledWork: MarketplaceEdition = {
+    ...INITIAL_EDITIONS[2],
+    id: 'list-3',
+    code: 'MM-103',
+    creatorUid: uid,
+    listingMode: 'lazy-voucher',
+    status: 'cancelled',
+  };
+  const selfMintedWork: MarketplaceEdition = {
+    ...INITIAL_EDITIONS[3],
+    id: 'self-1',
+    code: 'MM-104',
+    creatorUid: uid,
+    listingMode: 'on-chain',
+    status: 'minted',
+    storageBucket: 'mintmarket',
+    selfMintOverheadLamports: 19_700_000,
+  };
+  const otherUsersWork: MarketplaceEdition = {
+    ...listedWork,
+    id: 'other-1',
+    creatorUid: 'someone-else',
+  };
+
+  assert.equal(isUserMarketListing(listedWork, uid), true);
+  assert.equal(isUserMarketListing(soldWork, uid), true);
+  assert.equal(isUserMarketListing(cancelledWork, uid), true);
+  assert.equal(isUserMarketListing(selfMintedWork, uid), false);
+  assert.equal(isUserMarketListing(otherUsersWork, uid), false);
+  assert.equal(isUserMarketListing(listedWork, null), false);
+
+  const userPortfolio = [listedWork, soldWork, cancelledWork];
+  assert.deepEqual(computePortfolioCounts(userPortfolio), {
+    all: 3,
+    listed: 1,
+    sold: 1,
+    cancelled: 1,
+  });
+
+  assert.deepEqual(
+    filterPortfolioListings(userPortfolio, { statusFilter: 'listed', query: '' }).map((i) => i.code),
+    ['MM-101']
+  );
+  assert.deepEqual(
+    filterPortfolioListings(userPortfolio, { statusFilter: 'sold', query: '' }).map((i) => i.code),
+    ['MM-102']
+  );
+  assert.deepEqual(
+    filterPortfolioListings(userPortfolio, { statusFilter: 'all', query: 'mm-103' }).map((i) => i.code),
+    ['MM-103']
+  );
 });
 
 test('media validation catches dangerous SVG vectors and extracts PNG IHDR dimensions', () => {

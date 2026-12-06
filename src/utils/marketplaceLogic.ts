@@ -347,38 +347,84 @@ export function filterAndSortListings(
   return sorted;
 }
 
-export interface DashboardSummary {
-  portfolioValueSol: number;
-  editionsHeld: number;
-  uniqueTypesCount: number;
-  avgCuratorScore: number;
-  recentVolumeSol: number;
+export type PortfolioStatusFilter = 'all' | 'listed' | 'sold' | 'cancelled';
+
+export interface PortfolioStatusCounts {
+  all: number;
+  listed: number;
+  sold: number;
+  cancelled: number;
 }
 
-export function computeDashboardMetrics(
-  holdings: readonly MarketplaceEdition[],
-  activity: readonly ActivityEntry[]
-): DashboardSummary {
-  const portfolioValueSol = Number(
-    holdings.reduce((sum, item) => sum + item.priceSol, 0).toFixed(3)
+export function isUserMarketListing(
+  edition: MarketplaceEdition,
+  creatorUid: string | null | undefined
+): boolean {
+  if (!creatorUid || edition.creatorUid !== creatorUid) {
+    return false;
+  }
+  if (edition.selfMintOverheadLamports !== undefined && edition.selfMintOverheadLamports > 0) {
+    return false;
+  }
+  return (
+    edition.listingMode === 'lazy-voucher' ||
+    Boolean(edition.voucher) ||
+    Boolean(edition.storageBucket) ||
+    Boolean(edition.metadataObjectKey)
   );
-  const editionsHeld = holdings.length;
-  const uniqueTypesCount = new Set(holdings.map((h) => h.nftType)).size;
-  const avgCuratorScore =
-    editionsHeld > 0
-      ? Math.round(holdings.reduce((sum, item) => sum + item.curatorScore, 0) / editionsHeld)
-      : 0;
-  const recentVolumeSol = Number(
-    activity.reduce((sum, entry) => sum + entry.amountSol, 0).toFixed(3)
-  );
+}
+
+export function computePortfolioCounts(
+  listings: readonly MarketplaceEdition[]
+): PortfolioStatusCounts {
+  let listed = 0;
+  let sold = 0;
+  let cancelled = 0;
+
+  for (const item of listings) {
+    if (item.status === 'minted') {
+      sold += 1;
+    } else if (item.status === 'cancelled') {
+      cancelled += 1;
+    } else {
+      listed += 1;
+    }
+  }
 
   return {
-    portfolioValueSol,
-    editionsHeld,
-    uniqueTypesCount,
-    avgCuratorScore,
-    recentVolumeSol,
+    all: listings.length,
+    listed,
+    sold,
+    cancelled,
   };
+}
+
+export function filterPortfolioListings(
+  listings: readonly MarketplaceEdition[],
+  options: { statusFilter: PortfolioStatusFilter; query: string }
+): MarketplaceEdition[] {
+  const q = options.query.trim().toLowerCase();
+
+  return listings
+    .filter((item) => {
+      if (options.statusFilter === 'listed') {
+        if (item.status !== 'listed' && item.status !== 'settling') return false;
+      } else if (options.statusFilter === 'sold') {
+        if (item.status !== 'minted') return false;
+      } else if (options.statusFilter === 'cancelled') {
+        if (item.status !== 'cancelled') return false;
+      }
+
+      if (!q) return true;
+      return (
+        item.title.toLowerCase().includes(q) ||
+        item.code.toLowerCase().includes(q) ||
+        item.nftType.toLowerCase().includes(q) ||
+        item.beneficiaryAddress.toLowerCase().includes(q)
+      );
+    })
+    .slice()
+    .sort((a, b) => Date.parse(b.publishedAtIso) - Date.parse(a.publishedAtIso));
 }
 
 export interface ParsedDocBlock {

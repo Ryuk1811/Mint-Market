@@ -28,7 +28,7 @@ const NAV_ITEMS: Array<{ id: NavTabId; label: string }> = [
   { id: 'docs', label: 'Docs' },
   { id: 'mint-market', label: 'Mint Market' },
   { id: 'mint-machine', label: 'Mint Machine' },
-  { id: 'dashboard', label: 'Dashboard' },
+  { id: 'portfolio', label: 'Portfolio' },
 ];
 
 export function TopNavBar({
@@ -126,13 +126,16 @@ export function TopNavBar({
                 }
               >
                 <md-ripple></md-ripple>
-                <span>{item.label}</span>
-                {isActive && (
-                  <span
-                    className="absolute bottom-1 left-1/2 -translate-x-1/2 w-5 h-[2px] rounded-xs bg-[#D81B80]"
-                    aria-hidden="true"
-                  />
-                )}
+                <span className="relative inline-block">
+                  <span>{item.label}</span>
+                  {isActive && (
+                    <span
+                      data-testid={`nav-underline-${item.id}`}
+                      className="absolute left-0 right-0 -bottom-1 h-[2px] rounded-xs bg-[#D81B80] transition-all duration-200"
+                      aria-hidden="true"
+                    />
+                  )}
+                </span>
               </button>
             );
           })}
@@ -181,7 +184,7 @@ export function TopNavBar({
               type="button"
               onClick={() => setWalletModalOpen(true)}
               data-testid="navbar-connect-wallet"
-              className="relative overflow-hidden inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#98E2C6]/65 hover:bg-[#98E2C6]/90 border border-[#FFF8EE]/70 font-heading text-xs font-semibold text-[#1F1916] cursor-pointer whitespace-nowrap shadow-xs transition-all"
+              className="hidden sm:inline-flex relative overflow-hidden items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#98E2C6]/65 hover:bg-[#98E2C6]/90 border border-[#FFF8EE]/70 font-heading text-xs font-semibold text-[#1F1916] cursor-pointer whitespace-nowrap shadow-xs transition-all"
             >
               <md-ripple></md-ripple>
               <Wallet size={13} />
