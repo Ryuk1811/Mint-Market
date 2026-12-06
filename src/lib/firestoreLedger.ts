@@ -120,10 +120,10 @@ export async function publishAuthOnlyListingToBackend(
   const user = auth.currentUser;
   const idToken = await getFirebaseIdToken();
   if (!user || !idToken) {
-    throw new Error('MM-AUTH-401 · Sign in before publishing a listing.');
+    throw new Error('Sign in before publishing a listing.');
   }
   if (!edition.metadataPayload || !edition.metadataUri) {
-    throw new Error('MM-FRM-006 · Artwork details are incomplete.');
+    throw new Error('Artwork details are incomplete.');
   }
 
   const resp = await fetch('/api/listings', {
@@ -166,7 +166,7 @@ export async function publishAuthOnlyListingToBackend(
   };
 
   if (!resp.ok || !payload.ok || !payload.voucher || !payload.creatorSignatureBase58) {
-    throw new Error(payload.error || 'MM-LST-500 · Could not publish this listing.');
+    throw new Error(payload.error || 'Could not publish this listing.');
   }
 
   const sealedEdition: MarketplaceEdition = {
@@ -239,7 +239,7 @@ export async function persistLazyListing(
       storageState?: 'active_r2';
     };
     if (!resp.ok) {
-      throw new Error(resJson.error || 'MM-LST-500 · Could not save listing.');
+      throw new Error(resJson.error || 'Could not save listing.');
     }
     nextEdition = {
       ...nextEdition,
@@ -297,16 +297,16 @@ export async function acquireListingSettlementLock(
       const data = snap.data() as Record<string, unknown>;
       const status = String(data.status ?? 'listed');
       if (status === 'minted') {
-        throw new Error('MM-LST-409 · This 1-of-1 artwork has already been sold.');
+        throw new Error('This 1-of-1 artwork has already been sold.');
       }
       if (status === 'cancelled') {
-        throw new Error('MM-LST-410 · This listing was cancelled by its creator.');
+        throw new Error('This listing was cancelled by its creator.');
       }
       if (status === 'settling') {
         const settlingAtMs =
           typeof data.settlingAtMs === 'number' ? data.settlingAtMs : Date.now();
         if (Date.now() - settlingAtMs < 90_000 && data.settlingBy !== buyerPubkey) {
-          throw new Error('MM-LST-409 · Another collector is currently checking out this piece. Try again shortly.');
+          throw new Error('Another collector is currently checking out this piece. Try again shortly.');
         }
       }
 
@@ -458,7 +458,7 @@ export async function cancelAndPurgeListing(
 }> {
   const idToken = await getFirebaseIdToken();
   if (!idToken && !walletProof) {
-    throw new Error('MM-AUTH-401 · Sign in to cancel this listing.');
+    throw new Error('Sign in to cancel this listing.');
   }
 
   const resp = await fetch('/api/listings', {
@@ -489,7 +489,7 @@ export async function cancelAndPurgeListing(
   };
 
   if (!resp.ok || !data.ok) {
-    throw new Error(data.error || 'MM-LST-500 · Could not cancel this listing.');
+    throw new Error(data.error || 'Could not cancel this listing.');
   }
 
   const purgedAtIso = data.purgedAtIso ?? new Date().toISOString();

@@ -5,11 +5,14 @@ import {
   computeFinestScore,
   filterAndSortListings,
   parseMarkdownDocument,
+  resolveEditionActionState,
+  resolveMintMachineActionState,
   tokenizeInlineMarkdown,
 } from './marketplaceLogic';
 import { INITIAL_ACTIVITY, INITIAL_EDITIONS, INITIAL_HOLDINGS } from '../data/marketplaceData';
 import { detectDangerousSvgPatterns, parseBinaryRasterDimensions } from '../lib/mediaValidation';
 import { formatAppError, validateListingPriceInput } from '../lib/errorCodes';
+import type { MarketplaceEdition } from '../types/marketplace';
 
 test('filterAndSortListings filters by single Type, multi-Type combinations, date, and >=1 SOL bounds', () => {
   const refNow = Date.parse('2026-12-04T12:00:00Z');
@@ -168,10 +171,11 @@ test('validateListingPriceInput rejects every invalid format and accepts valid S
   assert.equal(validNineDecimals.numericValue, 1.123456789);
 });
 
-test('formatAppError assigns clean MM-* error codes and strips infrastructure jargon', () => {
+test('formatAppError formats clean plain-English messages without MM-* code prefixes and strips infrastructure jargon', () => {
   const rejected = formatAppError(new Error('User rejected the request.'));
   assert.equal(rejected.code, 'MM-WAL-400');
-  assert.equal(rejected.display, 'MM-WAL-400 · Wallet approval was declined.');
+  assert.equal(rejected.display, 'Wallet approval was declined.');
+  assert.ok(!rejected.display.includes('MM-'));
 
   const duplicate = formatAppError(
     new Error('On-chain Marker (Abc123) already claimed on Mainnet-Beta.')
@@ -190,5 +194,147 @@ test('formatAppError assigns clean MM-* error codes and strips infrastructure ja
   const rpcErr = formatAppError(new Error('Helius/Mainnet Marker verification RPC error (500).'));
   assert.equal(rpcErr.code, 'MM-NET-503');
   assert.ok(!rpcErr.display.includes('Helius'));
+});
+
+test('resolveEditionActionState accurately handles disconnected, creator, low-balance, owned, sold, and collectable states', () => {
+  const baseLive: MarketplaceEdition = {
+    ...INITIAL_EDITIONS[0],
+    beneficiaryAddress: 'CreatorPubkey11111111111111111111111111111111',
+    creatorSignatureBase58: 'sig123',
+    voucher: {
+      version: 1,
+      network: 'mainnet-beta',
+      protocol: 'solana',
+      listingId: '11111111-1111-4111-8111-111111111111',
+      creator: 'CreatorPubkey11111111111111111111111111111111',
+      beneficiary: 'CreatorPubkey11111111111111111111111111111111',
+      nftType: INITIAL_EDITIONS[0].nftType,
+      craftedBy: INITIAL_EDITIONS[0].craftedBy,
+      metadataUri: 'https://mintmarket.org/api/metadata?id=ed-01',
+      name: INITIAL_EDITIONS[0].title,
+      priceLamports: 1_450_000_000,
+      royaltyBps: 0,
+      supplyCap: 1,
+      nonce: 'nonce1234567890',
+      expiresAtUnix: 1900000000,
+      sha256: 'abc',
+    },
+  };
+
+  // Disconnected user on buyable listing -> Connect & Collect
+  const disconnectedState = resolveEditionActionState(baseLive, {
+    isOwned: false,
+    connected: false,
+    walletAddress: null,
+    solBalance: null,
+  });
+  assert.equal(disconnectedState.kind, 'connect_to_collect');
+  assert.equal(disconnectedState.ctaLabel, 'Connect & Collect');
+  assert.equal(disconnectedState.canCollect, true);
+  assert.ok(disconnectedState.helperMessage?.includes('MM-001'));
+
+  // Connected creator viewing own listing -> Your Listing
+  const creatorState = resolveEditionActionState(baseLive, {
+    isOwned: false,
+    connected: true,
+    walletAddress: 'CreatorPubkey11111111111111111111111111111111',
+    solBalance: 5.0,
+  });
+  assert.equal(creatorState.kind, 'creator');
+  assert.equal(creatorState.ctaLabel, 'Your Listing');
+  assert.equal(creatorState.canCollect, false);
+
+  // Connected buyer with insufficient balance -> Collect + low balance warning
+  const lowBalanceState = resolveEditionActionState(baseLive, {
+    isOwned: false,
+    connected: true,
+    walletAddress: 'BuyerPubkey111111111111111111111111111111111',
+    solBalance: 0.4,
+  });
+  assert.equal(lowBalanceState.kind, 'collect');
+  assert.equal(lowBalanceState.isLowBalance, true);
+  assert.ok(lowBalanceState.helperMessage?.includes('0.4000 SOL'));
+
+  // Connected buyer with sufficient balance
+  const readyState = resolveEditionActionState(baseLive, {
+    isOwned: false,
+    connected: true,
+    walletAddress: 'BuyerPubkey111111111111111111111111111111111',
+    solBalance: 4.0,
+  });
+  assert.equal(readyState.kind, 'collect');
+  assert.equal(readyState.isLowBalance, false);
+  assert.equal(readyState.helperMessage, null);
+
+  // Owned and sold
+  const ownedState = resolveEditionActionState(baseLive, {
+    isOwned: true,
+    connected: true,
+    walletAddress: 'BuyerPubkey111111111111111111111111111111111',
+    solBalance: 4.0,
+  });
+  assert.equal(ownedState.kind, 'owned');
+
+  const exhibitionState = resolveEditionActionState(INITIAL_EDITIONS[0], {
+    isOwned: false,
+    connected: true,
+    walletAddress: 'BuyerPubkey111111111111111111111111111111111',
+    solBalance: 4.0,
+  });
+  assert.equal(exhibitionState.kind, 'exhibition');
+  assert.equal(exhibitionState.ctaLabel, 'Inspect');
+});
+
+test('resolveMintMachineActionState gates sign-in for listings and wallet+SOL balance for self-mint', () => {
+  const listingNoAuth = resolveMintMachineActionState({
+    publishMode: 'mintmarket-listing',
+    isSignedIn: false,
+    walletConnected: false,
+    solBalance: null,
+    selfMintTotalSol: 0.025,
+    submitting: false,
+    uploadingMedia: false,
+  });
+  assert.equal(listingNoAuth.buttonLabel, 'Sign In to Publish');
+  assert.equal(listingNoAuth.disabled, false);
+
+  const selfNoWallet = resolveMintMachineActionState({
+    publishMode: 'self-mint',
+    isSignedIn: false,
+    walletConnected: false,
+    solBalance: null,
+    selfMintTotalSol: 0.025,
+    submitting: false,
+    uploadingMedia: false,
+  });
+  assert.equal(selfNoWallet.buttonLabel, 'Connect Wallet to Mint');
+  assert.equal(selfNoWallet.disabled, false);
+
+  const selfLowSol = resolveMintMachineActionState({
+    publishMode: 'self-mint',
+    isSignedIn: true,
+    walletConnected: true,
+    solBalance: 0.012,
+    selfMintTotalSol: 0.025,
+    submitting: false,
+    uploadingMedia: false,
+  });
+  assert.equal(selfLowSol.isLowBalance, true);
+  assert.equal(selfLowSol.disabled, true);
+  assert.equal(selfLowSol.buttonLabel, 'Insufficient SOL for Minting');
+  assert.ok(selfLowSol.gateNotice?.includes('0.0120 SOL'));
+
+  const selfReady = resolveMintMachineActionState({
+    publishMode: 'self-mint',
+    isSignedIn: false,
+    walletConnected: true,
+    solBalance: 0.25,
+    selfMintTotalSol: 0.025,
+    submitting: false,
+    uploadingMedia: false,
+  });
+  assert.equal(selfReady.isLowBalance, false);
+  assert.equal(selfReady.disabled, false);
+  assert.equal(selfReady.buttonLabel, 'Mint to Wallet (0.025 SOL)');
 });
 

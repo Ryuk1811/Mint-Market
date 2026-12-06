@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { useWallet } from '@solana/wallet-adapter-react';
 import {
-  CheckIcon,
-  CopyIcon,
-  ShieldCheckIcon,
-  SyncIcon,
-  XIcon,
-} from '@primer/octicons-react';
+  Check,
+  Copy,
+  RefreshCw,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
 import { formatAppError } from '../lib/errorCodes';
 import type { AtomicEventEntry } from '../types/marketplace';
 import { formatSol, truncateAddress } from '../utils/marketplaceLogic';
@@ -83,7 +83,7 @@ export function ScopedWalletBar({
                 aria-label="Copy wallet address"
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#E8D8C3]/65 hover:bg-[#98E2C6]/45 border border-[#FFF8EE]/60 font-heading text-[11px] text-[#1F1916] cursor-pointer whitespace-nowrap shrink-0"
               >
-                {copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+                {copied ? <Check size={12} /> : <Copy size={12} />}
                 <span>{copied ? 'Copied' : 'Copy'}</span>
               </button>
             </>
@@ -108,7 +108,7 @@ export function ScopedWalletBar({
               aria-label="Refresh wallet balance"
               className="w-8 h-8 rounded-xl bg-[#E8D8C3]/65 hover:bg-[#98E2C6]/45 border border-[#FFF8EE]/60 text-[#1F1916] inline-flex items-center justify-center cursor-pointer shrink-0"
             >
-              <SyncIcon size={13} />
+              <RefreshCw size={13} />
             </button>
           )}
 
@@ -123,7 +123,7 @@ export function ScopedWalletBar({
                   : 'bg-[#E8D8C3]/70 hover:bg-[#98E2C6]/45 text-[#1F1916] border-[#FFF8EE]/65 cursor-pointer'
               }`}
             >
-              <ShieldCheckIcon size={13} />
+              <ShieldCheck size={13} />
               <span>
                 {isWalletVerified
                   ? 'Verified'
@@ -149,7 +149,7 @@ export function ScopedWalletBar({
                 aria-label="Disconnect Solana wallet"
                 className="w-8 h-8 rounded-xl bg-[#D81B80]/15 hover:bg-[#D81B80]/25 border border-[#D81B80]/30 text-[#D81B80] inline-flex items-center justify-center cursor-pointer shrink-0"
               >
-                <XIcon size={13} />
+                <X size={13} />
               </button>
             </div>
           ) : (

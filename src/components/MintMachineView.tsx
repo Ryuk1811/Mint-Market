@@ -3,15 +3,18 @@ import { useConnection, useWallet } from '@solana/wallet-adapter-react';
 import { TextArea, TextField } from '@adobe/react-spectrum';
 import { PHeading } from '@porsche-design-system/components-react';
 import {
-  CheckIcon,
-  ChevronDownIcon,
-  ChevronUpIcon,
-  LinkExternalIcon,
-  PlusIcon,
-  SparklesFillIcon,
-  TrashIcon,
-  UploadIcon,
-} from '@primer/octicons-react';
+  AlertCircle,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  Hammer,
+  Plus,
+  Trash2,
+  Upload,
+  UploadCloud,
+  Wallet,
+} from 'lucide-react';
 import { ASSET_IMAGES } from '../data/marketplaceData';
 import {
   buildCompactMetadataUri,
@@ -20,7 +23,6 @@ import {
 } from '../lib/atomicBuyAndMint';
 import {
   formatAppError,
-  formatCodeLine,
   validateListingPriceInput,
 } from '../lib/errorCodes';
 import {
@@ -50,7 +52,11 @@ import type {
   MintStudioConfig,
   NavTabId,
 } from '../types/marketplace';
-import { formatSol, truncateAddress } from '../utils/marketplaceLogic';
+import {
+  formatSol,
+  resolveMintMachineActionState,
+  truncateAddress,
+} from '../utils/marketplaceLogic';
 import { useSolanaSession } from './SolanaWalletProvider';
 
 interface MintMachineViewProps {
@@ -81,7 +87,7 @@ export function MintMachineView({
 }: MintMachineViewProps) {
   const { connection } = useConnection();
   const wallet = useWallet();
-  const { setWalletModalOpen, refreshWalletData } = useSolanaSession();
+  const { openWalletModal, solBalance, refreshWalletData } = useSolanaSession();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [optionalOpen, setOptionalOpen] = useState(false);
@@ -148,6 +154,27 @@ export function MintMachineView({
     [beneficiaryTrimmed]
   );
 
+  const machineActionState = useMemo(
+    () =>
+      resolveMintMachineActionState({
+        publishMode: config.publishMode,
+        isSignedIn,
+        walletConnected: wallet.connected,
+        solBalance,
+        selfMintTotalSol: SELF_MINT_TOTAL_SOL,
+        submitting,
+        uploadingMedia,
+      }),
+    [
+      config.publishMode,
+      isSignedIn,
+      wallet.connected,
+      solBalance,
+      submitting,
+      uploadingMedia,
+    ]
+  );
+
   const handlePriceInputChange = (nextRaw: string) => {
     setPriceInput(nextRaw);
     setActionError('');
@@ -155,10 +182,7 @@ export function MintMachineView({
     if (!check.valid) {
       setFieldErrors((prev) => ({
         ...prev,
-        priceSol: formatCodeLine(
-          check.errorCode ?? 'MM-PRC-004',
-          check.errorMessage ?? 'Enter a valid listing price.'
-        ),
+        priceSol: check.errorMessage ?? 'Enter a valid listing price.',
       }));
       return;
     }
@@ -251,6 +275,31 @@ export function MintMachineView({
   };
 
   const handlePublishSubmit = async () => {
+    setActionError('');
+
+    // Opposite strict access gates by mode — prompt immediately if the user clicks
+    // "Sign In to Publish" or "Connect Wallet to Mint" so actions are never dead ends.
+    if (config.publishMode === 'mintmarket-listing') {
+      if (!isSignedIn) {
+        setActionError('Account required: Sign in to publish gasless listings on Mint Market.');
+        onRequireSignIn();
+        return;
+      }
+    } else {
+      if (!wallet.connected || !wallet.publicKey) {
+        const label = config.name.trim() || 'your artwork';
+        openWalletModal({
+          title: 'Connect Wallet to Mint',
+          message: `Connect your Solana wallet to mint "${label}" directly to your address for ${SELF_MINT_TOTAL_SOL.toFixed(3)} SOL.`,
+        });
+        return;
+      }
+      if (machineActionState.isLowBalance && machineActionState.gateNotice) {
+        setActionError(machineActionState.gateNotice);
+        return;
+      }
+    }
+
     const errors: typeof fieldErrors = {};
     const cleanName = config.name.trim();
     const cleanCraftedBy = config.craftedBy.trim();
@@ -258,55 +307,31 @@ export function MintMachineView({
     const cleanBeneficiary = config.beneficiaryAddress.trim();
 
     if (!config.uploadedMedia) {
-      errors.media = formatCodeLine(
-        'MM-FRM-005',
-        'Upload a PNG, JPG, or SVG artwork (max 2 MB, at least 720px) before publishing.'
-      );
+      errors.media =
+        'Upload a PNG, JPG, or SVG artwork (max 2 MB, at least 720px) before publishing.';
     }
     if (!cleanName) {
-      errors.name = formatCodeLine('MM-FRM-001', 'Enter an artwork title (1–32 characters).');
+      errors.name = 'Enter an artwork title (1–32 characters).';
     }
     if (!cleanCraftedBy) {
-      errors.craftedBy = formatCodeLine('MM-FRM-002', 'Enter the creator name.');
+      errors.craftedBy = 'Enter the creator name.';
     }
     if (!cleanSidenote) {
-      errors.sidenote = formatCodeLine('MM-FRM-003', 'Add a description for this artwork.');
+      errors.sidenote = 'Add a description for this artwork.';
     }
     if (!cleanBeneficiary || !isValidSolanaAddress(cleanBeneficiary)) {
-      errors.beneficiaryAddress = formatCodeLine(
-        'MM-FRM-004',
-        'Enter a valid Solana wallet address.'
-      );
+      errors.beneficiaryAddress = 'Enter a valid Solana wallet address.';
     }
     if (config.publishMode === 'mintmarket-listing') {
       const check = validateListingPriceInput(priceInput, MIN_LISTING_PRICE_SOL);
       if (!check.valid) {
-        errors.priceSol = formatCodeLine(
-          check.errorCode ?? 'MM-PRC-004',
-          check.errorMessage ?? `Minimum listing price is ${MIN_LISTING_PRICE_SOL.toFixed(2)} SOL.`
-        );
+        errors.priceSol =
+          check.errorMessage ?? `Minimum listing price is ${MIN_LISTING_PRICE_SOL.toFixed(2)} SOL.`;
       }
     }
 
     setFieldErrors(errors);
-    setActionError('');
     if (Object.keys(errors).length > 0) {
-      return;
-    }
-
-    // Opposite strict access gates by mode:
-    // 1. MintMarket Listing -> Account Sign-In Required ONLY (no wallet connection required)
-    // 2. Self Mint -> Wallet Connection Required ONLY (no account sign-in required)
-    if (config.publishMode === 'mintmarket-listing') {
-      if (!isSignedIn) {
-        setActionError(
-          formatCodeLine('MM-AUTH-401', 'Sign in to publish a listing on Mint Market.')
-        );
-        onRequireSignIn();
-        return;
-      }
-    } else if (!wallet.connected || !wallet.publicKey) {
-      setWalletModalOpen(true);
       return;
     }
 
@@ -314,12 +339,9 @@ export function MintMachineView({
     const dupFs = await checkSha256DuplicateInFirestore(media.sha256);
     if (dupFs.duplicate) {
       setActionError(
-        formatCodeLine(
-          'MM-DUP-409',
-          dupFs.status === 'minted'
-            ? 'This 1-of-1 artwork has already been minted.'
-            : 'An active Mint Market listing already exists for this artwork.'
-        )
+        dupFs.status === 'minted'
+          ? 'This 1-of-1 artwork has already been minted.'
+          : 'An active Mint Market listing already exists for this artwork.'
       );
       return;
     }
@@ -654,7 +676,7 @@ export function MintMachineView({
                   data-testid="mint-machine-upload-btn"
                   className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1F1916] text-[#FFF9FB] font-heading text-xs font-semibold cursor-pointer hover:brightness-110 transition-all disabled:opacity-60"
                 >
-                  <UploadIcon size={14} />
+                  <Upload size={14} />
                   <span>
                     {uploadingMedia
                       ? 'Uploading...'
@@ -868,7 +890,7 @@ export function MintMachineView({
                 className="w-full flex items-center justify-between font-heading text-xs font-semibold text-[#4B4039] hover:text-[#1F1916] cursor-pointer py-1"
               >
                 <span>Additional Details (Symbol, Link, Traits)</span>
-                {optionalOpen ? <ChevronUpIcon size={14} /> : <ChevronDownIcon size={14} />}
+                {optionalOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
               </button>
 
               {optionalOpen && (
@@ -907,7 +929,7 @@ export function MintMachineView({
                         }
                         className="inline-flex items-center gap-1 font-heading text-[11px] font-semibold text-[#D81B80] cursor-pointer hover:underline"
                       >
-                        <PlusIcon size={12} />
+                        <Plus size={12} />
                         <span>Add Trait</span>
                       </button>
                     </div>
@@ -947,7 +969,7 @@ export function MintMachineView({
                           }
                           className="p-1.5 rounded-lg text-[#6C5E54] hover:text-[#D81B80] cursor-pointer"
                         >
-                          <TrashIcon size={13} />
+                          <Trash2 size={13} />
                         </button>
                       </div>
                     ))}
@@ -1041,10 +1063,7 @@ export function MintMachineView({
                   if (clean && !isValidSolanaAddress(clean)) {
                     setFieldErrors((prev) => ({
                       ...prev,
-                      beneficiaryAddress: formatCodeLine(
-                        'MM-FRM-004',
-                        'Enter a valid Solana wallet address.'
-                      ),
+                      beneficiaryAddress: 'Enter a valid Solana wallet address.',
                     }));
                   } else {
                     setFieldErrors((prev) => ({ ...prev, beneficiaryAddress: undefined }));
@@ -1126,7 +1145,10 @@ export function MintMachineView({
                   type="button"
                   role="tab"
                   aria-selected={config.publishMode === 'mintmarket-listing'}
-                  onClick={() => onChangeConfig({ ...config, publishMode: 'mintmarket-listing' })}
+                  onClick={() => {
+                    setActionError('');
+                    onChangeConfig({ ...config, publishMode: 'mintmarket-listing' });
+                  }}
                   className={`py-2 px-3 rounded-lg font-heading text-xs font-semibold cursor-pointer transition-all ${
                     config.publishMode === 'mintmarket-listing'
                       ? 'bg-[#1F1916] text-[#FFF9FB] shadow-xs'
@@ -1139,7 +1161,10 @@ export function MintMachineView({
                   type="button"
                   role="tab"
                   aria-selected={config.publishMode === 'self-mint'}
-                  onClick={() => onChangeConfig({ ...config, publishMode: 'self-mint' })}
+                  onClick={() => {
+                    setActionError('');
+                    onChangeConfig({ ...config, publishMode: 'self-mint' });
+                  }}
                   className={`py-2 px-3 rounded-lg font-heading text-xs font-semibold cursor-pointer transition-all ${
                     config.publishMode === 'self-mint'
                       ? 'bg-[#1F1916] text-[#FFF9FB] shadow-xs'
@@ -1179,7 +1204,13 @@ export function MintMachineView({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setWalletModalOpen(true)}
+                  onClick={() =>
+                    openWalletModal({
+                      title: 'Connect Wallet to Mint',
+                      message:
+                        'Connect your Solana wallet to mint directly on-chain for 0.025 SOL.',
+                    })
+                  }
                   className="px-3 py-1.5 rounded-lg bg-[#1F1916] text-[#FFF9FB] font-heading text-[11px] font-semibold cursor-pointer shrink-0"
                 >
                   Connect Wallet
@@ -1187,28 +1218,36 @@ export function MintMachineView({
               </div>
             )}
 
+            {config.publishMode === 'self-mint' &&
+              machineActionState.isLowBalance &&
+              machineActionState.gateNotice && (
+                <div className="rounded-xl px-3.5 py-2.5 bg-[#D81B80]/10 border border-[#D81B80]/30 flex items-center gap-2 font-heading text-xs text-[#D81B80]">
+                  <AlertCircle size={14} className="shrink-0" />
+                  <span>{machineActionState.gateNotice}</span>
+                </div>
+              )}
+
             <button
               type="button"
-              disabled={submitting || uploadingMedia}
+              disabled={machineActionState.disabled}
               onClick={() => void handlePublishSubmit()}
               data-testid="mint-machine-submit"
-              className="relative overflow-hidden w-full py-3 px-5 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs sm:text-[13px] font-semibold inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg hover:brightness-105 transition-all disabled:opacity-60"
+              className={`relative overflow-hidden w-full py-3 px-5 rounded-xl font-heading text-xs sm:text-[13px] font-semibold inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg hover:brightness-105 transition-all disabled:opacity-60 ${
+                (config.publishMode === 'mintmarket-listing' && !isSignedIn) ||
+                (config.publishMode === 'self-mint' && !wallet.connected)
+                  ? 'bg-[#1F1916] text-[#FFF9FB]'
+                  : 'bg-[#D81B80] text-[#FFF9FB]'
+              }`}
             >
               <md-ripple></md-ripple>
-              <SparklesFillIcon size={15} />
-              <span>
-                {config.publishMode === 'mintmarket-listing'
-                  ? !isSignedIn
-                    ? 'Sign In to Publish'
-                    : submitting
-                      ? 'Publishing Listing...'
-                      : 'Publish Listing'
-                  : !wallet.connected
-                    ? 'Connect Wallet to Mint'
-                    : submitting
-                      ? 'Minting Artwork...'
-                      : 'Mint to Wallet (0.025 SOL)'}
-              </span>
+              {config.publishMode === 'mintmarket-listing' ? (
+                <UploadCloud size={15} />
+              ) : !wallet.connected ? (
+                <Wallet size={15} />
+              ) : (
+                <Hammer size={15} />
+              )}
+              <span>{machineActionState.buttonLabel}</span>
             </button>
 
             {liveStageMsg && submitting && (
@@ -1231,7 +1270,7 @@ export function MintMachineView({
               >
                 <div className="flex items-center gap-2 font-heading text-xs font-semibold text-[#1F1916]">
                   <span className="text-[#D81B80]">
-                    <CheckIcon size={14} />
+                    <Check size={14} />
                   </span>
                   <span>{mintConfirmation.message}</span>
                 </div>
@@ -1244,7 +1283,7 @@ export function MintMachineView({
                       className="inline-flex items-center gap-1 text-[#D81B80] font-semibold hover:underline"
                     >
                       <span>View Transaction</span>
-                      <LinkExternalIcon size={12} />
+                      <ExternalLink size={12} />
                     </a>
                   )}
                   {mintConfirmation.assetAddress && (
@@ -1255,7 +1294,7 @@ export function MintMachineView({
                       className="inline-flex items-center gap-1 text-[#1F1916] font-semibold hover:underline"
                     >
                       <span>On-Chain Asset</span>
-                      <LinkExternalIcon size={12} />
+                      <ExternalLink size={12} />
                     </a>
                   )}
                   <button

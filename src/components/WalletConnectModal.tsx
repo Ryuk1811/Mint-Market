@@ -2,15 +2,16 @@ import { useEffect, useState } from 'react';
 import { WalletReadyState } from '@solana/wallet-adapter-base';
 import { useWallet } from '@solana/wallet-adapter-react';
 import { PHeading } from '@porsche-design-system/components-react';
-import { CheckCircleIcon, LinkExternalIcon, PlugIcon, XIcon } from '@primer/octicons-react';
+import { CheckCircle2, ExternalLink, Wallet, X } from 'lucide-react';
 import { formatAppError } from '../lib/errorCodes';
 
 interface WalletConnectModalProps {
   open: boolean;
   onClose: () => void;
+  contextMessage?: string;
 }
 
-export function WalletConnectModal({ open, onClose }: WalletConnectModalProps) {
+export function WalletConnectModal({ open, onClose, contextMessage }: WalletConnectModalProps) {
   const { wallets, wallet: activeWallet, select, connect, disconnect, connecting, connected } =
     useWallet();
 
@@ -86,9 +87,16 @@ export function WalletConnectModal({ open, onClose }: WalletConnectModalProps) {
             aria-label="Close wallet dialog"
             className="w-9 h-9 rounded-xl mm-glass-mint hover:brightness-95 text-[#1F1916] flex items-center justify-center cursor-pointer transition-all shrink-0"
           >
-            <XIcon size={16} />
+            <X size={16} />
           </button>
         </div>
+
+        {contextMessage && (
+          <div className="rounded-xl px-4 py-2.5 border border-[#98E2C6]/80 bg-[#98E2C6]/25 font-heading text-xs text-[#1F1916] flex items-center gap-2.5">
+            <Wallet size={15} className="text-[#D81B80] shrink-0" />
+            <span>{contextMessage}</span>
+          </div>
+        )}
 
         {connectError && (
           <div
@@ -114,7 +122,7 @@ export function WalletConnectModal({ open, onClose }: WalletConnectModalProps) {
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#98E2C6]/50 hover:bg-[#98E2C6]/80 font-heading text-xs font-semibold text-[#1F1916] border border-[#FFF8EE]/60"
                 >
                   <span>Phantom</span>
-                  <LinkExternalIcon size={12} />
+                  <ExternalLink size={12} />
                 </a>
                 <a
                   href="https://solflare.com/"
@@ -123,7 +131,7 @@ export function WalletConnectModal({ open, onClose }: WalletConnectModalProps) {
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#98E2C6]/50 hover:bg-[#98E2C6]/80 font-heading text-xs font-semibold text-[#1F1916] border border-[#FFF8EE]/60"
                 >
                   <span>Solflare</span>
-                  <LinkExternalIcon size={12} />
+                  <ExternalLink size={12} />
                 </a>
                 <a
                   href="https://backpack.app/"
@@ -132,7 +140,7 @@ export function WalletConnectModal({ open, onClose }: WalletConnectModalProps) {
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#98E2C6]/50 hover:bg-[#98E2C6]/80 font-heading text-xs font-semibold text-[#1F1916] border border-[#FFF8EE]/60"
                 >
                   <span>Backpack</span>
-                  <LinkExternalIcon size={12} />
+                  <ExternalLink size={12} />
                 </a>
               </div>
             </div>
@@ -160,7 +168,7 @@ export function WalletConnectModal({ open, onClose }: WalletConnectModalProps) {
                           className="w-7 h-7 rounded-lg object-contain shrink-0"
                         />
                       ) : (
-                        <PlugIcon size={18} />
+                        <Wallet size={18} />
                       )}
                       <span className="font-heading text-sm font-bold truncate">
                         {w.adapter.name}
@@ -169,7 +177,7 @@ export function WalletConnectModal({ open, onClose }: WalletConnectModalProps) {
                     <span className="font-heading text-xs font-semibold text-[#D81B80] inline-flex items-center gap-1 shrink-0">
                       {isSelected ? (
                         <>
-                          <CheckCircleIcon size={14} />
+                          <CheckCircle2 size={14} />
                           <span>Connected</span>
                         </>
                       ) : connecting ? (

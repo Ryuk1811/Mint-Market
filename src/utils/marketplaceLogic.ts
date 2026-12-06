@@ -32,6 +32,193 @@ export function truncateAddress(address: string, head: number = 4, tail: number 
   return `${clean.slice(0, head)}...${clean.slice(-tail)}`;
 }
 
+export type EditionActionKind =
+  | 'owned'
+  | 'sold'
+  | 'creator'
+  | 'exhibition'
+  | 'connect_to_collect'
+  | 'collect';
+
+export interface EditionActionState {
+  kind: EditionActionKind;
+  statusLabel: string;
+  ctaLabel: string;
+  isMinted: boolean;
+  hasLiveVoucher: boolean;
+  isCreator: boolean;
+  canCollect: boolean;
+  isLowBalance: boolean;
+  helperMessage: string | null;
+}
+
+export function resolveEditionActionState(
+  edition: MarketplaceEdition,
+  params: {
+    isOwned: boolean;
+    connected: boolean;
+    walletAddress: string | null;
+    solBalance: number | null;
+  }
+): EditionActionState {
+  const isMinted = edition.status === 'minted' || Boolean(edition.mintedAssetAddress);
+  const hasLiveVoucher = Boolean(edition.voucher && edition.creatorSignatureBase58);
+  const isCreator = Boolean(
+    params.walletAddress && edition.beneficiaryAddress === params.walletAddress
+  );
+  const canCollect = !params.isOwned && !isMinted && hasLiveVoucher && !isCreator;
+  const isLowBalance = Boolean(
+    canCollect &&
+      params.connected &&
+      params.solBalance !== null &&
+      params.solBalance < edition.priceSol
+  );
+
+  if (params.isOwned) {
+    return {
+      kind: 'owned',
+      statusLabel: 'Owned',
+      ctaLabel: 'Owned',
+      isMinted,
+      hasLiveVoucher,
+      isCreator,
+      canCollect: false,
+      isLowBalance: false,
+      helperMessage: null,
+    };
+  }
+
+  if (isMinted) {
+    return {
+      kind: 'sold',
+      statusLabel: 'Sold',
+      ctaLabel: 'Sold',
+      isMinted: true,
+      hasLiveVoucher,
+      isCreator,
+      canCollect: false,
+      isLowBalance: false,
+      helperMessage: null,
+    };
+  }
+
+  if (isCreator) {
+    return {
+      kind: 'creator',
+      statusLabel: 'Your Listing',
+      ctaLabel: 'Your Listing',
+      isMinted: false,
+      hasLiveVoucher,
+      isCreator: true,
+      canCollect: false,
+      isLowBalance: false,
+      helperMessage: 'You are the creator of this 1-of-1 listing.',
+    };
+  }
+
+  if (!hasLiveVoucher) {
+    return {
+      kind: 'exhibition',
+      statusLabel: 'Exhibition',
+      ctaLabel: 'Inspect',
+      isMinted: false,
+      hasLiveVoucher: false,
+      isCreator: false,
+      canCollect: false,
+      isLowBalance: false,
+      helperMessage: null,
+    };
+  }
+
+  if (!params.connected) {
+    return {
+      kind: 'connect_to_collect',
+      statusLabel: 'Available',
+      ctaLabel: 'Connect & Collect',
+      isMinted: false,
+      hasLiveVoucher: true,
+      isCreator: false,
+      canCollect: true,
+      isLowBalance: false,
+      helperMessage: `Connect your Solana wallet to collect "${edition.title}" (${edition.code}) for ${formatSol(edition.priceSol, 2)}.`,
+    };
+  }
+
+  return {
+    kind: 'collect',
+    statusLabel: 'Available',
+    ctaLabel: 'Collect',
+    isMinted: false,
+    hasLiveVoucher: true,
+    isCreator: false,
+    canCollect: true,
+    isLowBalance,
+    helperMessage: isLowBalance
+      ? `Your balance (${params.solBalance!.toFixed(4)} SOL) is lower than ${formatSol(edition.priceSol, 2)}.`
+      : null,
+  };
+}
+
+export interface MintMachineActionState {
+  disabled: boolean;
+  isLowBalance: boolean;
+  buttonLabel: string;
+  gateNotice: string | null;
+}
+
+export function resolveMintMachineActionState(params: {
+  publishMode: 'mintmarket-listing' | 'self-mint';
+  isSignedIn: boolean;
+  walletConnected: boolean;
+  solBalance: number | null;
+  selfMintTotalSol: number;
+  submitting: boolean;
+  uploadingMedia: boolean;
+}): MintMachineActionState {
+  if (params.publishMode === 'mintmarket-listing') {
+    const buttonLabel = !params.isSignedIn
+      ? 'Sign In to Publish'
+      : params.submitting
+        ? 'Publishing Listing...'
+        : 'Publish Listing';
+    return {
+      disabled: params.submitting || params.uploadingMedia,
+      isLowBalance: false,
+      buttonLabel,
+      gateNotice: !params.isSignedIn
+        ? 'Sign in to publish and manage your listing.'
+        : null,
+    };
+  }
+
+  const isLowBalance = Boolean(
+    params.walletConnected &&
+      params.solBalance !== null &&
+      params.solBalance < params.selfMintTotalSol
+  );
+
+  const buttonLabel = !params.walletConnected
+    ? 'Connect Wallet to Mint'
+    : params.submitting
+      ? 'Minting Artwork...'
+      : isLowBalance
+        ? 'Insufficient SOL for Minting'
+        : `Mint to Wallet (${params.selfMintTotalSol.toFixed(3)} SOL)`;
+
+  const gateNotice = !params.walletConnected
+    ? 'Connect your Solana wallet to mint directly.'
+    : isLowBalance
+      ? `${params.selfMintTotalSol.toFixed(3)} SOL required for Solana Core 1-of-1 rent & fees (wallet balance: ${params.solBalance!.toFixed(4)} SOL).`
+      : null;
+
+  return {
+    disabled: params.submitting || params.uploadingMedia || isLowBalance,
+    isLowBalance,
+    buttonLabel,
+    gateNotice,
+  };
+}
+
 /**
  * Transparent multi-signal "Finest Items First" ranking score [0..100].
  * Combines metadata completeness, >=720p media fidelity, active voucher/beneficiary provenance,

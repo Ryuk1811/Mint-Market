@@ -1,15 +1,16 @@
 import { useState } from 'react';
 import { useWallet } from '@solana/wallet-adapter-react';
 import {
-  ArrowUpRightIcon,
-  CheckIcon,
-  CopyIcon,
-  SignInIcon,
-  SignOutIcon,
-  SyncIcon,
-  ThreeBarsIcon,
-  XIcon,
-} from '@primer/octicons-react';
+  ArrowUpRight,
+  Check,
+  Copy,
+  LogIn,
+  LogOut,
+  Menu,
+  RefreshCw,
+  Wallet,
+  X,
+} from 'lucide-react';
 import type { NavTabId } from '../types/marketplace';
 import { formatSol, truncateAddress } from '../utils/marketplaceLogic';
 import { useSolanaSession } from './SolanaWalletProvider';
@@ -156,7 +157,7 @@ export function TopNavBar({
                 aria-label="Copy wallet address"
                 className="p-1 hover:text-[#D81B80] cursor-pointer"
               >
-                {copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+                {copied ? <Check size={12} /> : <Copy size={12} />}
               </button>
               <button
                 type="button"
@@ -164,7 +165,7 @@ export function TopNavBar({
                 aria-label="Refresh balance"
                 className="p-1 hover:text-[#D81B80] cursor-pointer"
               >
-                <SyncIcon size={12} />
+                <RefreshCw size={12} />
               </button>
               <button
                 type="button"
@@ -172,7 +173,7 @@ export function TopNavBar({
                 aria-label="Disconnect wallet"
                 className="p-1 hover:text-[#D81B80] cursor-pointer text-[#D81B80]"
               >
-                <XIcon size={12} />
+                <X size={12} />
               </button>
             </div>
           ) : (
@@ -180,10 +181,11 @@ export function TopNavBar({
               type="button"
               onClick={() => setWalletModalOpen(true)}
               data-testid="navbar-connect-wallet"
-              className="relative overflow-hidden px-3.5 py-2 rounded-xl bg-[#98E2C6]/65 hover:bg-[#98E2C6]/90 border border-[#FFF8EE]/70 font-heading text-xs font-semibold text-[#1F1916] cursor-pointer whitespace-nowrap shadow-xs transition-all"
+              className="relative overflow-hidden inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#98E2C6]/65 hover:bg-[#98E2C6]/90 border border-[#FFF8EE]/70 font-heading text-xs font-semibold text-[#1F1916] cursor-pointer whitespace-nowrap shadow-xs transition-all"
             >
               <md-ripple></md-ripple>
-              Connect Wallet
+              <Wallet size={13} />
+              <span>Connect Wallet</span>
             </button>
           )}
 
@@ -213,13 +215,13 @@ export function TopNavBar({
               <>
                 <span className="hidden md:inline text-[#1F1916]">{userName}</span>
                 <span className="text-[#D81B80]">Sign out</span>
-                <SignOutIcon size={13} />
+                <LogOut size={13} />
               </>
             ) : (
               <>
                 <span>Sign in</span>
                 <span className="text-[#98E2C6]" aria-hidden="true">
-                  <ArrowUpRightIcon size={13} />
+                  <ArrowUpRight size={13} />
                 </span>
               </>
             )}
@@ -232,7 +234,7 @@ export function TopNavBar({
             aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
             aria-expanded={mobileMenuOpen}
           >
-            {mobileMenuOpen ? <XIcon size={16} /> : <ThreeBarsIcon size={16} />}
+            {mobileMenuOpen ? <X size={16} /> : <Menu size={16} />}
           </button>
         </div>
       </div>
@@ -300,7 +302,7 @@ export function TopNavBar({
               className="w-full px-4 py-2.5 rounded-xl font-heading text-sm font-semibold text-[#D81B80] flex items-center justify-between cursor-pointer hover:bg-[#98E2C6]/25"
             >
               <span>{isSignedIn ? `Sign out (${userName})` : 'Sign in to Mint Market'}</span>
-              {isSignedIn ? <SignOutIcon size={16} /> : <SignInIcon size={16} />}
+              {isSignedIn ? <LogOut size={16} /> : <LogIn size={16} />}
             </button>
           </div>
         </nav>

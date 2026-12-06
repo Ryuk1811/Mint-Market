@@ -162,7 +162,7 @@ async function signAndBroadcastPartiallySignedTx(
       maxRetries: 3,
     });
   }
-  throw new Error('MM-WAL-400 · Connected wallet does not support transaction signing.');
+  throw new Error('Connected wallet does not support transaction signing.');
 }
 
 export function createMainnetUmi(rpcUrl?: string, wallet?: WalletContextState) {
@@ -274,7 +274,7 @@ export async function prepareMintOnServer(input: {
   const json = (await resp.json()) as Partial<PrepareMintResponse> & { error?: string };
   if (!resp.ok || !json.ok || !json.permanentMetadataUri || !json.permanentImageUri) {
     throw new Error(
-      json.error || 'MM-MNT-502 · Could not prepare artwork metadata for minting.'
+      json.error || 'Could not prepare artwork metadata for minting.'
     );
   }
   return json as PrepareMintResponse;
@@ -309,7 +309,7 @@ export async function cosignAtomicTxOnServer(input: {
 
   const json = (await resp.json()) as Partial<CosignMintResponse> & { error?: string };
   if (!resp.ok || !json.ok || !json.coSignedTransactionBase64) {
-    throw new Error(json.error || 'MM-TX-403 · Transaction validation failed. Please try again.');
+    throw new Error(json.error || 'Transaction validation failed. Please try again.');
   }
   return json as CosignMintResponse;
 }
@@ -365,16 +365,16 @@ export async function signLazyListingVoucher(input: SignLazyListingInput): Promi
 }> {
   const { wallet, onStage } = input;
   if (!wallet.publicKey) {
-    throw new Error('MM-WAL-400 · Connect a Solana wallet before publishing.');
+    throw new Error('Connect a Solana wallet before publishing.');
   }
   if (!wallet.signMessage) {
-    throw new Error('MM-WAL-400 · Connected wallet does not support message signing.');
+    throw new Error('Connected wallet does not support message signing.');
   }
   if (!isValidSolanaAddress(input.beneficiaryAddress)) {
-    throw new Error('MM-FRM-004 · Enter a valid Solana wallet address.');
+    throw new Error('Enter a valid Solana wallet address.');
   }
   if (!Number.isFinite(input.priceSol) || input.priceSol < MIN_LISTING_PRICE_SOL) {
-    throw new Error(`MM-PRC-006 · Minimum listing price is ${MIN_LISTING_PRICE_SOL.toFixed(2)} SOL.`);
+    throw new Error(`Minimum listing price is ${MIN_LISTING_PRICE_SOL.toFixed(2)} SOL.`);
   }
 
   onStage?.('preparing', 'Preparing artwork metadata...');
@@ -435,7 +435,7 @@ export async function signLazyListingVoucher(input: SignLazyListingInput): Promi
 
   const verified = await verifyCreatorVoucherSignature(voucher, creatorSignatureBase58);
   if (!verified.valid) {
-    throw new Error('MM-WAL-401 · Wallet signature verification failed.');
+    throw new Error('Wallet signature verification failed.');
   }
 
   onStage?.('committed', 'Listing verified and published to Mint Market.');
@@ -461,16 +461,16 @@ export async function buildAtomicBuyAndMintTransaction(
   const { connection, wallet, voucher, creatorSignatureBase58, onStage } = params;
 
   if (!wallet.publicKey) {
-    throw new Error('MM-WAL-400 · Connect a Solana wallet before purchasing.');
+    throw new Error('Connect a Solana wallet before purchasing.');
   }
 
   const verification = await verifyCreatorVoucherSignature(voucher, creatorSignatureBase58);
   if (!verification.valid) {
-    throw new Error('MM-CHK-403 · Listing verification failed. Refresh and try again.');
+    throw new Error('Listing verification failed. Refresh and try again.');
   }
 
   if (voucher.priceLamports < MIN_LISTING_LAMPORTS) {
-    throw new Error(`MM-PRC-006 · Minimum listing price is ${MIN_LISTING_PRICE_SOL.toFixed(2)} SOL.`);
+    throw new Error(`Minimum listing price is ${MIN_LISTING_PRICE_SOL.toFixed(2)} SOL.`);
   }
 
   const buyerPubkey = wallet.publicKey;
@@ -478,7 +478,7 @@ export async function buildAtomicBuyAndMintTransaction(
   const treasuryPubkey =
     params.treasuryAddress !== undefined ? params.treasuryAddress : getClientTreasuryAddress();
   if (!treasuryPubkey || treasuryPubkey.toBase58() !== PLATFORM_TREASURY_ADDRESS) {
-    throw new Error('MM-CHK-500 · Unable to verify settlement destination.');
+    throw new Error('Unable to verify settlement destination.');
   }
 
   const feeBps = params.marketplaceFeeBps ?? getClientMarketplaceFeeBps();
@@ -642,7 +642,7 @@ export async function buildAtomicBuyAndMintTransaction(
 
   if (simulation.value.err) {
     throw new Error(
-      'MM-TX-422 · Transaction check failed. Verify your SOL balance and try again.'
+      'Transaction check failed. Verify your SOL balance and try again.'
     );
   }
 
@@ -666,7 +666,7 @@ export async function buildAtomicBuyAndMintTransaction(
   const buyerBalance = await connection.getBalance(buyerPubkey, 'confirmed');
   if (buyerBalance < overheadEstimate.estimatedTotalBuyerLamports) {
     throw new Error(
-      `MM-WAL-402 · Insufficient SOL balance. Need ~${(
+      `Insufficient SOL balance. Need ~${(
         overheadEstimate.estimatedTotalBuyerLamports / LAMPORTS_PER_SOL
       ).toFixed(5)} SOL (including network and minting fees), wallet has ${(
         buyerBalance / LAMPORTS_PER_SOL
@@ -719,7 +719,7 @@ export async function executeAtomicBuyAndMint(
 ): Promise<ExecutedTransactionResult> {
   const { connection, wallet, onStage, voucher } = params;
   if (!wallet.publicKey) {
-    throw new Error('MM-WAL-400 · Connect a Solana wallet before purchasing.');
+    throw new Error('Connect a Solana wallet before purchasing.');
   }
 
   const built = await buildAtomicBuyAndMintTransaction(params);
@@ -760,7 +760,7 @@ export async function executeAtomicBuyAndMint(
 
   if (confirmation.value.err) {
     throw new Error(
-      'MM-TX-500 · Transaction did not confirm on Solana. Please check your wallet activity.'
+      'Transaction did not confirm on Solana. Please check your wallet activity.'
     );
   }
 
@@ -820,19 +820,19 @@ export async function executeCreatorSelfMint(
 > {
   const { connection, wallet, onStage } = params;
   if (!wallet.publicKey) {
-    throw new Error('MM-WAL-400 · Connect a Solana wallet before minting.');
+    throw new Error('Connect a Solana wallet before minting.');
   }
   if (!isValidSolanaAddress(params.beneficiaryAddress)) {
-    throw new Error('MM-FRM-004 · Enter a valid Solana wallet address.');
+    throw new Error('Enter a valid Solana wallet address.');
   }
   if (!params.sha256) {
-    throw new Error('MM-MED-400 · Upload a verified artwork image before minting.');
+    throw new Error('Upload a verified artwork image before minting.');
   }
 
   const creatorPubkey = wallet.publicKey;
   const treasuryPubkey = getClientTreasuryAddress();
   if (treasuryPubkey.toBase58() !== PLATFORM_TREASURY_ADDRESS) {
-    throw new Error('MM-MNT-500 · Unable to verify platform settlement destination.');
+    throw new Error('Unable to verify platform settlement destination.');
   }
 
   onStage?.('preparing', 'Preparing artwork metadata...');
@@ -966,7 +966,7 @@ export async function executeCreatorSelfMint(
 
   if (simulation.value.err) {
     throw new Error(
-      'MM-TX-422 · Mint check failed. Verify your SOL balance and try again.'
+      'Mint check failed. Verify your SOL balance and try again.'
     );
   }
 
@@ -1011,7 +1011,7 @@ export async function executeCreatorSelfMint(
   const creatorBalance = await connection.getBalance(creatorPubkey, 'confirmed');
   if (creatorBalance < SELF_MINT_TOTAL_LAMPORTS) {
     throw new Error(
-      `MM-WAL-402 · Insufficient SOL balance. Minting requires 0.0250 SOL; wallet holds ${(
+      `Insufficient SOL balance. Minting requires 0.0250 SOL; wallet holds ${(
         creatorBalance / LAMPORTS_PER_SOL
       ).toFixed(5)} SOL.`
     );
@@ -1074,7 +1074,7 @@ export async function executeCreatorSelfMint(
   );
 
   if (confirmation.value.err) {
-    throw new Error('MM-TX-500 · Mint transaction did not confirm on Solana. Please check your wallet.');
+    throw new Error('Mint transaction did not confirm on Solana. Please check your wallet.');
   }
 
   onStage?.('committed', '1-of-1 edition minted to your wallet.');

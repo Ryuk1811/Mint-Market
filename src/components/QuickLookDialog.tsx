@@ -1,10 +1,24 @@
 import { useEffect, useRef } from 'react';
+import { useWallet } from '@solana/wallet-adapter-react';
 import { PHeading, PText } from '@porsche-design-system/components-react';
-import { LinkExternalIcon, SparklesFillIcon, XIcon } from '@primer/octicons-react';
+import {
+  AlertCircle,
+  Check,
+  ExternalLink,
+  ShoppingBag,
+  Wallet,
+  X,
+} from 'lucide-react';
 import { getSolanaExplorerAddressUrl, getSolanaExplorerTxUrl } from '../lib/heliusClient';
 import { getNftTypeMeta } from '../lib/nftTypes';
 import type { MarketplaceEdition } from '../types/marketplace';
-import { formatSol, truncateAddress } from '../utils/marketplaceLogic';
+import {
+  formatSol,
+  resolveEditionActionState,
+  truncateAddress,
+} from '../utils/marketplaceLogic';
+import { NativeArtworkFrame } from './NativeArtworkFrame';
+import { useSolanaSession } from './SolanaWalletProvider';
 
 interface QuickLookDialogProps {
   edition: MarketplaceEdition | null;
@@ -20,6 +34,8 @@ export function QuickLookDialog({
   onAcquire,
 }: QuickLookDialogProps) {
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const { connected, publicKey } = useWallet();
+  const { solBalance } = useSolanaSession();
 
   useEffect(() => {
     if (!edition) return;
@@ -35,9 +51,18 @@ export function QuickLookDialog({
 
   if (!edition) return null;
 
-  const hasLiveVoucher = Boolean(edition.voucher && edition.creatorSignatureBase58);
-  const isMintedOnChain = edition.status === 'minted' || Boolean(edition.mintedAssetAddress);
+  const actionState = resolveEditionActionState(edition, {
+    isOwned,
+    connected,
+    walletAddress: publicKey?.toBase58() ?? null,
+    solBalance,
+  });
   const typeMeta = getNftTypeMeta(edition.nftType);
+
+  const handleActionClick = () => {
+    if (!actionState.canCollect) return;
+    onAcquire(edition);
+  };
 
   return (
     <div
@@ -49,94 +74,94 @@ export function QuickLookDialog({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="mm-glass-card relative w-full max-w-3xl rounded-2xl p-5 sm:p-7 overflow-hidden">
+      <div className="mm-glass-card relative w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl p-5 sm:p-7">
         <md-elevation></md-elevation>
 
-        <div className="flex items-start justify-between gap-4 mb-5">
-          <div>
-            <div className="flex flex-wrap items-center gap-2 text-xs font-heading text-[#6C5E54] mb-1">
-              <span>{edition.code}</span>
-              <span aria-hidden="true">&middot;</span>
-              <span className="inline-flex items-center gap-1.5 text-[#1F1916] font-semibold">
-                <span
-                  aria-hidden="true"
-                  className="w-2.5 h-2.5 rounded-[3px] shrink-0"
-                  style={{
-                    backgroundColor: typeMeta.indicatorHex,
-                    border: typeMeta.borderHex ? `1px solid ${typeMeta.borderHex}` : undefined,
-                  }}
-                />
-                <span>{typeMeta.label}</span>
-              </span>
-              <span aria-hidden="true">&middot;</span>
-              <span>
-                {isMintedOnChain
-                  ? 'Collected'
-                  : hasLiveVoucher
-                    ? 'Available'
-                    : 'Exhibition Piece'}
-              </span>
-            </div>
-            <PHeading
-              id="quick-look-title"
-              size="large"
-              tag="h2"
-              className="font-heading text-xl sm:text-2xl font-bold text-[#1F1916]"
-            >
-              {edition.title}
-            </PHeading>
-          </div>
-
-          <button
-            ref={closeBtnRef}
-            type="button"
-            onClick={onClose}
-            aria-label="Close Quick Look"
-            className="w-10 h-10 rounded-xl mm-glass-mint hover:brightness-95 text-[#1F1916] flex items-center justify-center cursor-pointer transition-all shrink-0"
-          >
-            <XIcon size={18} />
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-stretch">
-          <div className="md:col-span-6 mm-glass-well rounded-xl p-3 flex items-center justify-center">
-            <img
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+          {/* Left: Snug Native-Ratio Artwork Holder */}
+          <div className="md:col-span-6 flex items-center justify-center">
+            <NativeArtworkFrame
               src={edition.imageUrl}
               alt={edition.title}
-              referrerPolicy="no-referrer"
-              className="w-full h-64 sm:h-72 object-contain rounded-lg shadow-sm"
+              initialWidth={edition.imageWidth}
+              initialHeight={edition.imageHeight}
+              maxHeightPx={420}
+              maxViewportHeightRatio={0.56}
+              isVectorSvg={edition.imageMimeType === 'image/svg+xml'}
+              fallbackTitle={edition.title}
             />
           </div>
 
+          {/* Right: Full Details (Code, Type, Title, Creator, Description, Payout, Published, Price & Action) */}
           <div className="md:col-span-6 flex flex-col justify-between gap-5">
-            <div className="space-y-4">
-              <div className="font-body text-sm sm:text-[15px] leading-relaxed text-[#2A221D]">
+            <div className="space-y-3.5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-heading text-[#6C5E54]">
+                    <span className="font-bold">{edition.code}</span>
+                    <span aria-hidden="true">&middot;</span>
+                    <span className="inline-flex items-center gap-1.5 text-[#1F1916] font-semibold">
+                      <span
+                        aria-hidden="true"
+                        className="w-2.5 h-2.5 rounded-[3px] shrink-0"
+                        style={{
+                          backgroundColor: typeMeta.indicatorHex,
+                          border: typeMeta.borderHex ? `1px solid ${typeMeta.borderHex}` : undefined,
+                        }}
+                      />
+                      <span>{typeMeta.label}</span>
+                    </span>
+                  </div>
+
+                  <PHeading
+                    id="quick-look-title"
+                    size="large"
+                    tag="h2"
+                    className="font-heading text-xl sm:text-2xl font-bold text-[#1F1916]"
+                  >
+                    {edition.title}
+                  </PHeading>
+                  <p className="font-heading text-xs font-semibold text-[#4B4039]">
+                    by {edition.craftedBy}
+                  </p>
+                </div>
+
+                <button
+                  ref={closeBtnRef}
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Close Quick Look"
+                  className="w-9 h-9 rounded-xl mm-glass-mint hover:brightness-95 text-[#1F1916] flex items-center justify-center cursor-pointer transition-all shrink-0"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="font-body text-sm leading-relaxed text-[#2A221D]">
                 <PText>{edition.sidenote}</PText>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div className="mm-glass-mint rounded-xl p-3.5">
-                  <div className="font-heading text-[11px] text-[#4B4039] mb-1">Price</div>
-                  <div className="font-heading text-xl font-bold tabular-nums text-[#D81B80]">
-                    {formatSol(edition.priceSol, 2)}
-                  </div>
-                </div>
-                <div className="mm-glass-well rounded-xl p-3.5">
-                  <div className="font-heading text-[11px] text-[#4B4039] mb-1">Edition</div>
-                  <div className="font-heading text-sm font-bold text-[#1F1916] truncate">
-                    1-of-1 &middot; 0% Royalty
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-1 text-xs font-heading text-[#4B4039]">
-                <div>Creator: {edition.craftedBy}</div>
+              <div className="space-y-1 text-xs font-heading text-[#4B4039] pt-1 border-t border-[#1F1916]/10">
                 <div>Payout: {truncateAddress(edition.beneficiaryAddress, 6, 6)}</div>
                 <div>Published: {edition.publishedAtLabel}</div>
               </div>
 
+              {actionState.isCreator && (
+                <div className="rounded-xl px-3 py-2 border border-[#98E2C6]/80 bg-[#98E2C6]/30 font-heading text-xs text-[#1F1916] flex items-center gap-2">
+                  <Check size={14} className="text-[#D81B80] shrink-0" />
+                  <span>You are the creator of this 1-of-1 listing.</span>
+                </div>
+              )}
+
+              {actionState.isLowBalance && actionState.helperMessage && (
+                <div className="rounded-xl px-3 py-2 border border-[#D81B80]/30 bg-[#D81B80]/10 font-heading text-xs text-[#D81B80] flex items-center gap-2">
+                  <AlertCircle size={14} className="shrink-0" />
+                  <span>{actionState.helperMessage}</span>
+                </div>
+              )}
+
               {(edition.mintTxSignature || edition.mintedAssetAddress) && (
-                <div className="flex flex-wrap items-center gap-4 font-heading text-xs pt-1">
+                <div className="flex flex-wrap items-center gap-4 font-heading text-xs pt-0.5">
                   {edition.mintTxSignature && (
                     <a
                       href={getSolanaExplorerTxUrl(edition.mintTxSignature)}
@@ -145,7 +170,7 @@ export function QuickLookDialog({
                       className="inline-flex items-center gap-1 text-[#D81B80] hover:underline"
                     >
                       <span>View Transaction</span>
-                      <LinkExternalIcon size={12} />
+                      <ExternalLink size={12} />
                     </a>
                   )}
                   {edition.mintedAssetAddress && (
@@ -156,35 +181,58 @@ export function QuickLookDialog({
                       className="inline-flex items-center gap-1 text-[#1F1916] hover:underline"
                     >
                       <span>On-Chain Asset</span>
-                      <LinkExternalIcon size={12} />
+                      <ExternalLink size={12} />
                     </a>
                   )}
                 </div>
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-[#1F1916]/10">
+            <div className="space-y-3.5 pt-3 border-t border-[#1F1916]/10">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="font-heading text-xs font-semibold text-[#4B4039]">
+                  Price
+                </span>
+                <span className="font-heading text-xl font-bold tabular-nums text-[#D81B80]">
+                  {formatSol(edition.priceSol, 2)}
+                </span>
+              </div>
+
               <button
                 type="button"
-                onClick={() => onAcquire(edition)}
-                disabled={isOwned || isMintedOnChain || !hasLiveVoucher}
-                className={`relative overflow-hidden inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-heading text-xs font-semibold transition-all ${
-                  isOwned || isMintedOnChain || !hasLiveVoucher
+                onClick={handleActionClick}
+                disabled={!actionState.canCollect}
+                className={`relative overflow-hidden w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-heading text-xs font-semibold transition-all ${
+                  !actionState.canCollect
                     ? 'bg-[#98E2C6]/65 text-[#1F1916] border border-[#FFF8EE]/70 cursor-default'
-                    : 'bg-[#D81B80] text-[#FFF9FB] hover:brightness-105 shadow-md cursor-pointer'
+                    : !connected
+                      ? 'bg-[#1F1916] text-[#FFF9FB] hover:brightness-110 shadow-md cursor-pointer'
+                      : 'bg-[#D81B80] text-[#FFF9FB] hover:brightness-105 shadow-md cursor-pointer'
                 }`}
               >
                 <md-ripple></md-ripple>
-                <SparklesFillIcon size={14} />
-                <span>
-                  {isOwned
-                    ? 'Owned'
-                    : isMintedOnChain
-                      ? 'Sold'
-                      : !hasLiveVoucher
-                        ? 'Exhibition Piece'
-                        : `Collect · ${formatSol(edition.priceSol, 2)}`}
-                </span>
+                {actionState.kind === 'owned' ? (
+                  <>
+                    <Check size={14} />
+                    <span>Owned in your collection</span>
+                  </>
+                ) : actionState.kind === 'sold' ? (
+                  <span>Sold</span>
+                ) : actionState.kind === 'creator' ? (
+                  <span>Your Listing (Creator)</span>
+                ) : actionState.kind === 'exhibition' ? (
+                  <span>Exhibition Piece</span>
+                ) : actionState.kind === 'connect_to_collect' ? (
+                  <>
+                    <Wallet size={15} />
+                    <span>Connect Wallet to Collect &middot; {formatSol(edition.priceSol, 2)}</span>
+                  </>
+                ) : (
+                  <>
+                    <ShoppingBag size={14} />
+                    <span>Collect &middot; {formatSol(edition.priceSol, 2)}</span>
+                  </>
+                )}
               </button>
             </div>
           </div>

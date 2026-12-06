@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from 'react';
-import { BookIcon, ListUnorderedIcon, XIcon } from '@primer/octicons-react';
+import { BookOpen, List, X } from 'lucide-react';
 import { DOCS_PAGES } from '../data/docsContent';
 import {
   parseMarkdownDocument,
@@ -84,7 +84,7 @@ export function DocsView() {
       >
         <div className="flex items-center justify-between gap-2 pb-3 mb-2 border-b border-[#1F1916]/10">
           <span className="font-heading text-xs font-bold text-[#1F1916] inline-flex items-center gap-2">
-            <BookIcon size={14} />
+            <BookOpen size={14} />
             <span>Guide</span>
           </span>
         </div>
@@ -135,7 +135,7 @@ export function DocsView() {
           className="mm-glass-nav rounded-l-none rounded-r-xl border-l-0 px-3 py-3 font-heading text-xs font-semibold text-[#1F1916] flex items-center gap-1.5 shadow-lg cursor-pointer"
           aria-label="Toggle Guide Contents"
         >
-          <ListUnorderedIcon size={15} />
+          <List size={15} />
           <span className="text-[#D81B80]">Guide</span>
         </button>
 
@@ -149,7 +149,7 @@ export function DocsView() {
                 aria-label="Close Guide Contents"
                 className="p-1 text-[#1F1916] cursor-pointer rounded-lg"
               >
-                <XIcon size={14} />
+                <X size={14} />
               </button>
             </div>
             {DOCS_PAGES.map((page) => (

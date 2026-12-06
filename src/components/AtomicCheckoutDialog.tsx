@@ -2,13 +2,15 @@ import { useEffect, useState } from 'react';
 import { useConnection, useWallet } from '@solana/wallet-adapter-react';
 import { PHeading } from '@porsche-design-system/components-react';
 import {
-  CheckCircleIcon,
-  LinkExternalIcon,
-  SparklesFillIcon,
-  XIcon,
-} from '@primer/octicons-react';
+  AlertCircle,
+  CheckCircle2,
+  CreditCard,
+  ExternalLink,
+  Wallet,
+  X,
+} from 'lucide-react';
 import { executeAtomicBuyAndMint } from '../lib/atomicBuyAndMint';
-import { formatAppError, formatCodeLine } from '../lib/errorCodes';
+import { formatAppError } from '../lib/errorCodes';
 import {
   acquireListingSettlementLock,
   commitListingSettlement,
@@ -62,7 +64,7 @@ export function AtomicCheckoutDialog({
 }: AtomicCheckoutDialogProps) {
   const { connection } = useConnection();
   const wallet = useWallet();
-  const { setWalletModalOpen, refreshWalletData } = useSolanaSession();
+  const { openWalletModal, solBalance, refreshWalletData } = useSolanaSession();
 
   const [busy, setBusy] = useState(false);
   const [activeStage, setActiveStage] = useState<AtomicEventStage | null>(null);
@@ -107,16 +109,33 @@ export function AtomicCheckoutDialog({
   const feeSol = split.marketplaceFeeLamports / 1_000_000_000;
   const overheadSol = overheadEstimate.totalOverheadLamports / 1_000_000_000;
   const totalBuyerSol = overheadEstimate.estimatedTotalBuyerLamports / 1_000_000_000;
+  const isCreatorWallet = Boolean(
+    wallet.connected && wallet.publicKey && edition.beneficiaryAddress === wallet.publicKey.toBase58()
+  );
+  const isInsufficientSol = Boolean(
+    wallet.connected && solBalance !== null && solBalance < totalBuyerSol
+  );
 
   const handleCheckout = async () => {
     if (!wallet.connected || !wallet.publicKey) {
-      setWalletModalOpen(true);
+      openWalletModal({
+        title: 'Connect Wallet to Pay',
+        message: `Connect your Solana wallet to complete purchase of "${edition.title}" (${edition.code}) for ${formatSol(edition.priceSol, 2)}.`,
+      });
+      return;
+    }
+    if (isCreatorWallet) {
+      setErrorMsg('You are connected with the creator wallet and cannot purchase your own listing.');
+      return;
+    }
+    if (isInsufficientSol && solBalance !== null) {
+      setErrorMsg(
+        `Insufficient SOL: Your wallet has ${solBalance.toFixed(4)} SOL, but ~${totalBuyerSol.toFixed(4)} SOL is required including network and minting fees.`
+      );
       return;
     }
     if (!edition.voucher || !edition.creatorSignatureBase58) {
-      setErrorMsg(
-        formatCodeLine('MM-CHK-404', 'This artwork is an exhibition piece and is not available for purchase.')
-      );
+      setErrorMsg('This artwork is an exhibition piece and is not available for purchase.');
       return;
     }
 
@@ -248,7 +267,7 @@ export function AtomicCheckoutDialog({
             aria-label="Close checkout dialog"
             className="w-9 h-9 rounded-xl mm-glass-mint hover:brightness-95 text-[#1F1916] flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-50"
           >
-            <XIcon size={16} />
+            <X size={16} />
           </button>
         </div>
 
@@ -310,10 +329,30 @@ export function AtomicCheckoutDialog({
           <div className="flex items-center justify-between text-[11px] text-[#4B4039]">
             <span>Delivered directly to your wallet</span>
             <span>
-              {wallet.publicKey ? truncateAddress(wallet.publicKey.toBase58(), 4, 4) : ''}
+              {wallet.publicKey
+                ? `${truncateAddress(wallet.publicKey.toBase58(), 4, 4)}${
+                    solBalance !== null ? ` · Bal: ${solBalance.toFixed(4)} SOL` : ''
+                  }`
+                : 'Wallet not connected'}
             </span>
           </div>
         </div>
+
+        {isCreatorWallet && (
+          <div className="rounded-xl px-4 py-2.5 border border-[#98E2C6]/80 bg-[#98E2C6]/30 font-heading text-xs text-[#1F1916] flex items-center gap-2">
+            <AlertCircle size={14} className="text-[#D81B80] shrink-0" />
+            <span>You are connected with the creator wallet for this listing.</span>
+          </div>
+        )}
+
+        {isInsufficientSol && solBalance !== null && !confirmedTx && (
+          <div className="rounded-xl px-4 py-2.5 border border-[#D81B80]/35 bg-[#D81B80]/10 font-heading text-xs text-[#D81B80] flex items-center gap-2">
+            <AlertCircle size={14} className="shrink-0" />
+            <span>
+              Insufficient SOL: Balance is {solBalance.toFixed(4)} SOL (~{totalBuyerSol.toFixed(4)} SOL needed).
+            </span>
+          </div>
+        )}
 
         {activeStage && (
           <div className="space-y-2.5">
@@ -355,7 +394,7 @@ export function AtomicCheckoutDialog({
         {confirmedTx && (
           <div className="mm-glass-mint rounded-xl p-4 space-y-2">
             <div className="flex items-center gap-2 font-heading text-xs font-bold text-[#1F1916]">
-              <CheckCircleIcon size={15} />
+              <CheckCircle2 size={15} />
               <span>Purchase Confirmed</span>
             </div>
             <div className="flex flex-wrap items-center gap-4 font-heading text-xs">
@@ -366,7 +405,7 @@ export function AtomicCheckoutDialog({
                 className="inline-flex items-center gap-1 text-[#D81B80] font-semibold hover:underline"
               >
                 <span>View Transaction</span>
-                <LinkExternalIcon size={12} />
+                <ExternalLink size={12} />
               </a>
               <a
                 href={getSolanaExplorerAddressUrl(confirmedTx.assetAddress)}
@@ -375,7 +414,7 @@ export function AtomicCheckoutDialog({
                 className="inline-flex items-center gap-1 text-[#1F1916] font-semibold hover:underline"
               >
                 <span>View Artwork on Explorer</span>
-                <LinkExternalIcon size={12} />
+                <ExternalLink size={12} />
               </a>
             </div>
           </div>
@@ -410,18 +449,26 @@ export function AtomicCheckoutDialog({
               </button>
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || isCreatorWallet || isInsufficientSol}
                 onClick={() => void handleCheckout()}
-                className="relative overflow-hidden inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs font-semibold cursor-pointer shadow-md disabled:opacity-60"
+                className={`relative overflow-hidden inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-heading text-xs font-semibold cursor-pointer shadow-md disabled:opacity-60 ${
+                  !wallet.connected
+                    ? 'bg-[#1F1916] text-[#FFF9FB]'
+                    : 'bg-[#D81B80] text-[#FFF9FB]'
+                }`}
               >
                 <md-ripple></md-ripple>
-                <SparklesFillIcon size={14} />
+                {!wallet.connected ? <Wallet size={14} /> : <CreditCard size={14} />}
                 <span>
                   {!wallet.connected
                     ? 'Connect Wallet to Pay'
-                    : busy
-                      ? 'Processing Purchase...'
-                      : `Confirm & Pay · ${formatSol(edition.priceSol, 2)}`}
+                    : isCreatorWallet
+                      ? 'Your Listing'
+                      : isInsufficientSol
+                        ? 'Insufficient SOL'
+                        : busy
+                          ? 'Processing Purchase...'
+                          : `Confirm & Pay · ${formatSol(edition.priceSol, 2)}`}
                 </span>
               </button>
             </>

@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { SignInIcon, XIcon } from '@primer/octicons-react';
-import { formatAppError, formatCodeLine } from '../lib/errorCodes';
+import { LogIn, X } from 'lucide-react';
+import { formatAppError } from '../lib/errorCodes';
 import {
   signInWithEmail,
   signInWithGoogle,
@@ -44,11 +44,11 @@ export function SignInDialog({ open, onClose, onSuccess }: SignInDialogProps) {
 
     const cleanEmail = email.trim();
     if (!cleanEmail || !cleanEmail.includes('@')) {
-      setError(formatCodeLine('MM-AUTH-400', 'Enter a valid email address.'));
+      setError('Enter a valid email address.');
       return;
     }
     if (password.length < 6) {
-      setError(formatCodeLine('MM-AUTH-400', 'Password must be at least 6 characters.'));
+      setError('Password must be at least 6 characters.');
       return;
     }
 
@@ -94,7 +94,7 @@ export function SignInDialog({ open, onClose, onSuccess }: SignInDialogProps) {
             aria-label="Close sign in dialog"
             className="w-9 h-9 rounded-xl mm-glass-mint text-[#1F1916] flex items-center justify-center cursor-pointer hover:bg-[#98E2C6]/50 transition-colors"
           >
-            <XIcon size={16} />
+            <X size={16} />
           </button>
         </div>
 
@@ -221,7 +221,7 @@ export function SignInDialog({ open, onClose, onSuccess }: SignInDialogProps) {
               disabled={loading}
               className="relative overflow-hidden inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs font-semibold cursor-pointer shadow-md hover:opacity-95 disabled:opacity-60 transition-opacity"
             >
-              <SignInIcon size={14} />
+              <LogIn size={14} />
               <span>
                 {loading ? 'Signing in...' : mode === 'signin' ? 'Sign In' : 'Sign Up'}
               </span>

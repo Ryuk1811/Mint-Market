@@ -38,6 +38,9 @@ interface SolanaSessionContextValue {
   siwsVerifying: boolean;
   walletModalOpen: boolean;
   setWalletModalOpen: (open: boolean) => void;
+  walletPromptContext: { title?: string; message?: string } | null;
+  openWalletModal: (context?: { title?: string; message?: string }) => void;
+  closeWalletModal: () => void;
   setCustomHeliusRpc: (url: string) => void;
   resetHeliusRpc: () => Promise<void>;
   refreshWalletData: () => Promise<void>;
@@ -80,6 +83,20 @@ function SolanaSessionBridge({
   const [siwsVerifiedAddress, setSiwsVerifiedAddress] = useState<string | null>(null);
   const [siwsVerifying, setSiwsVerifying] = useState(false);
   const [walletModalOpen, setWalletModalOpen] = useState(false);
+  const [walletPromptContext, setWalletPromptContext] = useState<{
+    title?: string;
+    message?: string;
+  } | null>(null);
+
+  const openWalletModal = useCallback((context?: { title?: string; message?: string }) => {
+    setWalletPromptContext(context || null);
+    setWalletModalOpen(true);
+  }, []);
+
+  const closeWalletModal = useCallback(() => {
+    setWalletModalOpen(false);
+    setWalletPromptContext(null);
+  }, []);
 
   const refreshWalletData = useCallback(async () => {
     if (!publicKey || !connected) {
@@ -119,7 +136,7 @@ function SolanaSessionBridge({
   const verifyWalletOwnership = useCallback(
     async (onAtomicEvent?: (event: AtomicEventEntry) => void): Promise<boolean> => {
       if (!publicKey) {
-        throw new Error('MM-WAL-400 · Connect a Solana wallet first.');
+        throw new Error('Connect a Solana wallet first.');
       }
 
       setSiwsVerifying(true);
@@ -188,11 +205,11 @@ function SolanaSessionBridge({
           sigBase58 = bs58.encode(rawSig);
           verified = await verifyWalletMessageSignature(address, statement, sigBase58);
         } else {
-          throw new Error('MM-WAL-400 · Connected wallet does not support message signing.');
+          throw new Error('Connected wallet does not support message signing.');
         }
 
         if (!verified) {
-          emit('rolled_back', 'MM-WAL-401 · Wallet signature could not be verified.');
+          emit('rolled_back', 'Wallet signature could not be verified.');
           return false;
         }
 
@@ -203,7 +220,7 @@ function SolanaSessionBridge({
       } catch (err) {
         emit(
           'rolled_back',
-          err instanceof Error ? err.message : 'MM-WAL-401 · Wallet verification was cancelled.'
+          err instanceof Error ? err.message : 'Wallet verification was cancelled.'
         );
         throw err;
       } finally {
@@ -225,6 +242,9 @@ function SolanaSessionBridge({
       siwsVerifying,
       walletModalOpen,
       setWalletModalOpen,
+      walletPromptContext,
+      openWalletModal,
+      closeWalletModal,
       setCustomHeliusRpc: onSetCustomRpc,
       resetHeliusRpc: onResetRpc,
       refreshWalletData,
@@ -240,6 +260,9 @@ function SolanaSessionBridge({
       siwsVerifiedAddress,
       siwsVerifying,
       walletModalOpen,
+      walletPromptContext,
+      openWalletModal,
+      closeWalletModal,
       onSetCustomRpc,
       onResetRpc,
       refreshWalletData,
@@ -252,7 +275,8 @@ function SolanaSessionBridge({
       {children}
       <WalletConnectModal
         open={walletModalOpen}
-        onClose={() => setWalletModalOpen(false)}
+        onClose={closeWalletModal}
+        contextMessage={walletPromptContext?.message}
       />
     </SolanaSessionContext.Provider>
   );

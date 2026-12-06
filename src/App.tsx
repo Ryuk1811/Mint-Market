@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Provider as SpectrumProvider, lightTheme } from '@adobe/react-spectrum';
+import { useWallet } from '@solana/wallet-adapter-react';
 import { auth, logOut, onAuthStateChanged, type User } from './lib/firebaseClient';
 import {
   cancelAndPurgeListing,
@@ -11,7 +12,7 @@ import { PorscheDesignSystemProvider } from '@porsche-design-system/components-r
 import { ThemeProvider as PrimerThemeProvider } from '@primer/react';
 import './lib/materialWeb';
 import { AtomicCheckoutDialog } from './components/AtomicCheckoutDialog';
-import { SolanaWalletProvider } from './components/SolanaWalletProvider';
+import { SolanaWalletProvider, useSolanaSession } from './components/SolanaWalletProvider';
 import { TopNavBar } from './components/TopNavBar';
 import { HomeView } from './components/HomeView';
 import { DocsView } from './components/DocsView';
@@ -33,6 +34,7 @@ import type {
   MintStudioConfig,
   NavTabId,
 } from './types/marketplace';
+import { formatSol } from './utils/marketplaceLogic';
 
 const DEFAULT_STUDIO_CONFIG: MintStudioConfig = {
   name: '',
@@ -49,7 +51,10 @@ const DEFAULT_STUDIO_CONFIG: MintStudioConfig = {
   uploadedMedia: null,
 };
 
-export default function App() {
+function MarketplaceShell() {
+  const { connected, publicKey } = useWallet();
+  const { walletModalOpen, openWalletModal, closeWalletModal } = useSolanaSession();
+
   const [activeTab, setActiveTab] = useState<NavTabId>('home');
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [isSignedIn, setIsSignedIn] = useState(false);
@@ -63,6 +68,7 @@ export default function App() {
   const [studioConfig, setStudioConfig] = useState<MintStudioConfig>(DEFAULT_STUDIO_CONFIG);
   const [quickLookEdition, setQuickLookEdition] = useState<MarketplaceEdition | null>(null);
   const [checkoutEdition, setCheckoutEdition] = useState<MarketplaceEdition | null>(null);
+  const [pendingBuyEdition, setPendingBuyEdition] = useState<MarketplaceEdition | null>(null);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
@@ -124,6 +130,30 @@ export default function App() {
     );
   }, [editions, currentUser]);
 
+  // Auto-resume queued purchase intent once user finishes connecting their Solana wallet
+  useEffect(() => {
+    if (!pendingBuyEdition) return;
+
+    if (connected && publicKey) {
+      const target = pendingBuyEdition;
+      setPendingBuyEdition(null);
+      closeWalletModal();
+
+      const walletAddress = publicKey.toBase58();
+      const isMinted = target.status === 'minted' || Boolean(target.mintedAssetAddress);
+      if (ownedIds.has(target.id) || isMinted || target.beneficiaryAddress === walletAddress) {
+        setQuickLookEdition(target);
+      } else {
+        setCheckoutEdition(target);
+      }
+      return;
+    }
+
+    if (!walletModalOpen && !connected) {
+      setPendingBuyEdition(null);
+    }
+  }, [connected, publicKey, walletModalOpen, pendingBuyEdition, ownedIds, closeWalletModal]);
+
   const handleAuthClick = useCallback(async () => {
     if (isSignedIn) {
       await logOut();
@@ -152,10 +182,29 @@ export default function App() {
     void persistAtomicEvent(event);
   }, []);
 
-  const handleRequestAtomicBuy = useCallback((edition: MarketplaceEdition) => {
-    setQuickLookEdition(null);
-    setCheckoutEdition(edition);
-  }, []);
+  const handleRequestAtomicBuy = useCallback(
+    (edition: MarketplaceEdition) => {
+      setQuickLookEdition(null);
+
+      if (!connected || !publicKey) {
+        setPendingBuyEdition(edition);
+        openWalletModal({
+          title: 'Connect Wallet to Collect',
+          message: `Connect your Solana wallet to collect "${edition.title}" (${edition.code}) for ${formatSol(edition.priceSol, 2)}.`,
+        });
+        return;
+      }
+
+      if (edition.beneficiaryAddress === publicKey.toBase58()) {
+        setQuickLookEdition(edition);
+        return;
+      }
+
+      setPendingBuyEdition(null);
+      setCheckoutEdition(edition);
+    },
+    [connected, publicKey, openWalletModal]
+  );
 
   const handleAtomicSettled = useCallback(
     (
@@ -288,98 +337,104 @@ export default function App() {
   );
 
   return (
+    <PrimerThemeProvider colorMode="light" dayScheme="light">
+      <SpectrumProvider
+        theme={lightTheme}
+        colorScheme="light"
+        UNSAFE_className="spectrum-transparent-provider"
+        UNSAFE_style={{ background: 'transparent', minHeight: '100vh' }}
+      >
+        <div className="mm-canvas-backdrop min-h-screen flex flex-col">
+          <div className="relative z-10 flex-1 flex flex-col pt-24 sm:pt-28">
+            <TopNavBar
+              activeTab={activeTab}
+              onSelectTab={setActiveTab}
+              isSignedIn={isSignedIn}
+              userName={userName}
+              onAuthClick={handleAuthClick}
+            />
+
+            <main className="flex-1">
+              {activeTab === 'home' && (
+                <HomeView
+                  editions={editions}
+                  onNavigate={setActiveTab}
+                  onInspectEdition={setQuickLookEdition}
+                />
+              )}
+
+              {activeTab === 'docs' && <DocsView />}
+
+              {activeTab === 'mint-market' && (
+                <MintMarketView
+                  editions={editions}
+                  ownedIds={ownedIds}
+                  onInspectEdition={setQuickLookEdition}
+                  onRequestAtomicBuy={handleRequestAtomicBuy}
+                  onAtomicEvent={handleAtomicEvent}
+                />
+              )}
+
+              {activeTab === 'mint-machine' && (
+                <MintMachineView
+                  config={studioConfig}
+                  onChangeConfig={setStudioConfig}
+                  onLazyListed={handleLazyListed}
+                  onSelfMinted={handleSelfMinted}
+                  nextSequenceNumber={editions.length + 1}
+                  onNavigate={setActiveTab}
+                  onAtomicEvent={handleAtomicEvent}
+                  isSignedIn={isSignedIn}
+                  onRequireSignIn={() => setSignInModalOpen(true)}
+                />
+              )}
+
+              {activeTab === 'dashboard' && (
+                <DashboardView
+                  holdings={holdings}
+                  activity={activity}
+                  currentUser={currentUser}
+                  creatorListings={creatorListings}
+                  onInspectEdition={setQuickLookEdition}
+                  onNavigate={setActiveTab}
+                  onAtomicEvent={handleAtomicEvent}
+                  onCancelListing={handleCancelListing}
+                  onRequireSignIn={() => setSignInModalOpen(true)}
+                />
+              )}
+            </main>
+          </div>
+
+          <QuickLookDialog
+            edition={quickLookEdition}
+            isOwned={quickLookEdition ? ownedIds.has(quickLookEdition.id) : false}
+            onClose={() => setQuickLookEdition(null)}
+            onAcquire={handleRequestAtomicBuy}
+          />
+
+          <AtomicCheckoutDialog
+            edition={checkoutEdition}
+            onClose={() => setCheckoutEdition(null)}
+            onSettled={handleAtomicSettled}
+            onAtomicEvent={handleAtomicEvent}
+          />
+
+          <SignInDialog
+            open={signInModalOpen}
+            onClose={() => setSignInModalOpen(false)}
+            onSuccess={handleAuthSuccess}
+          />
+        </div>
+      </SpectrumProvider>
+    </PrimerThemeProvider>
+  );
+}
+
+export default function App() {
+  return (
     <PorscheDesignSystemProvider>
       <SolanaWalletProvider>
-        <PrimerThemeProvider colorMode="light" dayScheme="light">
-          <SpectrumProvider
-            theme={lightTheme}
-            colorScheme="light"
-            UNSAFE_className="spectrum-transparent-provider"
-            UNSAFE_style={{ background: 'transparent', minHeight: '100vh' }}
-          >
-            <div className="mm-canvas-backdrop min-h-screen flex flex-col">
-              <div className="relative z-10 flex-1 flex flex-col pt-24 sm:pt-28">
-                <TopNavBar
-                  activeTab={activeTab}
-                  onSelectTab={setActiveTab}
-                  isSignedIn={isSignedIn}
-                  userName={userName}
-                  onAuthClick={handleAuthClick}
-                />
-
-                <main className="flex-1">
-                  {activeTab === 'home' && (
-                    <HomeView
-                      editions={editions}
-                      onNavigate={setActiveTab}
-                      onInspectEdition={setQuickLookEdition}
-                    />
-                  )}
-
-                  {activeTab === 'docs' && <DocsView />}
-
-                  {activeTab === 'mint-market' && (
-                    <MintMarketView
-                      editions={editions}
-                      ownedIds={ownedIds}
-                      onInspectEdition={setQuickLookEdition}
-                      onRequestAtomicBuy={handleRequestAtomicBuy}
-                      onAtomicEvent={handleAtomicEvent}
-                    />
-                  )}
-
-                  {activeTab === 'mint-machine' && (
-                    <MintMachineView
-                      config={studioConfig}
-                      onChangeConfig={setStudioConfig}
-                      onLazyListed={handleLazyListed}
-                      onSelfMinted={handleSelfMinted}
-                      nextSequenceNumber={editions.length + 1}
-                      onNavigate={setActiveTab}
-                      onAtomicEvent={handleAtomicEvent}
-                      isSignedIn={isSignedIn}
-                      onRequireSignIn={() => setSignInModalOpen(true)}
-                    />
-                  )}
-
-                  {activeTab === 'dashboard' && (
-                    <DashboardView
-                      holdings={holdings}
-                      activity={activity}
-                      currentUser={currentUser}
-                      creatorListings={creatorListings}
-                      onInspectEdition={setQuickLookEdition}
-                      onNavigate={setActiveTab}
-                      onAtomicEvent={handleAtomicEvent}
-                      onCancelListing={handleCancelListing}
-                      onRequireSignIn={() => setSignInModalOpen(true)}
-                    />
-                  )}
-                </main>
-              </div>
-
-              <QuickLookDialog
-                edition={quickLookEdition}
-                isOwned={quickLookEdition ? ownedIds.has(quickLookEdition.id) : false}
-                onClose={() => setQuickLookEdition(null)}
-                onAcquire={handleRequestAtomicBuy}
-              />
-
-              <AtomicCheckoutDialog
-                edition={checkoutEdition}
-                onClose={() => setCheckoutEdition(null)}
-                onSettled={handleAtomicSettled}
-                onAtomicEvent={handleAtomicEvent}
-              />
-
-              <SignInDialog
-                open={signInModalOpen}
-                onClose={() => setSignInModalOpen(false)}
-                onSuccess={handleAuthSuccess}
-              />
-            </div>
-          </SpectrumProvider>
-        </PrimerThemeProvider>
+        <MarketplaceShell />
       </SolanaWalletProvider>
     </PorscheDesignSystemProvider>
   );

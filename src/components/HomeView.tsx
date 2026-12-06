@@ -1,6 +1,6 @@
 import { ActionButton } from '@adobe/react-spectrum';
 import { PButton, PHeading, PText } from '@porsche-design-system/components-react';
-import { ArrowRightIcon, EyeIcon, PlusIcon } from '@primer/octicons-react';
+import { ArrowRight, Eye, Plus } from 'lucide-react';
 import { getNftTypeMeta } from '../lib/nftTypes';
 import type { MarketplaceEdition, NavTabId } from '../types/marketplace';
 import { formatSol } from '../utils/marketplaceLogic';
@@ -46,7 +46,7 @@ export function HomeView({ editions, onNavigate, onInspectEdition }: HomeViewPro
             >
               <md-ripple></md-ripple>
               <span>Browse Mint Market</span>
-              <ArrowRightIcon size={15} />
+              <ArrowRight size={15} />
             </button>
 
             <PButton
@@ -55,7 +55,7 @@ export function HomeView({ editions, onNavigate, onInspectEdition }: HomeViewPro
               onClick={() => onNavigate('mint-machine')}
             >
               <span className="inline-flex items-center gap-2 font-heading text-xs">
-                <PlusIcon size={14} />
+                <Plus size={14} />
                 Open Mint Machine
               </span>
             </PButton>
@@ -126,7 +126,7 @@ export function HomeView({ editions, onNavigate, onInspectEdition }: HomeViewPro
             className="font-heading text-xs font-semibold text-[#1F1916] hover:text-[#D81B80] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
           >
             <span>View Full Catalog</span>
-            <ArrowRightIcon size={14} />
+            <ArrowRight size={14} />
           </button>
         </div>
 
@@ -181,7 +181,7 @@ export function HomeView({ editions, onNavigate, onInspectEdition }: HomeViewPro
                     onClick={() => onInspectEdition(edition)}
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#98E2C6]/50 hover:bg-[#98E2C6]/80 text-[#1F1916] font-heading text-[11px] font-semibold cursor-pointer transition-colors border border-[#FFF8EE]/60"
                   >
-                    <EyeIcon size={13} />
+                    <Eye size={13} />
                     <span>Inspect</span>
                   </button>
                 </div>

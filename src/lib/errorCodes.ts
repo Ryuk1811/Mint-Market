@@ -136,8 +136,8 @@ export interface FormattedAppError {
   display: string;
 }
 
-export function formatCodeLine(code: string, message: string): string {
-  return `${code} · ${message}`;
+export function formatCodeLine(_code: string, message: string): string {
+  return message.replace(/^(?:\[)?MM-[A-Z]+-\d+(?:\])?\s*[·:\-]\s*/, '').trim();
 }
 
 export function formatAppError(
@@ -146,10 +146,11 @@ export function formatAppError(
   fallbackMessage: string = 'Something went wrong. Please try again.'
 ): FormattedAppError {
   if (err instanceof CodedError) {
+    const cleanMsg = sanitizeUserErrorText(err.message, fallbackMessage);
     return {
       code: err.code,
-      message: err.message,
-      display: formatCodeLine(err.code, err.message),
+      message: cleanMsg,
+      display: cleanMsg,
     };
   }
 
@@ -164,7 +165,7 @@ export function formatAppError(
     return {
       code: fallbackCode,
       message: fallbackMessage,
-      display: formatCodeLine(fallbackCode, fallbackMessage),
+      display: fallbackMessage,
     };
   }
 
@@ -174,72 +175,47 @@ export function formatAppError(
     return {
       code: prefixed[1],
       message: cleanMsg,
-      display: formatCodeLine(prefixed[1], cleanMsg),
+      display: cleanMsg,
     };
   }
 
   const lower = raw.toLowerCase();
 
   if (lower.includes('auth/popup-closed-by-user')) {
-    return {
-      code: 'MM-AUTH-001',
-      message: 'Sign-in was cancelled before completion.',
-      display: 'MM-AUTH-001 · Sign-in was cancelled before completion.',
-    };
+    const msg = 'Sign-in was cancelled before completion.';
+    return { code: 'MM-AUTH-001', message: msg, display: msg };
   }
   if (lower.includes('auth/popup-blocked')) {
-    return {
-      code: 'MM-AUTH-002',
-      message: 'Sign-in window was blocked by your browser. Allow popups and try again.',
-      display: 'MM-AUTH-002 · Sign-in window was blocked by your browser. Allow popups and try again.',
-    };
+    const msg = 'Sign-in window was blocked by your browser. Allow popups and try again.';
+    return { code: 'MM-AUTH-002', message: msg, display: msg };
   }
   if (lower.includes('auth/unauthorized-domain')) {
-    return {
-      code: 'MM-AUTH-403',
-      message: 'Sign-in is unavailable from this domain. Please use mintmarket.org.',
-      display: 'MM-AUTH-403 · Sign-in is unavailable from this domain. Please use mintmarket.org.',
-    };
+    const msg = 'Sign-in is unavailable from this domain. Please use mintmarket.org.';
+    return { code: 'MM-AUTH-403', message: msg, display: msg };
   }
   if (
     lower.includes('auth/user-not-found') ||
     lower.includes('auth/wrong-password') ||
     lower.includes('auth/invalid-credential')
   ) {
-    return {
-      code: 'MM-AUTH-401',
-      message: 'Incorrect email or password.',
-      display: 'MM-AUTH-401 · Incorrect email or password.',
-    };
+    const msg = 'Incorrect email or password.';
+    return { code: 'MM-AUTH-401', message: msg, display: msg };
   }
   if (lower.includes('auth/email-already-in-use')) {
-    return {
-      code: 'MM-AUTH-409',
-      message: 'This email is already registered. Sign in instead.',
-      display: 'MM-AUTH-409 · This email is already registered. Sign in instead.',
-    };
+    const msg = 'This email is already registered. Sign in instead.';
+    return { code: 'MM-AUTH-409', message: msg, display: msg };
   }
   if (lower.includes('user rejected') || lower.includes('rejected the request')) {
-    return {
-      code: 'MM-WAL-400',
-      message: 'Wallet approval was declined.',
-      display: 'MM-WAL-400 · Wallet approval was declined.',
-    };
+    const msg = 'Wallet approval was declined.';
+    return { code: 'MM-WAL-400', message: msg, display: msg };
   }
   if (lower.includes('connect a solana') || lower.includes('wallet does not support')) {
-    return {
-      code: 'MM-WAL-400',
-      message: 'Connect a compatible Solana wallet to continue.',
-      display: 'MM-WAL-400 · Connect a compatible Solana wallet to continue.',
-    };
+    const msg = 'Connect a compatible Solana wallet to continue.';
+    return { code: 'MM-WAL-400', message: msg, display: msg };
   }
   if (lower.includes('insufficient sol balance')) {
     const cleanBalanceMsg = sanitizeUserErrorText(raw, 'Insufficient SOL balance.');
-    return {
-      code: 'MM-WAL-402',
-      message: cleanBalanceMsg,
-      display: formatCodeLine('MM-WAL-402', cleanBalanceMsg),
-    };
+    return { code: 'MM-WAL-402', message: cleanBalanceMsg, display: cleanBalanceMsg };
   }
   if (
     lower.includes('duplicate') ||
@@ -247,11 +223,8 @@ export function formatAppError(
     lower.includes('already exists') ||
     lower.includes('already claimed')
   ) {
-    return {
-      code: 'MM-DUP-409',
-      message: 'This 1-of-1 artwork already exists on Mint Market.',
-      display: 'MM-DUP-409 · This 1-of-1 artwork already exists on Mint Market.',
-    };
+    const msg = 'This 1-of-1 artwork already exists on Mint Market.';
+    return { code: 'MM-DUP-409', message: msg, display: msg };
   }
   if (
     lower.includes('staging') ||
@@ -260,32 +233,20 @@ export function formatAppError(
     lower.includes('cidv1') ||
     lower.includes('archival failed')
   ) {
-    return {
-      code: 'MM-MED-404',
-      message: 'Artwork file is unavailable. Please re-upload your artwork and try again.',
-      display: 'MM-MED-404 · Artwork file is unavailable. Please re-upload your artwork and try again.',
-    };
+    const msg = 'Artwork file is unavailable. Please re-upload your artwork and try again.';
+    return { code: 'MM-MED-404', message: msg, display: msg };
   }
   if (lower.includes('sha-256') || lower.includes('sha256')) {
-    return {
-      code: 'MM-MED-400',
-      message: 'Upload a verified PNG, JPG, or SVG artwork before continuing.',
-      display: 'MM-MED-400 · Upload a verified PNG, JPG, or SVG artwork before continuing.',
-    };
+    const msg = 'Upload a verified PNG, JPG, or SVG artwork before continuing.';
+    return { code: 'MM-MED-400', message: msg, display: msg };
   }
   if (lower.includes('beneficiary') || lower.includes('on-curve')) {
-    return {
-      code: 'MM-FRM-004',
-      message: 'Enter a valid Solana wallet address.',
-      display: 'MM-FRM-004 · Enter a valid Solana wallet address.',
-    };
+    const msg = 'Enter a valid Solana wallet address.';
+    return { code: 'MM-FRM-004', message: msg, display: msg };
   }
   if (lower.includes('simulation failed') || lower.includes('instructionerror')) {
-    return {
-      code: 'MM-TX-422',
-      message: 'Transaction check failed. Verify your SOL balance and try again.',
-      display: 'MM-TX-422 · Transaction check failed. Verify your SOL balance and try again.',
-    };
+    const msg = 'Transaction check failed. Verify your SOL balance and try again.';
+    return { code: 'MM-TX-422', message: msg, display: msg };
   }
   if (
     lower.includes('rpc http') ||
@@ -294,18 +255,15 @@ export function formatAppError(
     lower.includes('networkerror') ||
     lower.includes('helius')
   ) {
-    return {
-      code: 'MM-NET-503',
-      message: 'Network request failed. Check your connection and try again.',
-      display: 'MM-NET-503 · Network request failed. Check your connection and try again.',
-    };
+    const msg = 'Network request failed. Check your connection and try again.';
+    return { code: 'MM-NET-503', message: msg, display: msg };
   }
 
   const sanitized = sanitizeUserErrorText(raw, fallbackMessage);
   return {
     code: fallbackCode,
     message: sanitized,
-    display: formatCodeLine(fallbackCode, sanitized),
+    display: sanitized,
   };
 }
 

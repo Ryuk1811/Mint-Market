@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Item, Picker, SearchField, Slider } from '@adobe/react-spectrum';
-import { SlidersIcon } from '@primer/octicons-react';
+import { useWallet } from '@solana/wallet-adapter-react';
+import {
+  AlertCircle,
+  Check,
+  Eye,
+  ShoppingBag,
+  SlidersHorizontal,
+  Wallet,
+} from 'lucide-react';
 import { NFT_TYPES, getNftTypeMeta } from '../lib/nftTypes';
 import { MIN_LISTING_PRICE_SOL } from '../lib/solanaConfig';
 import type {
@@ -11,10 +19,13 @@ import type {
 import {
   filterAndSortListings,
   formatSol,
+  resolveEditionActionState,
   type DateRangeFilter,
   type SortOption,
   type StatusFilter,
 } from '../utils/marketplaceLogic';
+import { NativeArtworkFrame } from './NativeArtworkFrame';
+import { useSolanaSession } from './SolanaWalletProvider';
 
 interface MintMarketViewProps {
   editions: readonly MarketplaceEdition[];
@@ -42,8 +53,11 @@ export function MintMarketView({
   ownedIds,
   onInspectEdition,
   onRequestAtomicBuy,
-  onAtomicEvent,
+  onAtomicEvent: _onAtomicEvent,
 }: MintMarketViewProps) {
+  const { connected, publicKey } = useWallet();
+  const { solBalance } = useSolanaSession();
+
   const [query, setQuery] = useState('');
   const [selectedTypes, setSelectedTypes] = useState<NftType[]>([]);
   const [dateRange, setDateRange] = useState<DateRangeFilter>('all');
@@ -125,8 +139,8 @@ export function MintMarketView({
   };
 
   return (
-    <div className="max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-20 space-y-5">
-      {/* Search, Sort & Multi-Facet Filter Dock */}
+    <div className="max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-20 space-y-6">
+      {/* Search, Sort & Filter Dock */}
       <div className="mm-glass-card rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3">
           <div className="flex-1">
@@ -155,7 +169,7 @@ export function MintMarketView({
               data-testid="market-result-count"
               className="font-heading text-xs font-medium text-[#4B4039] tabular-nums whitespace-nowrap"
             >
-              {filteredEditions.length} {filteredEditions.length === 1 ? 'edition' : 'editions'}
+              {filteredEditions.length} {filteredEditions.length === 1 ? 'listing' : 'listings'}
             </span>
 
             <button
@@ -170,7 +184,7 @@ export function MintMarketView({
               }`}
             >
               <md-ripple></md-ripple>
-              <SlidersIcon size={14} />
+              <SlidersHorizontal size={14} />
               <span>Filters</span>
             </button>
           </div>
@@ -346,11 +360,32 @@ export function MintMarketView({
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4 sm:gap-5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5 items-stretch">
           {filteredEditions.map((edition) => {
-            const isOwned = ownedIds.has(edition.id);
-            const isMinted = edition.status === 'minted';
+            const actionState = resolveEditionActionState(edition, {
+              isOwned: ownedIds.has(edition.id),
+              connected,
+              walletAddress: publicKey?.toBase58() ?? null,
+              solBalance,
+            });
             const typeMeta = getNftTypeMeta(edition.nftType);
+
+            const statusColorClass =
+              actionState.kind === 'owned'
+                ? 'text-[#1F1916]'
+                : actionState.kind === 'creator'
+                  ? 'text-[#1F1916] font-bold'
+                  : actionState.canCollect
+                    ? 'text-[#D81B80]'
+                    : 'text-[#6C5E54]';
+
+            const handleCardAction = () => {
+              if (!actionState.canCollect) {
+                onInspectEdition(edition);
+                return;
+              }
+              onRequestAtomicBuy(edition);
+            };
 
             return (
               <article
@@ -358,37 +393,52 @@ export function MintMarketView({
                 data-testid={`market-card-${edition.id}`}
                 onMouseEnter={() => setActiveCardId(edition.id)}
                 onFocus={() => setActiveCardId(edition.id)}
-                className="mm-glass-card mm-glass-card-interactive rounded-2xl p-3.5 flex flex-col justify-between gap-3"
+                className="mm-glass-card mm-glass-card-interactive rounded-2xl p-4 h-full flex flex-col justify-between gap-4"
               >
-                <div className="flex items-start justify-between gap-2">
-                  <h2 className="font-heading text-[13px] font-bold text-[#1F1916] leading-snug line-clamp-1">
-                    {edition.title}
-                  </h2>
-                </div>
+                <div className="space-y-3.5">
+                  {/* Top Row: Listing Code + Availability */}
+                  <div className="flex items-center justify-between gap-2 font-heading text-[11px]">
+                    <span className="font-bold text-[#6C5E54] tabular-nums">
+                      {edition.code}
+                    </span>
+                    <span className={`font-semibold ${statusColorClass}`}>
+                      {actionState.statusLabel}
+                    </span>
+                  </div>
 
-                <button
-                  type="button"
-                  onClick={() => onInspectEdition(edition)}
-                  aria-label={`Inspect ${edition.title}`}
-                  className="mm-glass-well rounded-xl p-1.5 overflow-hidden cursor-pointer border-0 text-left block w-full group focus-visible:outline-2 focus-visible:outline-[#D81B80]"
-                >
-                  <img
-                    src={edition.imageUrl}
-                    alt={edition.title}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-48 object-cover rounded-lg transition-transform duration-300 group-hover:scale-[1.03]"
-                  />
-                </button>
+                  {/* Uniform Stage with Snug Native-Ratio Inner Artwork Frame */}
+                  <button
+                    type="button"
+                    onClick={() => onInspectEdition(edition)}
+                    aria-label={`Inspect ${edition.title}`}
+                    className="w-full p-0 m-0 border-0 bg-transparent cursor-pointer block group focus-visible:outline-2 focus-visible:outline-[#D81B80] rounded-xl"
+                  >
+                    <NativeArtworkFrame
+                      src={edition.imageUrl}
+                      alt={edition.title}
+                      initialWidth={edition.imageWidth}
+                      initialHeight={edition.imageHeight}
+                      maxHeightPx={224}
+                      isVectorSvg={edition.imageMimeType === 'image/svg+xml'}
+                      fallbackTitle={edition.title}
+                      frameClassName="group-hover:border-[#D81B80]/55 group-hover:shadow-md"
+                    />
+                  </button>
 
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
+                  {/* Artwork Title & Creator with breathing space */}
+                  <div className="space-y-1.5 pt-1.5">
+                    <h2 className="font-heading text-sm font-bold text-[#1F1916] leading-snug line-clamp-1">
+                      {edition.title}
+                    </h2>
                     <div className="flex items-center gap-1.5 min-w-0">
                       <span
                         aria-hidden="true"
-                        className="w-2.5 h-2.5 rounded-[3px] shrink-0"
+                        className="w-2 h-2 rounded-[2px] shrink-0"
                         style={{
                           backgroundColor: typeMeta.indicatorHex,
-                          border: typeMeta.borderHex ? `1px solid ${typeMeta.borderHex}` : undefined,
+                          border: typeMeta.borderHex
+                            ? `1px solid ${typeMeta.borderHex}`
+                            : undefined,
                         }}
                       />
                       <span className="font-heading text-[11px] font-semibold text-[#1F1916] shrink-0">
@@ -401,31 +451,68 @@ export function MintMarketView({
                         {edition.craftedBy}
                       </span>
                     </div>
-                    <span className="font-heading text-sm font-bold text-[#1F1916] tabular-nums shrink-0">
-                      {formatSol(edition.priceSol, 2)}
-                    </span>
+                  </div>
+                </div>
+
+                {/* Footer Row: Price, Publish Date & Single CTA */}
+                <div className="flex items-end justify-between gap-3 pt-2.5 border-t border-[#1F1916]/10">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-heading text-sm font-bold text-[#1F1916] tabular-nums">
+                        {formatSol(edition.priceSol, 2)}
+                      </span>
+                      {actionState.isLowBalance && actionState.helperMessage && (
+                        <span
+                          title={actionState.helperMessage}
+                          className="inline-flex items-center gap-0.5 text-[10px] text-[#D81B80] font-semibold font-heading"
+                        >
+                          <AlertCircle size={10} />
+                          <span>Low SOL</span>
+                        </span>
+                      )}
+                    </div>
+                    <div className="font-heading text-[11px] text-[#6C5E54] truncate">
+                      {edition.publishedAtLabel}
+                    </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#1F1916]/10">
-                    <span className="font-heading text-[11px] text-[#6C5E54] truncate">
-                      {edition.publishedAtLabel}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        isOwned || isMinted
-                          ? onInspectEdition(edition)
-                          : onRequestAtomicBuy(edition)
-                      }
-                      className={`font-heading text-[11px] font-semibold cursor-pointer shrink-0 ${
-                        isOwned || isMinted
-                          ? 'text-[#1F1916]'
-                          : 'text-[#D81B80] hover:underline'
-                      }`}
-                    >
-                      {isOwned ? 'Owned' : isMinted ? 'Sold' : 'Collect'}
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCardAction}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-heading text-[11px] font-semibold cursor-pointer transition-colors shrink-0 ${
+                      !actionState.canCollect
+                        ? 'bg-[#E8D8C3]/75 text-[#1F1916] border border-[#FFF8EE]/70 hover:bg-[#98E2C6]/45'
+                        : actionState.kind === 'connect_to_collect'
+                          ? 'bg-[#1F1916] text-[#FFF9FB] hover:brightness-110 shadow-xs'
+                          : 'bg-[#D81B80] text-[#FFF9FB] hover:brightness-105 shadow-xs'
+                    }`}
+                  >
+                    {actionState.kind === 'owned' ? (
+                      <>
+                        <Check size={12} />
+                        <span>Owned</span>
+                      </>
+                    ) : actionState.kind === 'sold' ? (
+                      <span>Sold</span>
+                    ) : actionState.kind === 'creator' ? (
+                      <span>Your Listing</span>
+                    ) : actionState.kind === 'exhibition' ? (
+                      <>
+                        <Eye size={12} />
+                        <span>Inspect</span>
+                      </>
+                    ) : actionState.kind === 'connect_to_collect' ? (
+                      <>
+                        <Wallet size={12} />
+                        <span>Connect &amp; Collect</span>
+                      </>
+                    ) : (
+                      <>
+                        <ShoppingBag size={12} />
+                        <span>Collect</span>
+                      </>
+                    )}
+                  </button>
                 </div>
               </article>
             );

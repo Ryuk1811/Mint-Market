@@ -2,15 +2,15 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useWallet } from '@solana/wallet-adapter-react';
 import { PHeading } from '@porsche-design-system/components-react';
 import {
-  AlertIcon,
-  ArrowUpRightIcon,
-  EyeIcon,
-  LinkExternalIcon,
-  PlusIcon,
-  SyncIcon,
-  TrashIcon,
-} from '@primer/octicons-react';
-import { formatAppError, formatCodeLine } from '../lib/errorCodes';
+  AlertTriangle,
+  ArrowUpRight,
+  Eye,
+  ExternalLink,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react';
+import { formatAppError } from '../lib/errorCodes';
 import type { User } from '../lib/firebaseClient';
 import {
   verifyListingsParity,
@@ -150,7 +150,7 @@ export function DashboardView({
           className="relative overflow-hidden inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs font-semibold cursor-pointer shadow-md"
         >
           <md-ripple></md-ripple>
-          <PlusIcon size={14} />
+          <Plus size={14} />
           <span>New Listing</span>
         </button>
       </div>
@@ -214,7 +214,7 @@ export function DashboardView({
               data-testid="dashboard-refresh-listings-btn"
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E8D8C3]/65 hover:bg-[#98E2C6]/45 border border-[#FFF8EE]/65 text-[#1F1916] font-heading text-xs font-semibold cursor-pointer disabled:opacity-60"
             >
-              <SyncIcon size={13} />
+              <RefreshCw size={13} />
               <span>{refreshingListings ? 'Refreshing...' : 'Refresh'}</span>
             </button>
           )}
@@ -334,8 +334,8 @@ export function DashboardView({
                           </span>
                           {hasSyncIssue && (
                             <div className="flex items-center gap-1 font-body text-[11px] text-[#D81B80]">
-                              <AlertIcon size={11} />
-                              <span>{formatCodeLine('MM-LST-409', 'Listing state out of sync')}</span>
+                              <AlertTriangle size={11} />
+                              <span>Listing state out of sync</span>
                             </div>
                           )}
                         </div>
@@ -355,7 +355,7 @@ export function DashboardView({
                               data-testid={`cancel-purge-${item.id}`}
                               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#D81B80] text-[#FFF9FB] font-heading text-[11px] font-semibold cursor-pointer hover:brightness-105 disabled:opacity-60"
                             >
-                              <TrashIcon size={12} />
+                              <Trash2 size={12} />
                               <span>
                                 {cancellingId === item.id ? 'Cancelling...' : 'Cancel Listing'}
                               </span>
@@ -373,7 +373,7 @@ export function DashboardView({
                                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#98E2C6]/45 text-[#1F1916] font-heading text-[11px] font-semibold hover:underline"
                                 >
                                   <span>Metadata</span>
-                                  <LinkExternalIcon size={11} />
+                                  <ExternalLink size={11} />
                                 </a>
                               )}
                               {item.mintTxSignature && (
@@ -384,7 +384,7 @@ export function DashboardView({
                                   className="inline-flex items-center gap-1 font-heading text-[11px] font-semibold text-[#D81B80] hover:underline"
                                 >
                                   <span>Transaction</span>
-                                  <LinkExternalIcon size={11} />
+                                  <ExternalLink size={11} />
                                 </a>
                               )}
                             </>
@@ -413,7 +413,7 @@ export function DashboardView({
               className="font-heading text-xs font-semibold text-[#D81B80] inline-flex items-center gap-1 cursor-pointer hover:underline"
             >
               <span>Browse Market</span>
-              <ArrowUpRightIcon size={13} />
+              <ArrowUpRight size={13} />
             </button>
           </div>
 
@@ -487,7 +487,7 @@ export function DashboardView({
                         className="inline-flex items-center gap-0.5 text-[#D81B80] hover:underline font-heading"
                       >
                         <span>Transaction</span>
-                        <LinkExternalIcon size={10} />
+                        <ExternalLink size={10} />
                       </a>
                     )}
                   </div>
@@ -554,7 +554,7 @@ export function DashboardView({
                       className="inline-flex items-center gap-1 text-[#D81B80] font-semibold hover:underline"
                     >
                       <span>Explorer</span>
-                      <LinkExternalIcon size={11} />
+                      <ExternalLink size={11} />
                     </a>
                   </div>
                 </div>
@@ -643,7 +643,7 @@ export function DashboardView({
                             className="inline-flex items-center gap-1 text-[#D81B80] hover:underline"
                           >
                             <span>Collected</span>
-                            <LinkExternalIcon size={11} />
+                            <ExternalLink size={11} />
                           </a>
                         ) : (
                           'Owned'
@@ -658,7 +658,7 @@ export function DashboardView({
                           onClick={() => onInspectEdition(item)}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#98E2C6]/55 hover:bg-[#98E2C6]/85 font-heading text-xs font-semibold text-[#1F1916] cursor-pointer transition-colors border border-[#FFF8EE]/60"
                         >
-                          <EyeIcon size={12} />
+                          <Eye size={12} />
                           <span>Inspect</span>
                         </button>
                       </td>
