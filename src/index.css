@@ -85,10 +85,19 @@
   --spectrum-actionbutton-background-color-hover: rgba(152, 226, 198, 0.55);
   --spectrum-actionbutton-border-radius: 12px;
 
+  /* Dynamic autoscaling defaults (also updated live from window ResizeObserver) */
+  --mm-nav-clearance: 4.5rem;
+  --mm-shell-max: min(94vw, 86rem);
+  --mm-shell-pad: clamp(0.875rem, 2.5vw, 2.25rem);
+
   color-scheme: light;
 }
 
 @layer base {
+  html {
+    font-size: clamp(13.5px, calc(11.6px + 0.25vw + 0.08vh), 18.5px);
+  }
+
   html,
   body {
     margin: 0;
@@ -372,10 +381,75 @@ p-divider {
   font-family: var(--mm-font-body) !important;
 }
 
+/* Fluid responsive page shell adapting continuously to active window width with zero width locking */
+.mm-page-shell {
+  width: 100%;
+  max-width: none;
+  margin-inline: auto;
+  padding-inline: clamp(1rem, 2.5vw, 3rem);
+}
+
+/* Free-floating Hero NFT Waterfall Cascade (container-query scaled to any window width) */
+.mm-waterfall-stage {
+  container-type: inline-size;
+  height: clamp(20.5rem, min(80cqi, 64dvh), 35.5rem);
+  --mm-y-start: -46cqi;
+}
+
+.mm-waterfall-card {
+  width: clamp(5.75rem, 24cqi, 9.5rem);
+}
+
+@keyframes mm-waterfall-drop {
+  0% {
+    opacity: 0;
+    transform: translate3d(calc(var(--mm-x-start, 0) * 0.28cqi), var(--mm-y-start, -46cqi), 0) rotate(var(--mm-rot-start, -18deg)) scale(calc(var(--mm-scale, 0.9) * 0.92));
+  }
+  12% {
+    opacity: 1;
+  }
+  56% {
+    opacity: 1;
+    transform: translate3d(calc(var(--mm-x-end, 0) * 0.11cqi), -13cqi, 0) rotate(var(--mm-rot-mid, 8deg)) scale(var(--mm-scale, 0.9));
+  }
+  78% {
+    opacity: 1;
+    transform: translate3d(calc(var(--mm-x-end, 0) * 0.28cqi), 2.5cqi, 0) rotate(var(--mm-rot-end, -6deg)) scale(var(--mm-scale, 0.9));
+  }
+  90% {
+    opacity: 0.94;
+    transform: translate3d(calc(var(--mm-x-end, 0) * 0.28cqi), 3.5cqi, 0) rotate(var(--mm-rot-end, -6deg)) scale(var(--mm-scale, 0.9));
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(calc(var(--mm-x-end, 0) * 0.28cqi), 5.5cqi, 0) rotate(var(--mm-rot-end, -6deg)) scale(calc(var(--mm-scale, 0.9) * 0.95));
+  }
+}
+
+.mm-waterfall-falling {
+  animation-name: mm-waterfall-drop;
+  animation-duration: var(--mm-dur, 7.6s);
+  animation-delay: var(--mm-delay, 0s);
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  animation-iteration-count: infinite;
+  will-change: transform, opacity;
+}
+
+.mm-waterfall-stage:hover .mm-waterfall-falling,
+.mm-waterfall-stage[data-paused='true'] .mm-waterfall-falling {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mm-glass-card,
   .mm-glass-card-interactive:hover {
     transition: none;
     transform: none;
+  }
+
+  .mm-waterfall-falling {
+    animation: none;
+    opacity: 1;
+    transform: translate3d(calc(var(--mm-x-end, 0) * 0.28cqi), -16cqi, 0) rotate(var(--mm-rot-end, -6deg)) scale(var(--mm-scale, 0.9));
   }
 }

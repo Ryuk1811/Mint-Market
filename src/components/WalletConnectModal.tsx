@@ -65,7 +65,7 @@ export function WalletConnectModal({ open, onClose, contextMessage }: WalletConn
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="mm-glass-card relative w-full max-w-lg rounded-2xl p-6 sm:p-7 space-y-5">
+      <div className="mm-glass-card relative w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl p-[clamp(1.15rem,2.5vw,1.75rem)] space-y-5">
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-1">
             <PHeading

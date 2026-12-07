@@ -244,7 +244,7 @@ export function AtomicCheckoutDialog({
         if (e.target === e.currentTarget && !busy) onClose();
       }}
     >
-      <div className="mm-glass-card relative w-full max-w-xl rounded-2xl p-6 sm:p-7 space-y-5">
+      <div className="mm-glass-card relative w-full max-w-xl max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl p-[clamp(1.1rem,2.5vw,1.75rem)] space-y-5">
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-1">
             <span className="font-heading text-xs font-bold text-[#D81B80]">

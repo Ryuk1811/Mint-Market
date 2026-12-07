@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { computeFluidArtworkHeightPx } from '../utils/responsiveScale';
 
 interface NativeArtworkFrameProps {
   src: string;
@@ -70,11 +71,16 @@ export function NativeArtworkFrame({
 
     const measure = () => {
       const rect = node.getBoundingClientRect();
-      const viewportCap =
-        maxViewportHeightRatio && typeof window !== 'undefined'
-          ? Math.max(180, Math.floor(window.innerHeight * maxViewportHeightRatio))
+      const effectiveMaxH =
+        typeof window !== 'undefined'
+          ? computeFluidArtworkHeightPx(
+              window.innerWidth,
+              window.innerHeight,
+              maxViewportHeightRatio ?? 0.34,
+              Math.min(176, maxHeightPx),
+              maxHeightPx
+            )
           : maxHeightPx;
-      const effectiveMaxH = Math.min(maxHeightPx, viewportCap);
       if (rect.width > 0) {
         setStageSize({
           width: rect.width,

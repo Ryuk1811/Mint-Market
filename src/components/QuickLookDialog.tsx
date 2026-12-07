@@ -74,7 +74,7 @@ export function QuickLookDialog({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="mm-glass-card relative w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl p-5 sm:p-7">
+      <div className="mm-glass-card relative w-full max-w-3xl max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl p-[clamp(1.1rem,2.5vw,1.75rem)]">
         <md-elevation></md-elevation>
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">

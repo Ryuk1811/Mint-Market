@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Provider as SpectrumProvider, lightTheme } from '@adobe/react-spectrum';
 import { useWallet } from '@solana/wallet-adapter-react';
 import { auth, logOut, onAuthStateChanged, type User } from './lib/firebaseClient';
@@ -21,6 +22,7 @@ import { MintMachineView } from './components/MintMachineView';
 import { PortfolioView } from './components/PortfolioView';
 import { QuickLookDialog } from './components/QuickLookDialog';
 import { SignInDialog } from './components/SignInDialog';
+import { SiteFooter } from './components/SiteFooter';
 import {
   INITIAL_ACTIVITY,
   INITIAL_EDITIONS,
@@ -33,6 +35,7 @@ import type {
   MarketplaceEdition,
   MintStudioConfig,
   NavTabId,
+  NftType,
 } from './types/marketplace';
 import { formatSol, isUserMarketListing } from './utils/marketplaceLogic';
 
@@ -69,6 +72,22 @@ function MarketplaceShell() {
   const [quickLookEdition, setQuickLookEdition] = useState<MarketplaceEdition | null>(null);
   const [checkoutEdition, setCheckoutEdition] = useState<MarketplaceEdition | null>(null);
   const [pendingBuyEdition, setPendingBuyEdition] = useState<MarketplaceEdition | null>(null);
+  const [marketCategoryFilter, setMarketCategoryFilter] = useState<NftType | null>(null);
+
+  const handleSelectTab = useCallback((tab: NavTabId) => {
+    setActiveTab(tab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleJumpToCategory = useCallback((nftType: NftType) => {
+    setMarketCategoryFilter(nftType);
+    setActiveTab('mint-market');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleConsumeInitialCategory = useCallback(() => {
+    setMarketCategoryFilter(null);
+  }, []);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
@@ -341,61 +360,79 @@ function MarketplaceShell() {
         UNSAFE_style={{ background: 'transparent', minHeight: '100vh' }}
       >
         <div className="mm-canvas-backdrop min-h-screen flex flex-col">
-          <div className="relative z-10 flex-1 flex flex-col pt-24 sm:pt-28">
+          <div
+            className="relative z-10 flex-1 flex flex-col"
+            style={{ paddingTop: 'var(--mm-nav-clearance, 4.5rem)' }}
+          >
             <TopNavBar
               activeTab={activeTab}
-              onSelectTab={setActiveTab}
+              onSelectTab={handleSelectTab}
               isSignedIn={isSignedIn}
               userName={userName}
               onAuthClick={handleAuthClick}
             />
 
             <main className="flex-1">
-              {activeTab === 'home' && (
-                <HomeView
-                  editions={editions}
-                  onNavigate={setActiveTab}
-                  onInspectEdition={setQuickLookEdition}
-                />
-              )}
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={activeTab}
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                >
+                  {activeTab === 'home' && (
+                    <HomeView
+                      editions={editions}
+                      onNavigate={handleSelectTab}
+                      onJumpToCategory={handleJumpToCategory}
+                      onInspectEdition={setQuickLookEdition}
+                    />
+                  )}
 
-              {activeTab === 'docs' && <DocsView />}
+                  {activeTab === 'docs' && <DocsView />}
 
-              {activeTab === 'mint-market' && (
-                <MintMarketView
-                  editions={editions}
-                  ownedIds={ownedIds}
-                  onInspectEdition={setQuickLookEdition}
-                  onRequestAtomicBuy={handleRequestAtomicBuy}
-                  onAtomicEvent={handleAtomicEvent}
-                />
-              )}
+                  {activeTab === 'mint-market' && (
+                    <MintMarketView
+                      editions={editions}
+                      ownedIds={ownedIds}
+                      initialCategory={marketCategoryFilter}
+                      onConsumeInitialCategory={handleConsumeInitialCategory}
+                      onInspectEdition={setQuickLookEdition}
+                      onRequestAtomicBuy={handleRequestAtomicBuy}
+                      onAtomicEvent={handleAtomicEvent}
+                    />
+                  )}
 
-              {activeTab === 'mint-machine' && (
-                <MintMachineView
-                  config={studioConfig}
-                  onChangeConfig={setStudioConfig}
-                  onLazyListed={handleLazyListed}
-                  onSelfMinted={handleSelfMinted}
-                  nextSequenceNumber={editions.length + 1}
-                  onNavigate={setActiveTab}
-                  onAtomicEvent={handleAtomicEvent}
-                  isSignedIn={isSignedIn}
-                  onRequireSignIn={() => setSignInModalOpen(true)}
-                />
-              )}
+                  {activeTab === 'mint-machine' && (
+                    <MintMachineView
+                      config={studioConfig}
+                      onChangeConfig={setStudioConfig}
+                      onLazyListed={handleLazyListed}
+                      onSelfMinted={handleSelfMinted}
+                      nextSequenceNumber={editions.length + 1}
+                      onNavigate={handleSelectTab}
+                      onAtomicEvent={handleAtomicEvent}
+                      isSignedIn={isSignedIn}
+                      onRequireSignIn={() => setSignInModalOpen(true)}
+                    />
+                  )}
 
-              {activeTab === 'portfolio' && (
-                <PortfolioView
-                  currentUser={currentUser}
-                  creatorListings={creatorListings}
-                  onInspectEdition={setQuickLookEdition}
-                  onNavigate={setActiveTab}
-                  onCancelListing={handleCancelListing}
-                  onRequireSignIn={() => setSignInModalOpen(true)}
-                />
-              )}
+                  {activeTab === 'portfolio' && (
+                    <PortfolioView
+                      currentUser={currentUser}
+                      creatorListings={creatorListings}
+                      onInspectEdition={setQuickLookEdition}
+                      onNavigate={handleSelectTab}
+                      onCancelListing={handleCancelListing}
+                      onRequireSignIn={() => setSignInModalOpen(true)}
+                    />
+                  )}
+                </motion.div>
+              </AnimatePresence>
             </main>
+
+            <SiteFooter />
           </div>
 
           <QuickLookDialog
@@ -425,10 +462,12 @@ function MarketplaceShell() {
 
 export default function App() {
   return (
-    <PorscheDesignSystemProvider>
-      <SolanaWalletProvider>
-        <MarketplaceShell />
-      </SolanaWalletProvider>
-    </PorscheDesignSystemProvider>
+    <MotionConfig reducedMotion="user">
+      <PorscheDesignSystemProvider>
+        <SolanaWalletProvider>
+          <MarketplaceShell />
+        </SolanaWalletProvider>
+      </PorscheDesignSystemProvider>
+    </MotionConfig>
   );
 }

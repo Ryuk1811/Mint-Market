@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useWallet } from '@solana/wallet-adapter-react';
 import {
   ArrowUpRight,
@@ -13,7 +13,10 @@ import {
 } from 'lucide-react';
 import type { NavTabId } from '../types/marketplace';
 import { formatSol, truncateAddress } from '../utils/marketplaceLogic';
+import { computeDynamicShellClearancePx } from '../utils/responsiveScale';
 import { useSolanaSession } from './SolanaWalletProvider';
+
+import { BrandSignature } from './BrandIdentity';
 
 interface TopNavBarProps {
   activeTab: NavTabId;
@@ -42,6 +45,34 @@ export function TopNavBar({
   const { solBalance, setWalletModalOpen, refreshWalletData } = useSolanaSession();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const headerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const headerNode = headerRef.current;
+    if (!headerNode) return;
+
+    const updateClearance = () => {
+      const rect = headerNode.getBoundingClientRect();
+      if (rect.height > 0) {
+        const px = computeDynamicShellClearancePx(rect.height, 8);
+        document.documentElement.style.setProperty('--mm-nav-clearance', `${px}px`);
+      }
+    };
+
+    updateClearance();
+    window.addEventListener('resize', updateClearance);
+
+    if (typeof ResizeObserver === 'undefined') {
+      return () => window.removeEventListener('resize', updateClearance);
+    }
+
+    const observer = new ResizeObserver(updateClearance);
+    observer.observe(headerNode);
+    return () => {
+      window.removeEventListener('resize', updateClearance);
+      observer.disconnect();
+    };
+  }, [mobileMenuOpen, connected]);
 
   const address = publicKey?.toBase58() ?? '';
 
@@ -58,42 +89,19 @@ export function TopNavBar({
   };
 
   return (
-    <header className="fixed top-0 left-0 right-0 z-50 px-4 sm:px-6 lg:px-8 pt-4 pb-2 bg-transparent pointer-events-none">
-      <div className="mm-glass-nav max-w-[1380px] mx-auto rounded-2xl px-4 sm:px-6 py-3 flex items-center justify-between gap-3 sm:gap-6 pointer-events-auto shadow-lg">
-        {/* Zone 1 (Left): Logo + Brand Name */}
+    <header
+      ref={headerRef}
+      className="fixed top-0 left-0 right-0 z-50 px-[clamp(0.75rem,2.4vw,2rem)] pt-3 pb-1.5 bg-transparent pointer-events-none"
+    >
+      <div className="mm-glass-nav max-w-[var(--mm-shell-max,min(94vw,86rem))] mx-auto rounded-2xl px-[clamp(0.875rem,2vw,1.5rem)] py-2 flex items-center justify-between gap-[clamp(0.5rem,1.8vw,1.5rem)] pointer-events-auto shadow-lg">
+        {/* Zone 1 (Left): 1x Logo + Brand Wordmark */}
         <button
           type="button"
           onClick={() => handleSelect('home')}
-          className="flex items-center gap-2.5 shrink-0 whitespace-nowrap rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#D81B80] cursor-pointer bg-transparent border-0 p-0"
+          className="flex items-center shrink-0 whitespace-nowrap rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#D81B80] cursor-pointer bg-transparent border-0 p-0"
           aria-label="Mint Market Home"
         >
-          <span
-            className="w-8 h-8 rounded-xl flex items-center justify-center shadow-sm border border-[#FFF8EE]/70"
-            style={{
-              background:
-                'linear-gradient(135deg, #98E2C6 0%, #E8D8C3 55%, rgba(216, 27, 128, 0.28) 100%)',
-            }}
-            aria-hidden="true"
-          >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-              <path
-                d="M12 2.5L20 7.2V16.8L12 21.5L4 16.8V7.2L12 2.5Z"
-                stroke="#1F1916"
-                strokeWidth="1.75"
-                strokeLinejoin="round"
-              />
-              <path
-                d="M12 2.5V12M12 12L20 7.2M12 12L4 7.2"
-                stroke="#D81B80"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-              />
-              <rect x="10" y="10" width="4" height="4" rx="1" fill="#D81B80" />
-            </svg>
-          </span>
-          <span className="font-heading text-base sm:text-lg font-bold tracking-tight text-[#1F1916]">
-            Mint <span className="text-[#D81B80]">Market</span>
-          </span>
+          <BrandSignature />
         </button>
 
         {/* Zone 2 (Center): Single-line Navigation Tabs */}

@@ -64,13 +64,16 @@ export function DocsView() {
   };
 
   return (
-    <div className="max-w-[1340px] mx-auto px-4 sm:px-6 lg:px-8 pt-2 pb-5 lg:h-[calc(100vh-7rem)]">
-      <div className="flex flex-col lg:flex-row items-start gap-6 h-full">
+    <div
+      className="mm-page-shell pt-2 pb-5 lg:h-[calc(100dvh-var(--mm-nav-clearance,4.5rem)-0.75rem)]"
+    >
+      <div className="flex flex-col lg:flex-row items-start gap-[clamp(1rem,2vw,1.5rem)] h-full">
         {/* Permanently Locked Guide Sidebar */}
         <aside
           aria-label="Guide Contents"
           data-testid="docs-locked-guide"
-          className="w-full lg:w-64 xl:w-72 shrink-0 sticky top-24 lg:sticky lg:top-28 lg:self-start z-20"
+          style={{ top: 'var(--mm-nav-clearance, 4.5rem)' }}
+          className="w-full lg:w-[clamp(15rem,20vw,18rem)] shrink-0 sticky lg:sticky lg:self-start z-20"
         >
           <div className="mm-glass-nav rounded-2xl p-4 shadow-lg flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#1F1916]/10">

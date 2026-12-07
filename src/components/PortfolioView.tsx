@@ -98,6 +98,27 @@ export function PortfolioView({
     [creatorListings]
   );
 
+  const stats = useMemo(() => {
+    const soldItems = creatorListings.filter((item) => item.status === 'minted');
+    const totalVolume = soldItems.reduce((acc, item) => acc + item.priceSol, 0);
+    const activeItems = creatorListings.filter(
+      (item) => item.status === 'listed' || item.status === 'settling'
+    );
+    const floor =
+      activeItems.length > 0
+        ? Math.min(...activeItems.map((item) => item.priceSol))
+        : null;
+
+    return {
+      allCount: counts.all,
+      listedCount: counts.listed,
+      soldCount: counts.sold,
+      cancelledCount: counts.cancelled,
+      volumeLabel: totalVolume > 0 ? formatSol(totalVolume, 2) : '0.00 SOL',
+      floorLabel: floor !== null ? formatSol(floor, 2) : 'None',
+    };
+  }, [creatorListings, counts]);
+
   const filteredListings = useMemo(
     () =>
       filterPortfolioListings(creatorListings, {
@@ -158,7 +179,7 @@ export function PortfolioView({
   };
 
   return (
-    <div className="max-w-[1340px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-20 space-y-6">
+    <div className="mm-page-shell pt-2 pb-[clamp(2.5rem,6vw,4rem)] space-y-6">
       {/* Control Center Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
@@ -205,7 +226,7 @@ export function PortfolioView({
       <section
         aria-label="Market Listings Control Center"
         data-testid="portfolio-creator-listings"
-        className="mm-glass-card rounded-2xl p-5 sm:p-6 space-y-5"
+        className="mm-glass-card rounded-2xl p-5 sm:p-6 space-y-6"
       >
         {listingsError && (
           <div
@@ -217,17 +238,143 @@ export function PortfolioView({
           </div>
         )}
 
+        {/* Persistent 6-Stat Metric Dock (Always displayed, values 0 / None when empty) */}
+        <div
+          data-testid="portfolio-stats-grid"
+          className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9.5rem),1fr))] gap-3"
+        >
+          <div className="rounded-xl bg-[#F1E5D5]/70 border border-[#FFF8EE]/70 p-3.5 space-y-1">
+            <span className="font-heading text-[10px] uppercase font-semibold text-[#6C5E54]">
+              Total Works
+            </span>
+            <div className="font-heading text-lg sm:text-xl font-bold text-[#1F1916] tabular-nums">
+              {stats.allCount}
+            </div>
+          </div>
+          <div className="rounded-xl bg-[#F1E5D5]/70 border border-[#FFF8EE]/70 p-3.5 space-y-1">
+            <span className="font-heading text-[10px] uppercase font-semibold text-[#6C5E54]">
+              Active Listed
+            </span>
+            <div className="font-heading text-lg sm:text-xl font-bold text-[#D81B80] tabular-nums">
+              {stats.listedCount}
+            </div>
+          </div>
+          <div className="rounded-xl bg-[#F1E5D5]/70 border border-[#FFF8EE]/70 p-3.5 space-y-1">
+            <span className="font-heading text-[10px] uppercase font-semibold text-[#6C5E54]">
+              Works Sold
+            </span>
+            <div className="font-heading text-lg sm:text-xl font-bold text-[#16794F] tabular-nums">
+              {stats.soldCount}
+            </div>
+          </div>
+          <div className="rounded-xl bg-[#F1E5D5]/70 border border-[#FFF8EE]/70 p-3.5 space-y-1">
+            <span className="font-heading text-[10px] uppercase font-semibold text-[#6C5E54]">
+              Cancelled
+            </span>
+            <div className="font-heading text-lg sm:text-xl font-bold text-[#6C5E54] tabular-nums">
+              {stats.cancelledCount}
+            </div>
+          </div>
+          <div className="rounded-xl bg-[#F1E5D5]/70 border border-[#FFF8EE]/70 p-3.5 space-y-1">
+            <span className="font-heading text-[10px] uppercase font-semibold text-[#6C5E54]">
+              Total Sales
+            </span>
+            <div className="font-heading text-lg sm:text-xl font-bold text-[#1F1916] tabular-nums">
+              {stats.volumeLabel}
+            </div>
+          </div>
+          <div className="rounded-xl bg-[#F1E5D5]/70 border border-[#FFF8EE]/70 p-3.5 space-y-1">
+            <span className="font-heading text-[10px] uppercase font-semibold text-[#6C5E54]">
+              Floor Listing
+            </span>
+            <div className="font-heading text-lg sm:text-xl font-bold text-[#1F1916] tabular-nums">
+              {stats.floorLabel}
+            </div>
+          </div>
+        </div>
+
+        {/* Persistent Status Filter Tabs & Search Toolbar (Always visible) */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#1F1916]/10">
+          <div
+            role="tablist"
+            aria-label="Filter listings by status"
+            className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#E8D8C3]/55 border border-[#FFF8EE]/70"
+          >
+            {STATUS_TABS.map((tab) => {
+              const active = statusFilter === tab.key;
+              const count = counts[tab.key];
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => {
+                    setStatusFilter(tab.key);
+                    setConfirmCancelId(null);
+                  }}
+                  data-testid={`portfolio-tab-${tab.key}`}
+                  className={`px-3 py-1.5 rounded-lg font-heading text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                    active
+                      ? 'bg-[#1F1916] text-[#FFF9FB] shadow-xs'
+                      : 'text-[#4B4039] hover:text-[#1F1916]'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span
+                    className={`tabular-nums text-[11px] ${
+                      active ? 'text-[#98E2C6]' : 'text-[#6C5E54]'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="relative w-full sm:w-72">
+            <Search
+              size={14}
+              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#6C5E54] pointer-events-none"
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setConfirmCancelId(null);
+              }}
+              placeholder="Search title, code, or wallet..."
+              aria-label="Search listed works"
+              data-testid="portfolio-search-input"
+              className="w-full pl-9 pr-8 py-2 rounded-xl bg-[#FFF8EE]/80 border border-[#1F1916]/15 font-body text-xs text-[#1F1916] placeholder:text-[#6C5E54] focus:outline-none focus:border-[#D81B80]"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6C5E54] hover:text-[#1F1916] cursor-pointer"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Listings Section (Table or clean empty state with 0 / None) */}
         {!currentUser ? (
-          <div className="py-10 px-4 text-center space-y-4">
-            <div className="mx-auto w-11 h-11 rounded-xl bg-[#E8D8C3]/70 border border-[#FFF8EE]/70 flex items-center justify-center text-[#1F1916]">
-              <Layers size={20} />
+          <div className="py-8 px-4 text-center space-y-3.5 bg-[#F1E5D5]/40 rounded-xl border border-[#FFF8EE]/60">
+            <div className="mx-auto w-10 h-10 rounded-xl bg-[#E8D8C3]/70 border border-[#FFF8EE]/70 flex items-center justify-center text-[#1F1916]">
+              <Layers size={18} />
             </div>
             <div className="space-y-1 max-w-md mx-auto">
-              <h2 className="font-heading text-base font-bold text-[#1F1916]">
-                Sign in to manage your listings
+              <h2 className="font-heading text-sm font-bold text-[#1F1916]">
+                Not signed in &middot; Stats initialized to 0 / None
               </h2>
-              <p className="font-body text-xs sm:text-sm text-[#4B4039]">
-                Your Portfolio displays all 1-of-1 works you have listed on Mint Market, along with payout destinations and live sale status.
+              <p className="font-body text-xs text-[#4B4039]">
+                Sign in to view your active market listings, check live status, and manage payout wallets.
               </p>
             </div>
             <button
@@ -237,20 +384,20 @@ export function PortfolioView({
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs font-semibold cursor-pointer shadow-sm whitespace-nowrap"
             >
               <LogIn size={14} />
-              <span>Sign In</span>
+              <span>Sign In to Sync</span>
             </button>
           </div>
         ) : creatorListings.length === 0 ? (
-          <div className="py-10 px-4 text-center space-y-4">
-            <div className="mx-auto w-11 h-11 rounded-xl bg-[#98E2C6]/45 border border-[#FFF8EE]/70 flex items-center justify-center text-[#1F1916]">
-              <Layers size={20} />
+          <div className="py-8 px-4 text-center space-y-3.5 bg-[#F1E5D5]/40 rounded-xl border border-[#FFF8EE]/60">
+            <div className="mx-auto w-10 h-10 rounded-xl bg-[#98E2C6]/45 border border-[#FFF8EE]/70 flex items-center justify-center text-[#1F1916]">
+              <Layers size={18} />
             </div>
             <div className="space-y-1 max-w-md mx-auto">
-              <h2 className="font-heading text-base font-bold text-[#1F1916]">
-                No market listings yet
+              <h2 className="font-heading text-sm font-bold text-[#1F1916]">
+                No market listings yet &middot; Stats at 0 / None
               </h2>
-              <p className="font-body text-xs sm:text-sm text-[#4B4039]">
-                Publish a 1-of-1 artwork as a MintMarket Listing in Mint Machine to track its status and payout controls here.
+              <p className="font-body text-xs text-[#4B4039]">
+                Publish a 1-of-1 edition in Mint Machine as a MintMarket Listing to manage its status and payout controls here.
               </p>
             </div>
             <button
@@ -262,95 +409,23 @@ export function PortfolioView({
               <span>Create First Listing</span>
             </button>
           </div>
+        ) : filteredListings.length === 0 ? (
+          <div className="py-8 text-center space-y-3 bg-[#F1E5D5]/40 rounded-xl border border-[#FFF8EE]/60">
+            <p className="font-body text-xs sm:text-sm text-[#4B4039]">
+              No listings match your current filter.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setStatusFilter('all');
+                setSearchQuery('');
+              }}
+              className="px-4 py-2 rounded-xl bg-[#E8D8C3]/75 hover:bg-[#98E2C6]/45 border border-[#FFF8EE]/70 font-heading text-xs font-semibold text-[#1F1916] cursor-pointer whitespace-nowrap"
+            >
+              Reset Filters
+            </button>
+          </div>
         ) : (
-          <>
-            {/* Status Filter Tabs & Search Toolbar */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#1F1916]/10">
-              <div
-                role="tablist"
-                aria-label="Filter listings by status"
-                className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#E8D8C3]/55 border border-[#FFF8EE]/70"
-              >
-                {STATUS_TABS.map((tab) => {
-                  const active = statusFilter === tab.key;
-                  const count = counts[tab.key];
-                  return (
-                    <button
-                      key={tab.key}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => {
-                        setStatusFilter(tab.key);
-                        setConfirmCancelId(null);
-                      }}
-                      data-testid={`portfolio-tab-${tab.key}`}
-                      className={`px-3 py-1.5 rounded-lg font-heading text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
-                        active
-                          ? 'bg-[#1F1916] text-[#FFF9FB] shadow-xs'
-                          : 'text-[#4B4039] hover:text-[#1F1916]'
-                      }`}
-                    >
-                      <span>{tab.label}</span>
-                      <span
-                        className={`tabular-nums text-[11px] ${
-                          active ? 'text-[#98E2C6]' : 'text-[#6C5E54]'
-                        }`}
-                      >
-                        {count}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="relative w-full sm:w-72">
-                <Search
-                  size={14}
-                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#6C5E54] pointer-events-none"
-                />
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => {
-                    setSearchQuery(e.target.value);
-                    setConfirmCancelId(null);
-                  }}
-                  placeholder="Search title, code, or wallet..."
-                  aria-label="Search listed works"
-                  data-testid="portfolio-search-input"
-                  className="w-full pl-9 pr-8 py-2 rounded-xl bg-[#FFF8EE]/80 border border-[#1F1916]/15 font-body text-xs text-[#1F1916] placeholder:text-[#6C5E54] focus:outline-none focus:border-[#D81B80]"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    aria-label="Clear search"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6C5E54] hover:text-[#1F1916] cursor-pointer"
-                  >
-                    <X size={13} />
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {filteredListings.length === 0 ? (
-              <div className="py-10 text-center space-y-3">
-                <p className="font-body text-sm text-[#4B4039]">
-                  No listings match your current filter.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStatusFilter('all');
-                    setSearchQuery('');
-                  }}
-                  className="px-4 py-2 rounded-xl bg-[#E8D8C3]/75 hover:bg-[#98E2C6]/45 border border-[#FFF8EE]/70 font-heading text-xs font-semibold text-[#1F1916] cursor-pointer whitespace-nowrap"
-                >
-                  Reset Filters
-                </button>
-              </div>
-            ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
@@ -537,8 +612,6 @@ export function PortfolioView({
                 </table>
               </div>
             )}
-          </>
-        )}
       </section>
     </div>
   );

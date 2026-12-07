@@ -30,6 +30,8 @@ import { useSolanaSession } from './SolanaWalletProvider';
 interface MintMarketViewProps {
   editions: readonly MarketplaceEdition[];
   ownedIds: ReadonlySet<string>;
+  initialCategory?: NftType | null;
+  onConsumeInitialCategory?: () => void;
   onInspectEdition: (edition: MarketplaceEdition) => void;
   onRequestAtomicBuy: (edition: MarketplaceEdition) => void;
   onAtomicEvent: (event: AtomicEventEntry) => void;
@@ -51,6 +53,8 @@ const STATUS_OPTIONS: Array<{ key: StatusFilter; label: string }> = [
 export function MintMarketView({
   editions,
   ownedIds,
+  initialCategory = null,
+  onConsumeInitialCategory,
   onInspectEdition,
   onRequestAtomicBuy,
   onAtomicEvent: _onAtomicEvent,
@@ -59,7 +63,9 @@ export function MintMarketView({
   const { solBalance } = useSolanaSession();
 
   const [query, setQuery] = useState('');
-  const [selectedTypes, setSelectedTypes] = useState<NftType[]>([]);
+  const [selectedTypes, setSelectedTypes] = useState<NftType[]>(() =>
+    initialCategory ? [initialCategory] : []
+  );
   const [dateRange, setDateRange] = useState<DateRangeFilter>('all');
   const [minPriceSol, setMinPriceSol] = useState<number>(MIN_LISTING_PRICE_SOL);
   const [maxPriceCapSol, setMaxPriceCapSol] = useState<number>(20);
@@ -67,8 +73,15 @@ export function MintMarketView({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [verifiedOnly, setVerifiedOnly] = useState<boolean>(false);
   const [sortBy, setSortBy] = useState<SortOption>('finest');
-  const [filtersExpanded, setFiltersExpanded] = useState(false);
+  const [filtersExpanded, setFiltersExpanded] = useState<boolean>(Boolean(initialCategory));
   const [activeCardId, setActiveCardId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!initialCategory) return;
+    setSelectedTypes([initialCategory]);
+    setFiltersExpanded(true);
+    onConsumeInitialCategory?.();
+  }, [initialCategory, onConsumeInitialCategory]);
 
   const catalogMaxPrice = useMemo(() => {
     const peak = editions.reduce((acc, item) => Math.max(acc, item.priceSol), 10);
@@ -139,7 +152,7 @@ export function MintMarketView({
   };
 
   return (
-    <div className="max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-20 space-y-6">
+    <div className="mm-page-shell pt-2 pb-[clamp(2.5rem,6vw,4rem)] space-y-6">
       {/* Search, Sort & Filter Dock */}
       <div className="mm-glass-card rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3">
@@ -360,7 +373,7 @@ export function MintMarketView({
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5 items-stretch">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,16.25rem),1fr))] gap-[clamp(1rem,1.8vw,1.35rem)] items-stretch">
           {filteredEditions.map((edition) => {
             const actionState = resolveEditionActionState(edition, {
               isOwned: ownedIds.has(edition.id),
@@ -418,7 +431,8 @@ export function MintMarketView({
                       alt={edition.title}
                       initialWidth={edition.imageWidth}
                       initialHeight={edition.imageHeight}
-                      maxHeightPx={224}
+                      maxHeightPx={272}
+                      maxViewportHeightRatio={0.28}
                       isVectorSvg={edition.imageMimeType === 'image/svg+xml'}
                       fallbackTitle={edition.title}
                       frameClassName="group-hover:border-[#D81B80]/55 group-hover:shadow-md"

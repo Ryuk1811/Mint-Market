@@ -1,47 +1,102 @@
-import { ActionButton } from '@adobe/react-spectrum';
-import { PButton, PHeading, PText } from '@porsche-design-system/components-react';
-import { ArrowRight, Eye, Plus } from 'lucide-react';
-import { getNftTypeMeta } from '../lib/nftTypes';
-import type { MarketplaceEdition, NavTabId } from '../types/marketplace';
+import { motion, useReducedMotion } from 'motion/react';
+import {
+  ArrowLeftRight,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Coins,
+  Frame,
+  Image as ImageIcon,
+  Layers,
+  Lock,
+  Plus,
+  Repeat,
+  Send,
+  ShieldCheck,
+  SlidersHorizontal,
+  Tag,
+  Wallet,
+} from 'lucide-react';
+import { NFT_TYPES, getNftTypeMeta } from '../lib/nftTypes';
+import type { MarketplaceEdition, NavTabId, NftType } from '../types/marketplace';
+import {
+  AUTHENTIC_NFT_IMAGES,
+  getLandingPricingConstants,
+} from '../utils/landingArtworks';
 import { formatSol } from '../utils/marketplaceLogic';
+import { HeroWaterfall } from './HeroWaterfall';
 
 interface HomeViewProps {
   editions: readonly MarketplaceEdition[];
   onNavigate: (tab: NavTabId) => void;
-  onInspectEdition: (edition: MarketplaceEdition) => void;
+  onJumpToCategory: (nftType: NftType) => void;
+  onInspectEdition?: (edition: MarketplaceEdition) => void;
 }
 
-export function HomeView({ editions, onNavigate, onInspectEdition }: HomeViewProps) {
-  const shelfEditions = editions.filter((e) => e.featuredOnShelf).slice(0, 4);
-  const waterfallEditions = editions.slice(0, 9);
+export function HomeView({
+  onNavigate,
+  onJumpToCategory,
+}: HomeViewProps) {
+  const prefersReducedMotion = useReducedMotion();
+  const pricing = getLandingPricingConstants();
+
+  const revealProps = prefersReducedMotion
+    ? {}
+    : {
+        initial: { opacity: 0.92, y: 16 },
+        whileInView: { opacity: 1, y: 0 },
+        viewport: { once: true, amount: 0.08 },
+        transition: { duration: 0.4, ease: [0.22, 1, 0.36, 1] as const },
+      };
 
   return (
-    <div className="max-w-[1340px] mx-auto px-4 sm:px-6 lg:px-8 pt-8 pb-20 space-y-14">
-      {/* Airy Editorial Intro Band */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-        <div className="lg:col-span-7 space-y-5">
-          <h1 className="font-heading text-3xl sm:text-4xl lg:text-[44px] leading-[1.15] font-bold text-[#1F1916] [text-wrap:balance]">
-            Curated 1-of-1 editions, sculpted in{' '}
-            <span className="text-[#D81B80]">glass</span> and{' '}
-            <span
-              className="px-2 py-0.5 rounded-xl inline-block"
-              style={{ background: 'rgba(152, 226, 198, 0.52)' }}
-            >
-              mint light
-            </span>.
-          </h1>
-          <div className="font-body text-[15px] sm:text-base text-[#2A221D] max-w-2xl leading-relaxed">
-            <PText>
-              Explore verified 1-of-1 digital artworks curated across gallery shelves on Solana,
-              browse Mint Market by category and price, or create your own edition inside Mint
-              Machine.
-            </PText>
+    <div className="mm-page-shell pt-2 sm:pt-4 pb-[clamp(4rem,8vw,6rem)] space-y-[clamp(4.5rem,9vw,10rem)]">
+      {/* ── SECTION 1: HERO (Free-Floating Illustration Left + Text Right) ── */}
+      <section
+        aria-label="Hero Showcase"
+        className="grid grid-cols-1 lg:grid-cols-12 gap-[clamp(2rem,4vw,3.5rem)] items-center lg:min-h-[clamp(28rem,62dvh,40rem)]"
+      >
+        {/* Left: Strictly Free-Floating NFT Waterfall (decorative illustration only, zero popovers) */}
+        <div className="lg:col-span-6 order-2 lg:order-1 select-none">
+          <HeroWaterfall />
+        </div>
+
+        {/* Right: Clear Collector Copy & Primary Actions */}
+        <motion.div
+          initial={prefersReducedMotion ? false : { opacity: 0, x: 18 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+          className="lg:col-span-6 order-1 lg:order-2 space-y-6 lg:pl-4"
+        >
+          <div className="space-y-4">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-[#98E2C6]/40 border border-[#FFF8EE]/70 font-heading text-xs font-semibold text-[#1F1916]">
+              <Frame size={13} className="text-[#D81B80]" />
+              <span>Curated 1-of-1 Digital Art on Solana</span>
+            </div>
+
+            <h1 className="font-heading text-[clamp(1.75rem,2.6vw+0.85rem,3rem)] leading-[1.12] font-bold text-[#1F1916] [text-wrap:balance]">
+              One-of-one digital art,{' '}
+              <span className="text-[#D81B80]">collected</span> without noise.
+            </h1>
+
+            <div className="space-y-3 font-body text-[14px] sm:text-[15px] text-[#2A221D] max-w-xl leading-relaxed">
+              <p>
+                Discover original digital artworks created by independent artists and collectors
+                on Solana. Every piece is strictly limited to one unique edition—never duplicated,
+                never reprinted, and free from endless marketplace hype.
+              </p>
+              <p className="text-[#4B4039] text-xs sm:text-sm">
+                View every artwork in its original proportions, collect directly with your
+                Solana wallet in seconds, or list your own creations for sale with zero upfront fee.
+              </p>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-3.5 pt-1">
             <button
               type="button"
               onClick={() => onNavigate('mint-market')}
+              data-testid="hero-browse-market"
               className="relative overflow-hidden inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs sm:text-[13px] font-semibold cursor-pointer shadow-lg hover:brightness-105 transition-all"
             >
               <md-ripple></md-ripple>
@@ -49,224 +104,879 @@ export function HomeView({ editions, onNavigate, onInspectEdition }: HomeViewPro
               <ArrowRight size={15} />
             </button>
 
-            <PButton
+            <button
               type="button"
-              variant="secondary"
               onClick={() => onNavigate('mint-machine')}
+              data-testid="hero-open-machine"
+              className="relative overflow-hidden inline-flex items-center gap-2 px-5 py-3 rounded-xl mm-glass-mint text-[#1F1916] border border-[#FFF8EE]/75 font-heading text-xs sm:text-[13px] font-semibold cursor-pointer hover:brightness-98 transition-all"
             >
-              <span className="inline-flex items-center gap-2 font-heading text-xs">
-                <Plus size={14} />
-                Open Mint Machine
-              </span>
-            </PButton>
+              <md-ripple></md-ripple>
+              <Plus size={15} />
+              <span>Open Mint Machine</span>
+            </button>
           </div>
+
+          {/* Core Highlights */}
+          <div className="pt-2 flex flex-wrap items-center gap-x-6 gap-y-2 font-heading text-xs text-[#6C5E54]">
+            <span className="inline-flex items-center gap-1.5">
+              <ShieldCheck size={14} className="text-[#16794F]" />
+              <span>Strictly 1-of-1</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Coins size={14} className="text-[#D81B80]" />
+              <span>0 SOL to List</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <ArrowLeftRight size={14} className="text-[#0E8363]" />
+              <span>Instant Solana Settlement</span>
+            </span>
+          </div>
+        </motion.div>
+      </section>
+
+      {/* ── SECTION 2: CENTERED PAGE-WIDE ETHOS & CATEGORY JUMP BAND ── */}
+      <motion.section
+        aria-labelledby="centered-ethos-heading"
+        {...revealProps}
+        className="border-y border-[#1F1916]/12 py-14 sm:py-20 space-y-10"
+      >
+        <div className="max-w-4xl mx-auto text-center space-y-3.5">
+          <p className="font-heading text-[11px] font-bold tracking-[0.18em] uppercase text-[#D81B80]">
+            Explore Ten Art Categories
+          </p>
+          <h2
+            id="centered-ethos-heading"
+            className="font-heading text-2xl sm:text-3xl font-bold text-[#1F1916] [text-wrap:balance]"
+          >
+            Every artwork stays strictly one of one.
+          </h2>
+          <p className="font-body text-sm sm:text-[15px] text-[#4B4039] max-w-2xl mx-auto leading-relaxed">
+            Mint Market keeps every piece truly one of a kind. Explore the gallery by style, or
+            jump straight into available works across ten creative categories.
+          </p>
         </div>
 
-        {/* Stacked Gallery Preview Card */}
-        <div className="lg:col-span-5">
-          <div className="mm-glass-card rounded-2xl p-5 relative">
-            <md-elevation></md-elevation>
-            {shelfEditions[0] && (
-              <>
-                <div className="mm-glass-well rounded-xl p-2.5 mb-4">
+        {/* Breathing Room Category Grid */}
+        <div
+          className="flex flex-wrap items-center justify-center gap-3.5 sm:gap-4 max-w-5xl mx-auto px-2"
+          role="group"
+          aria-label="Browse Marketplace by Category"
+        >
+          {NFT_TYPES.map((typeItem) => (
+            <button
+              key={typeItem.id}
+              type="button"
+              onClick={() => onJumpToCategory(typeItem.id)}
+              data-testid={`landing-category-${typeItem.id.toLowerCase()}`}
+              className="inline-flex items-center gap-2.5 px-4 sm:px-5 py-2.5 rounded-xl mm-glass-card hover:border-[#D81B80]/70 text-[#1F1916] font-heading text-xs font-semibold cursor-pointer transition-all hover:-translate-y-0.5 shadow-xs"
+            >
+              <span
+                aria-hidden="true"
+                className="w-2.5 h-2.5 rounded-[3px] shrink-0"
+                style={{
+                  backgroundColor: typeItem.indicatorHex,
+                  border: typeItem.borderHex ? `1px solid ${typeItem.borderHex}` : undefined,
+                }}
+              />
+              <span>{typeItem.label}</span>
+            </button>
+          ))}
+        </div>
+      </motion.section>
+
+      {/* ── SECTION 3: CORE PROMISES ── */}
+      <motion.section
+        aria-labelledby="protocol-pillars-heading"
+        {...revealProps}
+        className="space-y-10"
+      >
+        <div className="max-w-3xl mx-auto text-center space-y-2.5">
+          <p className="font-heading text-xs font-bold tracking-[0.16em] uppercase text-[#D81B80]">
+            Why Choose Mint Market
+          </p>
+          <h2
+            id="protocol-pillars-heading"
+            className="font-heading text-2xl sm:text-3xl font-bold text-[#1F1916] [text-wrap:balance]"
+          >
+            Built for genuine collecting, not noise.
+          </h2>
+          <p className="font-body text-sm text-[#4B4039]">
+            Three clear promises designed for independent artists and collectors.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-[clamp(1.25rem,2.5vw,2rem)]">
+          <div className="mm-glass-card rounded-2xl p-[clamp(1.25rem,2.5vw,2rem)] space-y-3.5">
+            <div className="w-10 h-10 rounded-xl bg-[#98E2C6]/50 border border-[#FFF8EE]/80 flex items-center justify-center text-[#1F1916]">
+              <Lock size={18} className="text-[#D81B80]" />
+            </div>
+            <h3 className="font-heading text-base font-bold text-[#1F1916]">
+              True 1-of-1 Exclusivity
+            </h3>
+            <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
+              Every artwork on Mint Market is strictly unique. No extra copies, no lookalike
+              editions, and no surprise reprints—you hold the single authentic original.
+            </p>
+          </div>
+
+          <div className="mm-glass-card rounded-2xl p-[clamp(1.25rem,2.5vw,2rem)] space-y-3.5">
+            <div className="w-10 h-10 rounded-xl bg-[#98E2C6]/50 border border-[#FFF8EE]/80 flex items-center justify-center text-[#1F1916]">
+              <Coins size={18} className="text-[#0E8363]" />
+            </div>
+            <h3 className="font-heading text-base font-bold text-[#1F1916]">
+              List Your Art for Free
+            </h3>
+            <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
+              Artists publish original artworks to the marketplace at zero upfront cost. Standard
+              network creation fees are simply covered by the buyer at checkout.
+            </p>
+          </div>
+
+          <div className="mm-glass-card rounded-2xl p-[clamp(1.25rem,2.5vw,2rem)] space-y-3.5">
+            <div className="w-10 h-10 rounded-xl bg-[#98E2C6]/50 border border-[#FFF8EE]/80 flex items-center justify-center text-[#1F1916]">
+              <Send size={18} className="text-[#D81B80]" />
+            </div>
+            <h3 className="font-heading text-base font-bold text-[#1F1916]">
+              Instant Artist Payouts
+            </h3>
+            <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
+              The moment an artwork sells, 91.9% goes straight to the artist&apos;s personal wallet
+              right away. Mint Market takes a flat, transparent 8.1% fee.
+            </p>
+          </div>
+        </div>
+      </motion.section>
+
+      {/* ── SECTION 4: ALTERNATING FEATURE PRESENTATION (Mint Market Card Borders) ── */}
+      <section aria-labelledby="features-showcase-heading" className="space-y-[clamp(4.5rem,8vw,8.5rem)]">
+        <div className="sr-only">
+          <h2 id="features-showcase-heading">How Mint Market Works</h2>
+        </div>
+
+        {/* CHAPTER 1: MINT MARKET (Text Left -> Framed Illustration Right) */}
+        <motion.div
+          {...revealProps}
+          className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16 items-center"
+        >
+          <div className="lg:col-span-5 space-y-5">
+            <div className="space-y-2">
+              <p className="font-heading text-xs font-bold tracking-[0.16em] uppercase text-[#D81B80]">
+                01 &middot; Mint Market
+              </p>
+              <h3 className="font-heading text-2xl sm:text-3xl font-bold text-[#1F1916] leading-tight [text-wrap:balance]">
+                Curated discovery and effortless Solana checkout.
+              </h3>
+            </div>
+
+            <div className="space-y-3 font-body text-xs sm:text-sm text-[#4B4039] leading-relaxed">
+              <p>
+                Browse verified one-of-a-kind digital artworks organized across ten creative
+                categories. Filter live by style, publish date, and clear SOL prices with no
+                surprise charges or hidden bids.
+              </p>
+              <p>
+                Every card shows the complete artwork in its natural dimensions—displaying portrait,
+                square, and wide pieces without awkward cropping.
+              </p>
+            </div>
+
+            <ul className="space-y-2 font-body text-xs text-[#2A221D] pt-1">
+              <li className="flex items-center gap-2">
+                <CheckCircle2 size={14} className="text-[#0E8363] shrink-0" />
+                <span>Full-size framing with zero cropping</span>
+              </li>
+              <li className="flex items-center gap-2">
+                <CheckCircle2 size={14} className="text-[#0E8363] shrink-0" />
+                <span>Filter live across ten art categories</span>
+              </li>
+              <li className="flex items-center gap-2">
+                <CheckCircle2 size={14} className="text-[#0E8363] shrink-0" />
+                <span>Fast, one-step Solana wallet checkout</span>
+              </li>
+            </ul>
+
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={() => onNavigate('mint-market')}
+                className="inline-flex items-center gap-2 font-heading text-xs sm:text-[13px] font-bold text-[#D81B80] hover:underline cursor-pointer bg-transparent border-0 p-0"
+              >
+                <span>Explore Mint Market Catalog</span>
+                <ArrowRight size={14} />
+              </button>
+            </div>
+          </div>
+
+          {/* Mint Market Bordered Illustration with Authentic NFT Artworks */}
+          <div className="lg:col-span-7">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+              {[
+                {
+                  code: 'MM-004',
+                  title: 'Kitsune Mask #512',
+                  creator: 'Mint Market',
+                  nftType: 'Art' as NftType,
+                  priceSol: 2.8,
+                  imageUrl: AUTHENTIC_NFT_IMAGES.mechaKitsuneAvatar,
+                },
+                {
+                  code: 'MM-003',
+                  title: 'Astro Ape #88',
+                  creator: 'Mint Market',
+                  nftType: 'Collectible' as NftType,
+                  priceSol: 3.4,
+                  imageUrl: AUTHENTIC_NFT_IMAGES.astroApeCollectible,
+                },
+              ].map((card) => {
+                const typeMeta = getNftTypeMeta(card.nftType);
+                return (
+                  <article
+                    key={card.code}
+                    className="mm-glass-card rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-5"
+                  >
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between gap-2 font-heading text-[11px]">
+                        <span className="font-bold text-[#6C5E54] tabular-nums">{card.code}</span>
+                        <span className="font-semibold text-[#D81B80]">Available</span>
+                      </div>
+
+                      <div className="mm-glass-well rounded-xl p-2.5 border border-[#1F1916]/12">
+                        <img
+                          src={card.imageUrl}
+                          alt={card.title}
+                          className="w-full aspect-square object-cover rounded-lg block"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5 pt-1">
+                        <h4 className="font-heading text-sm sm:text-base font-bold text-[#1F1916]">
+                          {card.title}
+                        </h4>
+                        <div className="flex items-center gap-1.5 font-body text-xs text-[#4B4039]">
+                          <span
+                            aria-hidden="true"
+                            className="w-2 h-2 rounded-[2px] shrink-0"
+                            style={{ backgroundColor: typeMeta.indicatorHex }}
+                          />
+                          <span className="font-heading text-[11px] font-semibold text-[#1F1916]">
+                            {typeMeta.label}
+                          </span>
+                          <span aria-hidden="true">&middot;</span>
+                          <span>{card.creator}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-3 border-t border-[#1F1916]/10">
+                      <span className="font-heading text-sm sm:text-base font-bold text-[#1F1916] tabular-nums">
+                        {formatSol(card.priceSol, 2)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('mint-market')}
+                        className="px-3.5 py-1.5 rounded-lg bg-[#D81B80] text-[#FFF9FB] font-heading text-[11px] font-semibold cursor-pointer hover:brightness-105 transition-all shadow-xs"
+                      >
+                        Collect
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        </motion.div>
+
+        {/* CHAPTER 2: MINT MACHINE (Framed Illustration Left -> Text Right on desktop) */}
+        <motion.div
+          {...revealProps}
+          className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16 items-center"
+        >
+          {/* Left on Desktop: Mint Market Bordered Studio Card with Authentic NFT Artwork */}
+          <div className="lg:col-span-7 order-2 lg:order-1">
+            <div className="mm-glass-card rounded-2xl p-6 sm:p-8 space-y-6">
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#1F1916]/10 font-heading text-xs">
+                <span className="font-bold text-[#1F1916] inline-flex items-center gap-2">
+                  <ImageIcon size={14} className="text-[#D81B80]" />
+                  <span>Live Artwork Preview</span>
+                </span>
+                <span className="text-[#6C5E54]">1-of-1 Edition &middot; by Mint Market</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-6 sm:gap-8 items-center">
+                <div className="sm:col-span-5 mm-glass-well rounded-xl p-2.5 border border-[#1F1916]/12">
                   <img
-                    src={shelfEditions[0].imageUrl}
-                    alt={shelfEditions[0].title}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-56 sm:h-64 object-cover rounded-lg"
+                    src={AUTHENTIC_NFT_IMAGES.vaporwaveStatueDrop}
+                    alt="Vaporwave Bust #42 preview in Mint Machine"
+                    className="w-full aspect-[3/4] object-cover rounded-lg block"
                   />
                 </div>
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <h2 className="font-heading text-base font-bold text-[#1F1916]">
-                      {shelfEditions[0].title}
-                    </h2>
-                    <p className="font-body text-xs text-[#4B4039] tabular-nums inline-flex items-center gap-1.5">
-                      <span
-                        aria-hidden="true"
-                        className="w-2 h-2 rounded-[2px] shrink-0"
-                        style={{
-                          backgroundColor: getNftTypeMeta(shelfEditions[0].nftType).indicatorHex,
-                          border: getNftTypeMeta(shelfEditions[0].nftType).borderHex
-                            ? `1px solid ${getNftTypeMeta(shelfEditions[0].nftType).borderHex}`
-                            : undefined,
-                        }}
-                      />
-                      <span>{shelfEditions[0].nftType}</span>
-                      <span aria-hidden="true">&middot;</span>
-                      <span>{shelfEditions[0].craftedBy}</span>
-                      <span aria-hidden="true">&middot;</span>
-                      <span>{formatSol(shelfEditions[0].priceSol, 2)}</span>
+
+                <div className="sm:col-span-7 space-y-4">
+                  <div className="space-y-1.5">
+                    <div className="font-heading text-[11px] font-bold text-[#D81B80]">
+                      Edition &middot; MM-002
+                    </div>
+                    <h4 className="font-heading text-base sm:text-lg font-bold text-[#1F1916]">
+                      Vaporwave Bust #42
+                    </h4>
+                    <p className="font-body text-xs text-[#4B4039] leading-relaxed">
+                      Set your artwork title, artist name, category, and Solana payout wallet while
+                      watching your gallery card update live.
                     </p>
                   </div>
-                  <ActionButton onPress={() => onInspectEdition(shelfEditions[0])}>
-                    <span className="font-heading text-xs">Quick Look</span>
-                  </ActionButton>
+
+                  <div className="grid grid-cols-2 gap-3 font-heading">
+                    <div className="rounded-xl bg-[#98E2C6]/35 border border-[#FFF8EE]/70 p-3.5 space-y-1">
+                      <div className="text-[10px] uppercase tracking-wider text-[#4B4039]">
+                        Market Listing
+                      </div>
+                      <div className="text-sm font-bold text-[#1F1916] tabular-nums">
+                        0 SOL upfront
+                      </div>
+                      <div className="text-[10px] text-[#6C5E54]">Collector pays on buy</div>
+                    </div>
+                    <div className="rounded-xl bg-[#E8D8C3]/70 border border-[#FFF8EE]/70 p-3.5 space-y-1">
+                      <div className="text-[10px] uppercase tracking-wider text-[#4B4039]">
+                        Direct Self Mint
+                      </div>
+                      <div className="text-sm font-bold text-[#1F1916] tabular-nums">
+                        {formatSol(pricing.selfMintTotalSol, 3)}
+                      </div>
+                      <div className="text-[10px] text-[#6C5E54]">Straight to wallet</div>
+                    </div>
+                  </div>
                 </div>
-              </>
-            )}
+              </div>
+            </div>
+          </div>
+
+          {/* Right on Desktop: Text */}
+          <div className="lg:col-span-5 order-1 lg:order-2 space-y-5">
+            <div className="space-y-2">
+              <p className="font-heading text-xs font-bold tracking-[0.16em] uppercase text-[#D81B80]">
+                02 &middot; Mint Machine
+              </p>
+              <h3 className="font-heading text-2xl sm:text-3xl font-bold text-[#1F1916] leading-tight [text-wrap:balance]">
+                Publish your original work without paying to list.
+              </h3>
+            </div>
+
+            <div className="space-y-3 font-body text-xs sm:text-sm text-[#4B4039] leading-relaxed">
+              <p>
+                Mint Machine removes the upfront hurdle of creating digital collectibles. Upload your
+                artwork image and see exactly how collectors will view your piece on the gallery floor.
+              </p>
+              <p>
+                Choose between listing on Mint Market for free upfront, or creating the piece
+                directly inside your personal Solana wallet in one quick step.
+              </p>
+            </div>
+
+            <ul className="space-y-2 font-body text-xs text-[#2A221D] pt-1">
+              <li className="flex items-center gap-2">
+                <CheckCircle2 size={14} className="text-[#0E8363] shrink-0" />
+                <span>Zero upfront listing fees for artists</span>
+              </li>
+              <li className="flex items-center gap-2">
+                <CheckCircle2 size={14} className="text-[#0E8363] shrink-0" />
+                <span>Automatic image quality and duplicate check</span>
+              </li>
+              <li className="flex items-center gap-2">
+                <CheckCircle2 size={14} className="text-[#0E8363] shrink-0" />
+                <span>Custom artwork details and direct wallet payouts</span>
+              </li>
+            </ul>
+
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={() => onNavigate('mint-machine')}
+                className="inline-flex items-center gap-2 font-heading text-xs sm:text-[13px] font-bold text-[#D81B80] hover:underline cursor-pointer bg-transparent border-0 p-0"
+              >
+                <span>Launch Mint Machine Studio</span>
+                <ArrowRight size={14} />
+              </button>
+            </div>
+          </div>
+        </motion.div>
+
+        {/* CHAPTER 3: PORTFOLIO (Text Left -> Framed Illustration Right) */}
+        <motion.div
+          {...revealProps}
+          className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16 items-center"
+        >
+          <div className="lg:col-span-5 space-y-5">
+            <div className="space-y-2">
+              <p className="font-heading text-xs font-bold tracking-[0.16em] uppercase text-[#D81B80]">
+                03 &middot; Portfolio
+              </p>
+              <h3 className="font-heading text-2xl sm:text-3xl font-bold text-[#1F1916] leading-tight [text-wrap:balance]">
+                A calm control room for every work you manage.
+              </h3>
+            </div>
+
+            <div className="space-y-3 font-body text-xs sm:text-sm text-[#4B4039] leading-relaxed">
+              <p>
+                Portfolio gives you a clear overview of every artwork you have listed for sale.
+                Filter works by Listed, Sold, or Cancelled status, check your payout wallets at a
+                glance, and view live listing updates.
+              </p>
+              <p>
+                Take down unsold listings anytime with a safe, free two-step confirmation. No
+                penalties, no waiting periods, and no lock-ins.
+              </p>
+            </div>
+
+            <ul className="space-y-2 font-body text-xs text-[#2A221D] pt-1">
+              <li className="flex items-center gap-2">
+                <CheckCircle2 size={14} className="text-[#0E8363] shrink-0" />
+                <span>Instant filtering across all your listings</span>
+              </li>
+              <li className="flex items-center gap-2">
+                <CheckCircle2 size={14} className="text-[#0E8363] shrink-0" />
+                <span>One-click payout wallet verification</span>
+              </li>
+              <li className="flex items-center gap-2">
+                <CheckCircle2 size={14} className="text-[#0E8363] shrink-0" />
+                <span>Free two-step listing removal anytime</span>
+              </li>
+            </ul>
+
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={() => onNavigate('portfolio')}
+                className="inline-flex items-center gap-2 font-heading text-xs sm:text-[13px] font-bold text-[#D81B80] hover:underline cursor-pointer bg-transparent border-0 p-0"
+              >
+                <span>Open Portfolio Control Center</span>
+                <ArrowRight size={14} />
+              </button>
+            </div>
+          </div>
+
+          {/* Right: Mint Market Bordered Portfolio Snapshot with Authentic NFT Images */}
+          <div className="lg:col-span-7">
+            <div className="mm-glass-card rounded-2xl p-6 sm:p-8 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#1F1916]/10">
+                <span className="font-heading text-xs font-bold text-[#1F1916] inline-flex items-center gap-2">
+                  <SlidersHorizontal size={13} className="text-[#D81B80]" />
+                  <span>Published Works Control &middot; Mint Market</span>
+                </span>
+                <div className="flex items-center gap-1.5 font-heading text-[11px]">
+                  <span className="px-2.5 py-1 rounded-lg bg-[#1F1916] text-[#FFF9FB] font-semibold">
+                    All (2)
+                  </span>
+                  <span className="px-2.5 py-1 rounded-lg bg-[#E8D8C3]/65 text-[#4B4039]">
+                    Listed (1)
+                  </span>
+                  <span className="px-2.5 py-1 rounded-lg bg-[#E8D8C3]/65 text-[#4B4039]">
+                    Sold (1)
+                  </span>
+                </div>
+              </div>
+
+              <div className="space-y-3.5">
+                {[
+                  {
+                    title: 'Cypher Punk #084',
+                    code: 'MM-007',
+                    status: 'Listed',
+                    statusColor: 'text-[#D81B80]',
+                    priceSol: 1.5,
+                    payout: '98iB...ZqWa',
+                    imageUrl: AUTHENTIC_NFT_IMAGES.pixelPunkPortrait,
+                  },
+                  {
+                    title: 'Wizard Frog #07',
+                    code: 'MM-006',
+                    status: 'Sold',
+                    statusColor: 'text-[#16794F]',
+                    priceSol: 1.85,
+                    payout: '7xKm...4QpV',
+                    imageUrl: AUTHENTIC_NFT_IMAGES.vinylFrogWizard,
+                  },
+                ].map((row) => (
+                  <div
+                    key={row.code}
+                    className="rounded-xl bg-[#F1E5D5]/55 border border-[#FFF8EE]/70 p-4 flex items-center justify-between gap-4"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="w-12 h-12 rounded-lg overflow-hidden border border-[#1F1916]/12 shrink-0">
+                        <img
+                          src={row.imageUrl}
+                          alt={row.title}
+                          className="w-full h-full object-cover block"
+                        />
+                      </div>
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="font-heading text-xs sm:text-sm font-bold text-[#1F1916] truncate">
+                          {row.title}
+                        </div>
+                        <div className="font-heading text-[11px] text-[#6C5E54] flex items-center gap-2">
+                          <span>{row.code}</span>
+                          <span aria-hidden="true">&middot;</span>
+                          <span>by Mint Market</span>
+                          <span aria-hidden="true">&middot;</span>
+                          <span>Payout {row.payout}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="text-right shrink-0 space-y-0.5">
+                      <div className="font-heading text-xs sm:text-sm font-bold text-[#1F1916] tabular-nums">
+                        {formatSol(row.priceSol, 2)}
+                      </div>
+                      <div className={`font-heading text-[11px] font-semibold ${row.statusColor}`}>
+                        {row.status}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </motion.div>
+      </section>
+
+      {/* ── SECTION 5: BREAKOUT PRICING, CHARGES & MARKETPLACE METRICS ── */}
+      <motion.section
+        aria-labelledby="pricing-breakout-heading"
+        {...revealProps}
+        data-testid="pricing-breakout-section"
+        className="mm-glass-mint rounded-3xl p-8 sm:p-12 lg:p-16 border border-[#FFF8EE]/75 shadow-xl space-y-12"
+      >
+        <div className="max-w-2xl mx-auto text-center space-y-2.5">
+          <p className="font-heading text-[11px] font-bold tracking-[0.18em] uppercase text-[#D81B80]">
+            Pricing &amp; Marketplace Fees
+          </p>
+          <h2
+            id="pricing-breakout-heading"
+            className="font-heading text-2xl sm:text-3xl font-bold text-[#1F1916] [text-wrap:balance]"
+          >
+            Straightforward pricing with zero hidden fees.
+          </h2>
+          <p className="font-body text-sm sm:text-[15px] text-[#4B4039]">
+            Every charge is clear up front and settled at purchase—nothing stays hidden or locked.
+          </p>
+        </div>
+
+        {/* Two Comparison Columns */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8">
+          {/* Column 1: List on Mint Market */}
+          <div className="mm-glass-card rounded-2xl p-6 sm:p-8 flex flex-col justify-between gap-6">
+            <div className="space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="font-heading text-lg font-bold text-[#1F1916]">
+                    List on Mint Market
+                  </h3>
+                  <p className="font-body text-xs text-[#4B4039]">
+                    Publish an artwork for open purchase in the gallery
+                  </p>
+                </div>
+                <Layers size={20} className="text-[#D81B80] shrink-0" />
+              </div>
+
+              <div className="flex items-baseline gap-2 pt-1">
+                <span className="font-heading text-3xl sm:text-4xl font-bold text-[#1F1916] tabular-nums">
+                  0 SOL
+                </span>
+                <span className="font-body text-xs text-[#6C5E54]">upfront to publish</span>
+              </div>
+
+              <ul className="space-y-2.5 pt-2 border-t border-[#1F1916]/10 font-body text-xs sm:text-[13px] text-[#2A221D]">
+                <li className="flex items-start gap-2.5">
+                  <Check size={15} className="text-[#15803D] shrink-0 mt-0.5" />
+                  <span>
+                    Artist receives{' '}
+                    <strong className="font-heading text-[#1F1916]">
+                      {pricing.creatorKeepPercent}%
+                    </strong>{' '}
+                    of every sale straight to their payout wallet
+                  </span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <Check size={15} className="text-[#15803D] shrink-0 mt-0.5" />
+                  <span>
+                    Flat{' '}
+                    <strong className="font-heading text-[#1F1916]">
+                      {pricing.platformFeePercent}%
+                    </strong>{' '}
+                    marketplace fee applies only when an artwork sells
+                  </span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <Check size={15} className="text-[#15803D] shrink-0 mt-0.5" />
+                  <span>
+                    Minimum listing price of{' '}
+                    <strong className="font-heading text-[#1F1916]">
+                      {formatSol(pricing.minListingSol, 2)}
+                    </strong>
+                  </span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <Check size={15} className="text-[#15803D] shrink-0 mt-0.5" />
+                  <span>Cancel unsold listings anytime from Portfolio at zero charge</span>
+                </li>
+              </ul>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('mint-machine')}
+              className="w-full py-3 px-4 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs font-semibold cursor-pointer hover:brightness-105 transition-all shadow-md"
+            >
+              Publish a Listing
+            </button>
+          </div>
+
+          {/* Column 2: Direct Self Mint */}
+          <div className="mm-glass-card rounded-2xl p-6 sm:p-8 flex flex-col justify-between gap-6">
+            <div className="space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="font-heading text-lg font-bold text-[#1F1916]">
+                    Direct Self Mint
+                  </h3>
+                  <p className="font-body text-xs text-[#4B4039]">
+                    Create a 1-of-1 artwork directly inside your personal wallet
+                  </p>
+                </div>
+                <Wallet size={20} className="text-[#1F1916] shrink-0" />
+              </div>
+
+              <div className="flex items-baseline gap-2 pt-1">
+                <span className="font-heading text-3xl sm:text-4xl font-bold text-[#1F1916] tabular-nums">
+                  {formatSol(pricing.selfMintTotalSol, 3)}
+                </span>
+                <span className="font-body text-xs text-[#6C5E54]">flat all-in total</span>
+              </div>
+
+              <ul className="space-y-2.5 pt-2 border-t border-[#1F1916]/10 font-body text-xs sm:text-[13px] text-[#2A221D]">
+                <li className="flex items-start gap-2.5">
+                  <Check size={15} className="text-[#15803D] shrink-0 mt-0.5" />
+                  <span>Artwork delivers straight into your connected Solana wallet</span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <Check size={15} className="text-[#15803D] shrink-0 mt-0.5" />
+                  <span>
+                    Single predictable charge covers all network and creation costs
+                  </span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <Check size={15} className="text-[#15803D] shrink-0 mt-0.5" />
+                  <span>Ideal for archival studio pieces or private collector gifts</span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <Check size={15} className="text-[#15803D] shrink-0 mt-0.5" />
+                  <span>Confirmed in one simple wallet approval</span>
+                </li>
+              </ul>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('mint-machine')}
+              className="w-full py-3 px-4 rounded-xl bg-[#1F1916] text-[#FFF9FB] font-heading text-xs font-semibold cursor-pointer hover:brightness-110 transition-all shadow-md"
+            >
+              Start Direct Self Mint
+            </button>
           </div>
         </div>
-      </section>
 
-      {/* Section 1: Curated Horizontal Gallery Shelves */}
-      <section aria-labelledby="curated-shelves-heading" className="space-y-5">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <PHeading
-            id="curated-shelves-heading"
-            size="large"
-            tag="h2"
-            className="font-heading text-xl sm:text-2xl font-bold text-[#1F1916]"
-          >
-            Gallery Shelf Highlights
-          </PHeading>
-          <button
-            type="button"
-            onClick={() => onNavigate('mint-market')}
-            className="font-heading text-xs font-semibold text-[#1F1916] hover:text-[#D81B80] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-          >
-            <span>View Full Catalog</span>
-            <ArrowRight size={14} />
-          </button>
-        </div>
-
-        <div className="mm-shelf-scroll flex gap-5 overflow-x-auto pb-4 pt-1 snap-x">
-          {shelfEditions.map((edition) => {
-            const typeMeta = getNftTypeMeta(edition.nftType);
+        {/* Crisp Marketplace Metric Tiles */}
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11.5rem),1fr))] gap-[clamp(0.875rem,1.6vw,1.25rem)]">
+          {[
+            {
+              label: 'Edition Cap',
+              value: `${pricing.supplyCap}-of-${pricing.supplyCap}`,
+              note: 'Every piece is singular',
+              Icon: ShieldCheck,
+            },
+            {
+              label: 'Marketplace Fee',
+              value: `${pricing.platformFeePercent}%`,
+              note: 'Paid only upon sale',
+              Icon: Coins,
+            },
+            {
+              label: 'Minimum Listing',
+              value: formatSol(pricing.minListingSol, 2),
+              note: 'Starting gallery price',
+              Icon: Layers,
+            },
+            {
+              label: 'Resale Fee',
+              value: `${pricing.royaltyPercent}%`,
+              note: 'Zero hidden follow-on fees',
+              Icon: Repeat,
+            },
+          ].map((metric) => {
+            const IconComponent = metric.Icon;
             return (
-              <article
-                key={edition.id}
-                className="mm-glass-card mm-glass-card-interactive snap-start shrink-0 w-[290px] sm:w-[330px] rounded-2xl p-4 flex flex-col justify-between gap-4"
+              <div
+                key={metric.label}
+                className="rounded-2xl bg-[#F1E5D5]/72 border border-[#FFF8EE]/75 p-4 sm:p-5 space-y-1.5"
               >
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-3">
-                    <span className="font-heading text-xs font-semibold text-[#1F1916] truncate">
-                      {edition.title}
-                    </span>
-                    <span className="font-heading text-xs font-bold text-[#D81B80] tabular-nums shrink-0">
-                      {formatSol(edition.priceSol, 2)}
-                    </span>
-                  </div>
-
-                  <div className="mm-glass-well rounded-xl p-2 mb-3">
-                    <img
-                      src={edition.imageUrl}
-                      alt={edition.title}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-44 object-cover rounded-lg"
-                    />
-                  </div>
-
-                  <p className="font-body text-xs text-[#4B4039] leading-relaxed line-clamp-2">
-                    {edition.sidenote}
-                  </p>
-                </div>
-
-                <div className="flex items-center justify-between pt-2 border-t border-[#1F1916]/10">
-                  <span className="inline-flex items-center gap-1.5 font-heading text-[11px] text-[#4B4039]">
-                    <span
-                      aria-hidden="true"
-                      className="w-2 h-2 rounded-[2px] shrink-0"
-                      style={{
-                        backgroundColor: typeMeta.indicatorHex,
-                        border: typeMeta.borderHex ? `1px solid ${typeMeta.borderHex}` : undefined,
-                      }}
-                    />
-                    <span>{typeMeta.label}</span>
-                    <span aria-hidden="true">&middot;</span>
-                    <span>{edition.craftedBy}</span>
+                <div className="flex items-center justify-between gap-2 text-[#6C5E54]">
+                  <span className="font-heading text-[11px] font-semibold uppercase tracking-wide">
+                    {metric.label}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => onInspectEdition(edition)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#98E2C6]/50 hover:bg-[#98E2C6]/80 text-[#1F1916] font-heading text-[11px] font-semibold cursor-pointer transition-colors border border-[#FFF8EE]/60"
-                  >
-                    <Eye size={13} />
-                    <span>Inspect</span>
-                  </button>
+                  <IconComponent size={14} className="text-[#D81B80] shrink-0" />
                 </div>
-              </article>
+                <div className="font-heading text-xl sm:text-2xl font-bold text-[#1F1916] tabular-nums">
+                  {metric.value}
+                </div>
+                <div className="font-body text-[11px] text-[#4B4039]">{metric.note}</div>
+              </div>
             );
           })}
         </div>
-      </section>
+      </motion.section>
 
-      {/* Section 2: Variable-Height Masonry Waterfall */}
-      <section aria-labelledby="masonry-waterfall-heading" className="space-y-5">
-        <h2
-          id="masonry-waterfall-heading"
-          className="font-heading text-xl sm:text-2xl font-bold text-[#1F1916]"
-        >
-          Masonry Gallery
-        </h2>
-
-        <div className="columns-1 md:columns-2 xl:columns-3 gap-6 space-y-6">
-          {waterfallEditions.map((edition) => {
-            const typeMeta = getNftTypeMeta(edition.nftType);
-            const heightClass =
-              edition.aspect === '3:4'
-                ? 'h-80'
-                : edition.aspect === '1:1'
-                  ? 'h-64'
-                  : 'h-52';
-
-            return (
-              <article
-                key={edition.id}
-                className="break-inside-avoid mm-glass-card mm-glass-card-interactive rounded-2xl p-4 sm:p-5 space-y-3.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 font-heading text-[11px] text-[#4B4039]">
-                    <span
-                      aria-hidden="true"
-                      className="w-2 h-2 rounded-[2px] shrink-0"
-                      style={{
-                        backgroundColor: typeMeta.indicatorHex,
-                        border: typeMeta.borderHex ? `1px solid ${typeMeta.borderHex}` : undefined,
-                      }}
-                    />
-                    <span>{typeMeta.label}</span>
-                  </span>
-                  <span className="font-heading text-xs font-bold text-[#D81B80] tabular-nums">
-                    {formatSol(edition.priceSol, 2)}
-                  </span>
-                </div>
-
-                <div className="mm-glass-well rounded-xl p-2">
-                  <img
-                    src={edition.imageUrl}
-                    alt={edition.title}
-                    referrerPolicy="no-referrer"
-                    className={`w-full ${heightClass} object-cover rounded-lg`}
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <h3 className="font-heading text-base font-bold text-[#1F1916]">
-                    {edition.title}
-                  </h3>
-                  <p className="font-body text-[13px] text-[#4B4039] leading-relaxed">
-                    {edition.sidenote}
-                  </p>
-                </div>
-
-                <div className="flex items-center justify-between pt-2 border-t border-[#1F1916]/10">
-                  <span className="font-body text-xs text-[#6C5E54]">
-                    {edition.craftedBy} &middot; {edition.publishedAtLabel}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onInspectEdition(edition)}
-                    className="font-heading text-xs font-semibold text-[#D81B80] hover:underline cursor-pointer"
-                  >
-                    Quick Look &rarr;
-                  </button>
-                </div>
-              </article>
-            );
-          })}
+      {/* ── SECTION 6: MARKETPLACE OVERVIEW & TERMS (Shifted Below Pricing Section, General Language) ── */}
+      <motion.section
+        aria-labelledby="marketplace-terms-heading"
+        data-testid="marketplace-economics-section"
+        {...revealProps}
+        className="mm-glass-card rounded-3xl p-8 sm:p-12 lg:p-16 space-y-8"
+      >
+        <div className="max-w-3xl mx-auto text-center space-y-2.5">
+          <p className="font-heading text-xs font-bold tracking-[0.16em] uppercase text-[#D81B80]">
+            At a Glance
+          </p>
+          <h2
+            id="marketplace-terms-heading"
+            className="font-heading text-2xl sm:text-3xl font-bold text-[#1F1916] [text-wrap:balance]"
+          >
+            Marketplace Rules &amp; Fee Breakdown
+          </h2>
+          <p className="font-body text-xs sm:text-sm text-[#4B4039]">
+            Clear numbers covering uniqueness, creator payouts, and collector ownership.
+          </p>
         </div>
-      </section>
+
+        <div className="overflow-x-auto pt-2">
+          <table className="w-full text-left border-collapse font-body text-xs sm:text-[13px]">
+            <thead>
+              <tr className="border-b border-[#1F1916]/12 font-heading text-xs text-[#4B4039]">
+                <th className="py-3 pr-4 font-semibold">Feature</th>
+                <th className="py-3 pr-4 font-semibold">Rate / Rule</th>
+                <th className="py-3 font-semibold">What It Means for You</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#1F1916]/10 text-[#2A221D]">
+              <tr>
+                <td className="py-3.5 pr-4 font-heading font-semibold text-[#1F1916]">Edition Type</td>
+                <td className="py-3.5 pr-4 font-heading font-bold text-[#D81B80]">Strictly 1-of-1</td>
+                <td className="py-3.5 text-[#4B4039]">Every piece is completely unique with zero duplicate copies</td>
+              </tr>
+              <tr>
+                <td className="py-3.5 pr-4 font-heading font-semibold text-[#1F1916]">Cost to List</td>
+                <td className="py-3.5 pr-4 font-heading font-bold text-[#0E8363]">0.00 SOL</td>
+                <td className="py-3.5 text-[#4B4039]">Artists list for free; network creation is covered by the buyer at checkout</td>
+              </tr>
+              <tr>
+                <td className="py-3.5 pr-4 font-heading font-semibold text-[#1F1916]">Artist Payout</td>
+                <td className="py-3.5 pr-4 font-heading font-bold text-[#1F1916]">91.9% of Sale</td>
+                <td className="py-3.5 text-[#4B4039]">Sent straight to the artist&apos;s personal wallet the moment the work sells</td>
+              </tr>
+              <tr>
+                <td className="py-3.5 pr-4 font-heading font-semibold text-[#1F1916]">Marketplace Fee</td>
+                <td className="py-3.5 pr-4 font-heading font-bold text-[#1F1916]">8.1%</td>
+                <td className="py-3.5 text-[#4B4039]">Covers gallery hosting, permanent artwork preservation, and delivery</td>
+              </tr>
+              <tr>
+                <td className="py-3.5 pr-4 font-heading font-semibold text-[#1F1916]">Direct Wallet Mint</td>
+                <td className="py-3.5 pr-4 font-heading font-bold text-[#1F1916]">0.025 SOL Flat</td>
+                <td className="py-3.5 text-[#4B4039]">All-in price to place a new 1-of-1 artwork directly into your wallet</td>
+              </tr>
+              <tr>
+                <td className="py-3.5 pr-4 font-heading font-semibold text-[#1F1916]">Resale Fees</td>
+                <td className="py-3.5 pr-4 font-heading font-bold text-[#1F1916]">0% Added Fee</td>
+                <td className="py-3.5 text-[#4B4039]">Full freedom to transfer or resell your artwork with zero extra charges</td>
+              </tr>
+              <tr>
+                <td className="py-3.5 pr-4 font-heading font-semibold text-[#1F1916]">Supported Network</td>
+                <td className="py-3.5 pr-4 font-heading font-bold text-[#1F1916]">Solana</td>
+                <td className="py-3.5 text-[#4B4039]">Fast, low-cost confirmation directly through your Solana wallet</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </motion.section>
+
+      {/* ── SECTION 7: COLLECTOR & CREATOR FAQ (General Language) ── */}
+      <motion.section
+        aria-labelledby="faq-section-heading"
+        {...revealProps}
+        className="space-y-10 pb-8"
+      >
+        <div className="max-w-2xl mx-auto text-center space-y-2.5">
+          <p className="font-heading text-xs font-bold tracking-[0.16em] uppercase text-[#D81B80]">
+            Questions &amp; Answers
+          </p>
+          <h2
+            id="faq-section-heading"
+            className="font-heading text-2xl sm:text-3xl font-bold text-[#1F1916]"
+          >
+            Frequently Asked Questions
+          </h2>
+          <p className="font-body text-xs sm:text-sm text-[#4B4039]">
+            Clear answers about artwork ownership, listing for free, and getting paid.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-[clamp(1rem,2vw,1.5rem)] max-w-5xl mx-auto">
+          <div className="mm-glass-card rounded-2xl p-[clamp(1.25rem,2.4vw,1.75rem)] space-y-2.5">
+            <h3 className="font-heading text-sm sm:text-base font-bold text-[#1F1916] flex items-center gap-2">
+              <ShieldCheck size={15} className="text-[#D81B80] shrink-0" />
+              <span>How is 1-of-1 exclusivity guaranteed?</span>
+            </h3>
+            <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
+              Every artwork on Mint Market is created as a single, unique item on Solana. Duplicate
+              copies or extra editions are never issued, ensuring each collector owns the one and
+              only original.
+            </p>
+          </div>
+
+          <div className="mm-glass-card rounded-2xl p-[clamp(1.25rem,2.4vw,1.75rem)] space-y-2.5">
+            <h3 className="font-heading text-sm sm:text-base font-bold text-[#1F1916] flex items-center gap-2">
+              <Tag size={15} className="text-[#D81B80] shrink-0" />
+              <span>How does listing for free work?</span>
+            </h3>
+            <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
+              When you publish an artwork in Mint Machine, it goes live in the gallery immediately
+              without charging you anything upfront. The final collectible is created on Solana
+              the moment a buyer checks out.
+            </p>
+          </div>
+
+          <div className="mm-glass-card rounded-2xl p-[clamp(1.25rem,2.4vw,1.75rem)] space-y-2.5">
+            <h3 className="font-heading text-sm sm:text-base font-bold text-[#1F1916] flex items-center gap-2">
+              <SlidersHorizontal size={15} className="text-[#D81B80] shrink-0" />
+              <span>Can an artist cancel an unsold listing?</span>
+            </h3>
+            <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
+              Yes, anytime. Open your Portfolio control center and cancel any active listing with a
+              quick two-step confirmation. It is completely free and takes effect across the gallery
+              right away.
+            </p>
+          </div>
+
+          <div className="mm-glass-card rounded-2xl p-[clamp(1.25rem,2.4vw,1.75rem)] space-y-2.5">
+            <h3 className="font-heading text-sm sm:text-base font-bold text-[#1F1916] flex items-center gap-2">
+              <Wallet size={15} className="text-[#D81B80] shrink-0" />
+              <span>Where does the money go when a piece sells?</span>
+            </h3>
+            <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
+              91.9% of the sale goes straight into the artist&apos;s designated wallet as soon as
+              the purchase completes, while 8.1% supports Mint Market. There are never waiting
+              queues or locked balances.
+            </p>
+          </div>
+        </div>
+      </motion.section>
     </div>
   );
 }

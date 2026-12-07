@@ -77,7 +77,7 @@ export function SignInDialog({ open, onClose, onSuccess }: SignInDialogProps) {
         if (e.target === e.currentTarget && !loading) onClose();
       }}
     >
-      <div className="mm-glass-card w-full max-w-md rounded-2xl p-6 sm:p-7 shadow-2xl">
+      <div className="mm-glass-card w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl p-[clamp(1.15rem,2.5vw,1.75rem)] shadow-2xl">
         <div className="flex items-start justify-between gap-4 mb-5">
           <div>
             <h2 id="signin-dialog-title" className="font-heading text-xl font-bold text-[#1F1916]">

@@ -10,18 +10,18 @@ export const DOCS_PAGES: DocsSectionPage[] = [
     updatedLabel: 'Solana',
     markdownSource: `## Authentic 1-of-1 Editions
 
-Every artwork published or minted through Mint Market is issued as a unique **1-of-1** digital edition on **Solana** with permanent metadata and **0% creator royalties**. Collector assets carry no transfer locks, so you own them freely and can hold or transfer them in any Solana wallet.
+Every artwork published or created through Mint Market is issued as a unique **1-of-1** digital edition on **Solana** with permanent ownership records and **0% creator royalties**. Collector pieces carry no transfer locks, so you own them freely and can hold or transfer them in any Solana wallet.
 
-> **Platform Treasury:** Platform fees from marketplace purchases ($8.1\\%$) and direct self-mints ($0.025\\text{ SOL}$ total) route directly on-chain to \`98iB5m7uiZgjnSaLSovHS4qyNpzrZdzgCdFLegTNZqWa\`.
+> **Marketplace Treasury:** Fees from marketplace purchases ($8.1\\%$) and direct self-mints ($0.025\\text{ SOL}$ total) route directly to \`98iB5m7uiZgjnSaLSovHS4qyNpzrZdzgCdFLegTNZqWa\`.
 
-### Single-Signature Purchase
+### Single-Approval Purchase
 
-When you collect a listed 1-of-1 edition on Mint Market, one wallet approval settles the entire transaction together:
+When you collect a listed 1-of-1 edition on Mint Market, one wallet approval completes the entire purchase together:
 
-- **Creator Proceeds ($91.9\\%$):** Transfers directly to the creator's payout wallet address.
-- **Platform Fee ($8.1\\%$):** Transfers directly to the Mint Market treasury.
-- **Network & Minting Fees:** Covered on top at checkout so the creator receives the full $91.9\\%$ share.
-- **Immediate Delivery:** Your 1-of-1 edition is delivered straight to your connected wallet with a permanent **\`https://mintmarket.org/ipfs/<cid>\`** record.`,
+- **Creator Proceeds ($91.9\\%$):** Transfers directly to the artist's payout wallet address.
+- **Marketplace Fee ($8.1\\%$):** Transfers directly to the Mint Market treasury.
+- **Network Fees:** Covered on top at checkout so the artist receives the full $91.9\\%$ share.
+- **Immediate Delivery:** Your 1-of-1 edition is delivered straight to your connected wallet with a permanent **\`https://mintmarket.org\`** record.`,
   },
   {
     id: 'pricing-floor',
@@ -49,7 +49,7 @@ Creators who mint a 1-of-1 directly to their own connected wallet pay a single f
     updatedLabel: 'Studio Guide',
     markdownSource: `## Two Ways to Create
 
-- **MintMarket Listing (Account Sign-In Required):** Sign in with your account to list a 1-of-1 edition with **$0$ upfront gas** and no wallet connection required. When a collector purchases the edition, it is removed from active marketplace listings while its permanent **\`mintmarket.org\`** record remains preserved. Cancelled listings are removed completely.
+- **MintMarket Listing (Account Sign-In Required):** Sign in with your account to list a 1-of-1 edition with **$0$ upfront fees** and no wallet connection required. When a collector purchases the edition, it is removed from active marketplace listings while its permanent **\`mintmarket.org\`** record remains preserved. Cancelled listings are removed completely.
 - **Self Mint (Wallet Connection Required):** Connect a Solana wallet to mint an edition directly to your address for **$0.025\\text{ SOL}$** with no account sign-in required. Duplicate protection prevents the same artwork from being minted more than once.
 
 ### Artwork Requirements

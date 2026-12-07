@@ -124,7 +124,7 @@ export function MintMachineView({
   }, [wallet.publicKey, config, onChangeConfig]);
 
   const activeTypeMeta = useMemo(() => getNftTypeMeta(config.nftType), [config.nftType]);
-  const previewImageUrl = config.uploadedMedia?.url ?? ASSET_IMAGES.prism;
+  const previewImageUrl = config.uploadedMedia?.url ?? ASSET_IMAGES.chromeDesignerToy;
 
   const priceValidation = useMemo(
     () => validateListingPriceInput(priceInput, MIN_LISTING_PRICE_SOL),
@@ -568,7 +568,7 @@ export function MintMachineView({
   };
 
   return (
-    <div className="max-w-[1340px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-20 space-y-6">
+    <div className="mm-page-shell pt-2 pb-[clamp(2.5rem,6vw,4rem)] space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
           <PHeading
@@ -584,11 +584,12 @@ export function MintMachineView({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-[clamp(1.25rem,2.4vw,1.75rem)] items-start">
         {/* Left Stage: Artwork Upload & Live Canvas Preview (tidally locked on desktop scroll) */}
         <div
           data-testid="mint-machine-artwork-stage"
-          className="lg:col-span-7 lg:sticky lg:top-28 lg:self-start flex flex-col gap-5"
+          style={{ top: 'var(--mm-nav-clearance, 4.5rem)' }}
+          className="lg:col-span-7 lg:sticky lg:self-start flex flex-col gap-5"
         >
           <div className="mm-glass-card rounded-2xl p-5 sm:p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -627,7 +628,7 @@ export function MintMachineView({
                   void handleSelectedFile(dropped);
                 }
               }}
-              className={`mm-glass-well relative rounded-2xl p-4 sm:p-6 flex flex-col items-center justify-center gap-4 min-h-[340px] border-2 border-dashed transition-colors ${
+              className={`mm-glass-well relative rounded-2xl p-4 sm:p-6 flex flex-col items-center justify-center gap-4 min-h-[clamp(16rem,36dvh,24rem)] border-2 border-dashed transition-colors ${
                 dragActive ? 'border-[#D81B80] bg-[#98E2C6]/25' : 'border-[#1F1916]/15'
               }`}
             >
@@ -649,7 +650,7 @@ export function MintMachineView({
                 src={previewImageUrl}
                 alt={config.name.trim() || 'Uploaded artwork preview'}
                 referrerPolicy="no-referrer"
-                className={`max-h-72 max-w-full object-contain rounded-xl shadow-md border border-[#FFF8EE]/70 ${
+                className={`max-h-[clamp(11rem,30dvh,19rem)] max-w-full object-contain rounded-xl shadow-md border border-[#FFF8EE]/70 ${
                   config.uploadedMedia ? 'opacity-100' : 'opacity-80'
                 }`}
               />
@@ -747,7 +748,7 @@ export function MintMachineView({
               <div
                 role="radiogroup"
                 aria-label="Category"
-                className="grid grid-cols-2 sm:grid-cols-3 gap-2"
+                className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,7.25rem),1fr))] gap-2"
               >
                 {NFT_TYPES.map((typeItem) => {
                   const selected = config.nftType === typeItem.id;
@@ -1097,8 +1098,8 @@ export function MintMachineView({
 
               <p className="font-body text-xs text-[#2A221D] leading-relaxed">
                 {config.publishMode === 'mintmarket-listing'
-                  ? 'List your 1-of-1 artwork with your account — no wallet connection or upfront gas fees required. An 8.1% platform fee applies when sold.'
-                  : 'Mint your 1-of-1 artwork directly to your connected Solana wallet for 0.025 SOL total, including network and minting fees.'}
+                  ? 'List your 1-of-1 artwork with your account — no wallet connection or upfront fees required. An 8.1% marketplace fee applies when sold.'
+                  : 'Create your 1-of-1 artwork directly inside your connected Solana wallet for 0.025 SOL total, including network fees.'}
               </p>
             </div>
 
@@ -1128,7 +1129,7 @@ export function MintMachineView({
                     openWalletModal({
                       title: 'Connect Wallet to Mint',
                       message:
-                        'Connect your Solana wallet to mint directly on-chain for 0.025 SOL.',
+                        'Connect your Solana wallet to mint directly to your wallet for 0.025 SOL.',
                     })
                   }
                   className="px-3 py-1.5 rounded-lg bg-[#1F1916] text-[#FFF9FB] font-heading text-[11px] font-semibold cursor-pointer shrink-0"
