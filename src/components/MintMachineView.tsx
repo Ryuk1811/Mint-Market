@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useConnection } from '@solana/wallet-adapter-react';
+import { useConnection, useWallet } from '@solana/wallet-adapter-react';
 import { TextArea, TextField } from '@adobe/react-spectrum';
 import { PHeading } from '@porsche-design-system/components-react';
 import {
@@ -58,7 +58,6 @@ import {
   truncateAddress,
 } from '../utils/marketplaceLogic';
 import { useSolanaSession } from './SolanaWalletProvider';
-import { WalletTypeTag } from './WalletTypeTag';
 
 interface MintMachineViewProps {
   config: MintStudioConfig;
@@ -87,11 +86,9 @@ export function MintMachineView({
   onRequireSignIn,
 }: MintMachineViewProps) {
   const { connection } = useConnection();
+  const wallet = useWallet();
+  const { connected, publicKey, signMessage } = wallet;
   const {
-    connected,
-    publicKey,
-    signer,
-    walletTypeInfo,
     openWalletModal,
     solBalance,
     refreshWalletData,
@@ -227,13 +224,13 @@ export function MintMachineView({
       let authMessage: string | undefined;
       let authSignatureBase58: string | undefined;
 
-      if (!idToken && connected && publicKey && signer.signMessage) {
+      if (!idToken && connected && publicKey && signMessage) {
         try {
           const ch = await fetchServerSecurityChallenge('upload');
           if (ch) {
             challengeToken = ch.challengeToken;
             authMessage = `Mint Market security challenge authorization\nPurpose: upload\nNonce: ${ch.nonce}\nPubkey: ${publicKey.toBase58()}\nTimestamp: ${Date.now()}`;
-            const sig = await signer.signMessage(new TextEncoder().encode(authMessage));
+            const sig = await signMessage(new TextEncoder().encode(authMessage));
             authSignatureBase58 = bs58.encode(sig);
           }
         } catch {
@@ -508,7 +505,7 @@ export function MintMachineView({
       } else {
         const minted = await executeCreatorSelfMint({
           connection,
-          wallet: signer,
+          wallet,
           listingId,
           name: cleanName,
           craftedBy: cleanCraftedBy,
@@ -1194,9 +1191,11 @@ export function MintMachineView({
               </div>
             )}
 
-            {config.publishMode === 'self-mint' && connected && walletTypeInfo && (
+            {config.publishMode === 'self-mint' && connected && (
               <div className="rounded-xl px-3.5 py-2.5 bg-[#FFF8EE]/75 border border-[#1F1916]/15 flex flex-wrap items-center justify-between gap-2">
-                <WalletTypeTag info={walletTypeInfo} compact />
+                <span className="font-heading text-xs font-semibold text-[#1F1916]">
+                  {wallet.wallet?.adapter.name ?? 'Solana Wallet'}: {truncateAddress(publicKey?.toBase58() ?? '', 4, 4)}
+                </span>
                 <button
                   type="button"
                   onClick={() => openWalletModal()}
@@ -1264,9 +1263,6 @@ export function MintMachineView({
                     </span>
                     <span>{mintConfirmation.message}</span>
                   </div>
-                  {mintConfirmation.mode === 'self-mint' && walletTypeInfo && (
-                    <WalletTypeTag info={walletTypeInfo} compact />
-                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-3 font-heading text-xs">
                   {mintConfirmation.txSignature && (

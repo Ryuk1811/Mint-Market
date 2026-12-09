@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Provider as SpectrumProvider, lightTheme } from '@adobe/react-spectrum';
+import { useWallet } from '@solana/wallet-adapter-react';
 import { auth, logOut, onAuthStateChanged, type User } from './lib/firebaseClient';
 import {
   cancelAndPurgeListing,
@@ -54,8 +55,8 @@ const DEFAULT_STUDIO_CONFIG: MintStudioConfig = {
 };
 
 function MarketplaceShell() {
-  const { connected, publicKey, walletModalOpen, openWalletModal, closeWalletModal } =
-    useSolanaSession();
+  const { connected, publicKey } = useWallet();
+  const { walletModalOpen, openWalletModal, closeWalletModal } = useSolanaSession();
 
   const [activeTab, setActiveTab] = useState<NavTabId>('home');
   const [currentUser, setCurrentUser] = useState<User | null>(null);
