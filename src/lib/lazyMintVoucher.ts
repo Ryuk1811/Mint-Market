@@ -264,3 +264,6 @@ export async function verifyWalletMessageSignature(
     return false;
   }
 }
+
+export const verifyUnifiedWalletMessageSignature = verifyWalletMessageSignature;
+
