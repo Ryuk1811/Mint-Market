@@ -147,11 +147,22 @@ export function detectDangerousSvgPatterns(svgText: string): string | null {
   if (!lower.includes('<svg')) {
     return 'File is not a valid SVG document.';
   }
-  if (/<script\b|<foreignobject\b|<iframe\b|<object\b|<embed\b/i.test(svgText)) {
-    return 'SVG contains disallowed active scripting or embedded frame elements.';
+  if (
+    /<(script|foreignobject|iframe|object|embed|style|animate|animatetransform|animatemotion|set|use|audio|video|canvas)\b/i.test(
+      svgText
+    )
+  ) {
+    return 'SVG contains disallowed active scripting, styling, animation, or external reference elements.';
   }
-  if (/\son[a-z]+\s*=/i.test(svgText) || /javascript:/i.test(svgText)) {
-    return 'SVG contains disallowed inline event handlers or javascript: URIs.';
+  if (
+    /\son[a-z]+\s*=/i.test(svgText) ||
+    /javascript\s*:/i.test(svgText) ||
+    /data\s*:\s*text\/html/i.test(svgText) ||
+    /(?:xlink:)?href\s*=\s*["']\s*https?:/i.test(svgText) ||
+    /url\s*\(\s*["']?\s*https?:/i.test(svgText) ||
+    /@import\b|expression\s*\(/i.test(svgText)
+  ) {
+    return 'SVG contains disallowed inline event handlers, external references, or scriptable URIs.';
   }
   return null;
 }

@@ -1,6 +1,11 @@
 import { Keypair, VersionedTransaction } from '@solana/web3.js';
 import { z } from 'zod';
 import type { Env } from '../health';
+import {
+  parseEdgeEncryptedOrJsonBody,
+  runEdgeSecurityGuards,
+  verifyEdgeActorOrChallenge,
+} from '../security/_helpers';
 import { isMintMarketIpfsUri } from '../../../src/lib/ipfsR2Archive';
 import { LazyMintVoucherSchema } from '../../../src/lib/lazyMintVoucher';
 import {
@@ -10,6 +15,7 @@ import {
   inspectAndAuditAtomicTransaction,
   resolveServerRpcEndpoint,
 } from '../../../src/lib/protocolSettlement';
+import { buildCorsHeaders } from '../../../src/lib/securityEdge';
 
 const CosignMintSchema = z.object({
   mode: z.enum(['market-buy', 'self-mint']),
@@ -21,6 +27,9 @@ const CosignMintSchema = z.object({
   voucher: LazyMintVoucherSchema.optional(),
   creatorSignatureBase58: z.string().min(64).max(128).optional(),
   selfMintOverheadLamports: z.number().int().positive().optional(),
+  challengeToken: z.string().max(512).optional(),
+  authMessage: z.string().max(512).optional(),
+  authSignatureBase58: z.string().max(128).optional(),
 });
 
 function fromBase64(b64: string): Uint8Array {
@@ -40,38 +49,70 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(bin);
 }
 
+export const onRequestOptions: PagesFunction<Env> = async ({ request, env }) => {
+  return new Response(null, {
+    status: 204,
+    headers: buildCorsHeaders(request.headers.get('Origin'), env, 'POST, OPTIONS'),
+  });
+};
+
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+  const guard = await runEdgeSecurityGuards({
+    request,
+    env,
+    routeKey: 'mint-cosign',
+    rateLimitPerMin: 20,
+  });
+  if (!guard.ok) return guard.response;
+
   const cosignerSecret = env.MARKETPLACE_COSIGNER_SECRET?.trim();
   if (!cosignerSecret) {
     return Response.json(
       { ok: false, error: 'MARKETPLACE_COSIGNER_SECRET is not configured on the server.' },
-      { status: 503 }
+      { status: 503, headers: { 'Cache-Control': 'no-store', ...guard.corsHeaders } }
     );
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return Response.json({ ok: false, error: 'Invalid JSON request body.' }, { status: 400 });
-  }
+  const bodyState = await parseEdgeEncryptedOrJsonBody({
+    request,
+    env,
+    pathname: '/api/mint/cosign',
+    corsHeaders: guard.corsHeaders,
+  });
+  if (!bodyState.ok) return bodyState.response;
 
-  const parsed = CosignMintSchema.safeParse(body);
+  const parsed = CosignMintSchema.safeParse(bodyState.body);
   if (!parsed.success) {
-    return Response.json(
+    return bodyState.respondJson(
       { ok: false, error: 'Invalid cosign request.', issues: parsed.error.issues },
-      { status: 400 }
+      400
     );
   }
 
   const data = parsed.data;
+
+  const actor = await verifyEdgeActorOrChallenge({
+    request,
+    env,
+    purpose: 'cosign',
+    expectedPubkey: data.buyerOrCreatorPubkey,
+    challengeToken: data.challengeToken,
+    authMessage: data.authMessage,
+    authSignatureBase58: data.authSignatureBase58,
+    voucher: data.voucher,
+    creatorSignatureBase58: data.creatorSignatureBase58,
+  });
+  if (!actor.authorized) {
+    return bodyState.respondJson({ ok: false, error: actor.error }, 401);
+  }
+
   if (!isMintMarketIpfsUri(data.expectedMetadataUri, env.SITE_ORIGIN)) {
-    return Response.json(
+    return bodyState.respondJson(
       {
         ok: false,
         error: 'Expected canonical Mint Market IPFS CID URI (https://mintmarket.org/ipfs/<cid>).',
       },
-      { status: 400 }
+      400
     );
   }
 
@@ -92,12 +133,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const rpcUrl = resolveServerRpcEndpoint(env);
   const markerCheck = await checkMarkersAvailableOnChain(rpcUrl, expectedMarkerPubkeys);
   if (!markerCheck.available) {
-    return Response.json(
+    return bodyState.respondJson(
       {
         ok: false,
         error: `Transaction aborted: Marker ${markerCheck.alreadyClaimedPubkey} is already claimed on-chain.`,
       },
-      { status: 409 }
+      409
     );
   }
 
@@ -139,16 +180,16 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         })();
 
   if (!audit.valid) {
-    return Response.json(
+    return bodyState.respondJson(
       { ok: false, error: audit.reason ?? 'Transaction failed protocol security audit.' },
-      { status: 403 }
+      403
     );
   }
 
   const tx = VersionedTransaction.deserialize(txBytes);
   tx.sign(markerKeypairs);
 
-  return Response.json({
+  return bodyState.respondJson({
     ok: true,
     coSignedTransactionBase64: toBase64(tx.serialize()),
     treasuryLamports: audit.treasuryLamports,

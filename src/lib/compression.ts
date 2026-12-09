@@ -32,7 +32,12 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
     .join('');
 }
 
-async function readStreamToBytes(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
+export const MAX_DECOMPRESSED_BYTES = 4 * 1024 * 1024; // 4 MB safety ceiling against decompression bombs
+
+async function readStreamToBytes(
+  stream: ReadableStream<Uint8Array>,
+  maxBytes = MAX_DECOMPRESSED_BYTES
+): Promise<Uint8Array> {
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let totalLength = 0;
@@ -41,6 +46,10 @@ async function readStreamToBytes(stream: ReadableStream<Uint8Array>): Promise<Ui
     const { done, value } = await reader.read();
     if (done) break;
     if (value) {
+      if (totalLength + value.byteLength > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error(`Decompressed payload exceeds ${Math.round(maxBytes / (1024 * 1024))} MB safety limit.`);
+      }
       chunks.push(value);
       totalLength += value.byteLength;
     }
@@ -59,14 +68,17 @@ export async function gzipCompressBytes(bytes: Uint8Array): Promise<Uint8Array> 
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   const stream = new Blob([copy]).stream().pipeThrough(new CompressionStream('gzip'));
-  return readStreamToBytes(stream as ReadableStream<Uint8Array>);
+  return readStreamToBytes(stream as ReadableStream<Uint8Array>, Math.max(MAX_DECOMPRESSED_BYTES, bytes.byteLength * 2));
 }
 
-export async function gzipDecompressBytes(bytes: Uint8Array): Promise<Uint8Array> {
+export async function gzipDecompressBytes(
+  bytes: Uint8Array,
+  maxBytes = MAX_DECOMPRESSED_BYTES
+): Promise<Uint8Array> {
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   const stream = new Blob([copy]).stream().pipeThrough(new DecompressionStream('gzip'));
-  return readStreamToBytes(stream as ReadableStream<Uint8Array>);
+  return readStreamToBytes(stream as ReadableStream<Uint8Array>, maxBytes);
 }
 
 function stripPngAncillaryChunks(bytes: Uint8Array): Uint8Array {

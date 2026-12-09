@@ -165,13 +165,21 @@ export interface MintStudioConfig {
   uploadedMedia: UploadedMediaAsset | null;
 }
 
+export type DocsGroupId =
+  | 'Platform & Economics'
+  | 'Core Legal Policies'
+  | 'Regulatory & Compliance'
+  | 'Security & Operations';
+
 export interface DocsSectionPage {
   id: string;
   number: string;
+  group: DocsGroupId;
   title: string;
   shortLabel: string;
   subtitle: string;
   updatedLabel: string;
+  readTimeLabel: string;
   markdownSource: string;
 }
 

@@ -51,6 +51,7 @@ export function QuickLookDialog({
 
   if (!edition) return null;
 
+  const formattedPrice = formatSol(edition.priceSol, 2);
   const actionState = resolveEditionActionState(edition, {
     isOwned,
     connected,
@@ -142,7 +143,9 @@ export function QuickLookDialog({
               </div>
 
               <div className="space-y-1 text-xs font-heading text-[#4B4039] pt-1 border-t border-[#1F1916]/10">
-                <div>Payout: {truncateAddress(edition.beneficiaryAddress, 6, 6)}</div>
+                <div>
+                  Payout: {truncateAddress(edition.beneficiaryAddress, 6, 6)}
+                </div>
                 <div>Published: {edition.publishedAtLabel}</div>
               </div>
 
@@ -194,7 +197,7 @@ export function QuickLookDialog({
                   Price
                 </span>
                 <span className="font-heading text-xl font-bold tabular-nums text-[#D81B80]">
-                  {formatSol(edition.priceSol, 2)}
+                  {formattedPrice}
                 </span>
               </div>
 
@@ -202,6 +205,7 @@ export function QuickLookDialog({
                 type="button"
                 onClick={handleActionClick}
                 disabled={!actionState.canCollect}
+                data-testid="quicklook-collect-btn"
                 className={`relative overflow-hidden w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-heading text-xs font-semibold transition-all ${
                   !actionState.canCollect
                     ? 'bg-[#98E2C6]/65 text-[#1F1916] border border-[#FFF8EE]/70 cursor-default'
@@ -225,12 +229,12 @@ export function QuickLookDialog({
                 ) : actionState.kind === 'connect_to_collect' ? (
                   <>
                     <Wallet size={15} />
-                    <span>Connect Wallet to Collect &middot; {formatSol(edition.priceSol, 2)}</span>
+                    <span>Connect Wallet to Collect &middot; {formattedPrice}</span>
                   </>
                 ) : (
                   <>
                     <ShoppingBag size={14} />
-                    <span>Collect &middot; {formatSol(edition.priceSol, 2)}</span>
+                    <span>Collect 1-of-1 &middot; {formattedPrice}</span>
                   </>
                 )}
               </button>

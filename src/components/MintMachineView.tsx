@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useConnection, useWallet } from '@solana/wallet-adapter-react';
+import { useConnection } from '@solana/wallet-adapter-react';
 import { TextArea, TextField } from '@adobe/react-spectrum';
 import { PHeading } from '@porsche-design-system/components-react';
 import {
@@ -15,12 +15,14 @@ import {
   UploadCloud,
   Wallet,
 } from 'lucide-react';
+import bs58 from 'bs58';
 import { ASSET_IMAGES } from '../data/marketplaceData';
 import {
   buildCompactMetadataUri,
   buildStandardMetadataPayload,
   executeCreatorSelfMint,
 } from '../lib/atomicBuyAndMint';
+import { bytesToBase64 } from '../lib/e2eeCrypto';
 import {
   formatAppError,
   validateListingPriceInput,
@@ -31,6 +33,7 @@ import {
   getFirebaseIdToken,
   publishAuthOnlyListingToBackend,
 } from '../lib/firestoreLedger';
+import { fetchServerSecurityChallenge, secureApiJson } from '../lib/secureApiClient';
 import { getSolanaExplorerAddressUrl, getSolanaExplorerTxUrl } from '../lib/heliusClient';
 import {
   formatBytesCompact,
@@ -55,6 +58,7 @@ import {
   truncateAddress,
 } from '../utils/marketplaceLogic';
 import { useSolanaSession } from './SolanaWalletProvider';
+import { WalletTypeTag } from './WalletTypeTag';
 
 interface MintMachineViewProps {
   config: MintStudioConfig;
@@ -83,8 +87,15 @@ export function MintMachineView({
   onRequireSignIn,
 }: MintMachineViewProps) {
   const { connection } = useConnection();
-  const wallet = useWallet();
-  const { openWalletModal, solBalance, refreshWalletData } = useSolanaSession();
+  const {
+    connected,
+    publicKey,
+    signer,
+    walletTypeInfo,
+    openWalletModal,
+    solBalance,
+    refreshWalletData,
+  } = useSolanaSession();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [optionalOpen, setOptionalOpen] = useState(false);
@@ -114,14 +125,21 @@ export function MintMachineView({
     assetAddress?: string;
   } | null>(null);
 
+  const autoFilledBeneficiaryRef = useRef<string | null>(null);
   useEffect(() => {
-    if (wallet.publicKey && !config.beneficiaryAddress.trim()) {
+    const pubkeyStr = publicKey ? publicKey.toBase58() : null;
+    if (!pubkeyStr) {
+      autoFilledBeneficiaryRef.current = null;
+      return;
+    }
+    if (autoFilledBeneficiaryRef.current !== pubkeyStr && !config.beneficiaryAddress.trim()) {
+      autoFilledBeneficiaryRef.current = pubkeyStr;
       onChangeConfig({
         ...config,
-        beneficiaryAddress: wallet.publicKey.toBase58(),
+        beneficiaryAddress: pubkeyStr,
       });
     }
-  }, [wallet.publicKey, config, onChangeConfig]);
+  }, [publicKey, config.beneficiaryAddress, onChangeConfig]);
 
   const activeTypeMeta = useMemo(() => getNftTypeMeta(config.nftType), [config.nftType]);
   const previewImageUrl = config.uploadedMedia?.url ?? ASSET_IMAGES.chromeDesignerToy;
@@ -142,7 +160,7 @@ export function MintMachineView({
       resolveMintMachineActionState({
         publishMode: config.publishMode,
         isSignedIn,
-        walletConnected: wallet.connected,
+        walletConnected: connected,
         solBalance,
         selfMintTotalSol: SELF_MINT_TOTAL_SOL,
         submitting,
@@ -151,7 +169,7 @@ export function MintMachineView({
     [
       config.publishMode,
       isSignedIn,
-      wallet.connected,
+      connected,
       solBalance,
       submitting,
       uploadingMedia,
@@ -197,16 +215,39 @@ export function MintMachineView({
 
     setUploadingMedia(true);
     try {
-      const formData = new FormData();
-      formData.append('file', file);
       const idToken = await getFirebaseIdToken();
+      if (!idToken && !connected) {
+        setMediaError(
+          'Connect your Solana wallet or sign in with Google before uploading artwork to Mint Market.'
+        );
+        return;
+      }
 
-      const resp = await fetch('/api/upload', {
-        method: 'POST',
-        headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
-        body: formData,
-      });
-      const payload = (await resp.json()) as {
+      let challengeToken: string | undefined;
+      let authMessage: string | undefined;
+      let authSignatureBase58: string | undefined;
+
+      if (!idToken && connected && publicKey && signer.signMessage) {
+        try {
+          const ch = await fetchServerSecurityChallenge('upload');
+          if (ch) {
+            challengeToken = ch.challengeToken;
+            authMessage = `Mint Market security challenge authorization\nPurpose: upload\nNonce: ${ch.nonce}\nPubkey: ${publicKey.toBase58()}\nTimestamp: ${Date.now()}`;
+            const sig = await signer.signMessage(new TextEncoder().encode(authMessage));
+            authSignatureBase58 = bs58.encode(sig);
+          }
+        } catch {
+          setMediaError(
+            'Security authorization declined in wallet. Approve the verification prompt to upload.'
+          );
+          return;
+        }
+      }
+
+      const fileBytes = new Uint8Array(await file.arrayBuffer());
+      const dataBase64 = bytesToBase64(fileBytes);
+
+      const resp = await secureApiJson<{
         ok?: boolean;
         error?: string;
         url?: string;
@@ -223,7 +264,21 @@ export function MintMachineView({
         height?: number;
         aspectRatioLabel?: string;
         aspectHint?: '4:3' | '3:4' | '1:1';
-      };
+      }>('/api/upload', {
+        method: 'POST',
+        headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
+        body: {
+          fileName: file.name,
+          mimeType: clientCheck.mimeType,
+          dataBase64,
+          creatorPubkey: publicKey?.toBase58(),
+          challengeToken,
+          authMessage,
+          authSignatureBase58,
+        },
+      });
+
+      const payload = resp.data;
 
       if (!resp.ok || !payload.ok || !payload.url || !payload.mimeType) {
         throw new Error(payload.error || 'Artwork upload could not be processed.');
@@ -269,7 +324,7 @@ export function MintMachineView({
         return;
       }
     } else {
-      if (!wallet.connected || !wallet.publicKey) {
+      if (!connected || !publicKey) {
         const label = config.name.trim() || 'your artwork';
         openWalletModal({
           title: 'Connect Wallet to Mint',
@@ -334,7 +389,7 @@ export function MintMachineView({
     const actorAddress =
       config.publishMode === 'mintmarket-listing'
         ? cleanBeneficiary
-        : wallet.publicKey!.toBase58();
+        : publicKey!.toBase58();
     const listingId = crypto.randomUUID();
     const code = `MM-${String(nextSequenceNumber).padStart(3, '0')}`;
     const origin =
@@ -453,7 +508,7 @@ export function MintMachineView({
       } else {
         const minted = await executeCreatorSelfMint({
           connection,
-          wallet,
+          wallet: signer,
           listingId,
           name: cleanName,
           craftedBy: cleanCraftedBy,
@@ -956,19 +1011,19 @@ export function MintMachineView({
                 >
                   Payout Wallet Address
                 </label>
-                {wallet.publicKey && (
+                {publicKey && (
                   <button
                     type="button"
                     onClick={() => {
                       setFieldErrors((prev) => ({ ...prev, beneficiaryAddress: undefined }));
                       onChangeConfig({
                         ...config,
-                        beneficiaryAddress: wallet.publicKey!.toBase58(),
+                        beneficiaryAddress: publicKey.toBase58(),
                       });
                     }}
                     className="font-heading text-[11px] font-semibold text-[#D81B80] hover:underline cursor-pointer"
                   >
-                    Use Connected ({truncateAddress(wallet.publicKey.toBase58(), 4, 4)})
+                    Use Connected ({truncateAddress(publicKey.toBase58(), 4, 4)})
                   </button>
                 )}
               </div>
@@ -1099,7 +1154,7 @@ export function MintMachineView({
               <p className="font-body text-xs text-[#2A221D] leading-relaxed">
                 {config.publishMode === 'mintmarket-listing'
                   ? 'List your 1-of-1 artwork with your account — no wallet connection or upfront fees required. An 8.1% marketplace fee applies when sold.'
-                  : 'Create your 1-of-1 artwork directly inside your connected Solana wallet for 0.025 SOL total, including network fees.'}
+                  : 'Create your 1-of-1 artwork directly inside your connected Solana wallet for an absolute 0.025 SOL fee.'}
               </p>
             </div>
 
@@ -1118,7 +1173,7 @@ export function MintMachineView({
               </div>
             )}
 
-            {config.publishMode === 'self-mint' && !wallet.connected && (
+            {config.publishMode === 'self-mint' && !connected && (
               <div className="rounded-xl px-3.5 py-2.5 bg-[#FFF8EE]/75 border border-[#1F1916]/15 flex items-center justify-between gap-3">
                 <span className="font-body text-xs text-[#4B4039]">
                   Connect your Solana wallet to mint directly.
@@ -1139,6 +1194,19 @@ export function MintMachineView({
               </div>
             )}
 
+            {config.publishMode === 'self-mint' && connected && walletTypeInfo && (
+              <div className="rounded-xl px-3.5 py-2.5 bg-[#FFF8EE]/75 border border-[#1F1916]/15 flex flex-wrap items-center justify-between gap-2">
+                <WalletTypeTag info={walletTypeInfo} compact />
+                <button
+                  type="button"
+                  onClick={() => openWalletModal()}
+                  className="font-heading text-[11px] font-semibold text-[#D81B80] hover:underline cursor-pointer"
+                >
+                  Switch Wallet
+                </button>
+              </div>
+            )}
+
             {config.publishMode === 'self-mint' &&
               machineActionState.isLowBalance &&
               machineActionState.gateNotice && (
@@ -1155,7 +1223,7 @@ export function MintMachineView({
               data-testid="mint-machine-submit"
               className={`relative overflow-hidden w-full py-3 px-5 rounded-xl font-heading text-xs sm:text-[13px] font-semibold inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg hover:brightness-105 transition-all disabled:opacity-60 ${
                 (config.publishMode === 'mintmarket-listing' && !isSignedIn) ||
-                (config.publishMode === 'self-mint' && !wallet.connected)
+                (config.publishMode === 'self-mint' && !connected)
                   ? 'bg-[#1F1916] text-[#FFF9FB]'
                   : 'bg-[#D81B80] text-[#FFF9FB]'
               }`}
@@ -1163,7 +1231,7 @@ export function MintMachineView({
               <md-ripple></md-ripple>
               {config.publishMode === 'mintmarket-listing' ? (
                 <UploadCloud size={15} />
-              ) : !wallet.connected ? (
+              ) : !connected ? (
                 <Wallet size={15} />
               ) : (
                 <Hammer size={15} />
@@ -1189,11 +1257,16 @@ export function MintMachineView({
                 role="status"
                 className="rounded-xl mm-glass-card px-4 py-3 space-y-2"
               >
-                <div className="flex items-center gap-2 font-heading text-xs font-semibold text-[#1F1916]">
-                  <span className="text-[#D81B80]">
-                    <Check size={14} />
-                  </span>
-                  <span>{mintConfirmation.message}</span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-heading text-xs font-semibold text-[#1F1916]">
+                    <span className="text-[#D81B80]">
+                      <Check size={14} />
+                    </span>
+                    <span>{mintConfirmation.message}</span>
+                  </div>
+                  {mintConfirmation.mode === 'self-mint' && walletTypeInfo && (
+                    <WalletTypeTag info={walletTypeInfo} compact />
+                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-3 font-heading text-xs">
                   {mintConfirmation.txSignature && (

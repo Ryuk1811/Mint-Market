@@ -17,40 +17,63 @@ service cloud.firestore {
         data.beneficiaryAddress is string && data.beneficiaryAddress.size() >= 32 && data.beneficiaryAddress.size() <= 44 &&
         data.priceSol is number && data.priceSol >= 1.0 &&
         data.supplyCap == 1 &&
-        data.royaltyBps == 0;
+        data.royaltyBps == 0 &&
+        (data.status == 'listed' || data.status == 'settling');
+    }
+
+    function isNotTerminal(status) {
+      return status != 'minted' && status != 'cancelled';
+    }
+
+    function hasImmutableCoreFields() {
+      return request.resource.data.priceSol == resource.data.priceSol &&
+        request.resource.data.beneficiaryAddress == resource.data.beneficiaryAddress &&
+        request.resource.data.creatorUid == resource.data.creatorUid &&
+        request.resource.data.supplyCap == resource.data.supplyCap &&
+        request.resource.data.royaltyBps == resource.data.royaltyBps;
+    }
+
+    function isValidListingUpdate() {
+      return isNotTerminal(resource.data.status) &&
+        hasImmutableCoreFields() &&
+        (
+          // Creator authorized updates
+          (resource.data.creatorUid == request.auth.uid) ||
+          // Collector checkout / settling / settlement commits
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status',
+            'settlingBy',
+            'settlingAtMs',
+            'mintedAssetAddress',
+            'mintTxSignature',
+            'buyerPubkey',
+            'minted_at',
+            'storageState',
+            'purgedAtIso',
+            'permanentMetadataUri',
+            'permanentImageUri',
+            'originPointerMemo',
+            'updatedAt'
+          ])
+        );
     }
 
     match /users/{userId} {
-      allow read: if true;
-      allow write: if isOwner(userId);
+      allow get, create, update: if isOwner(userId);
+      allow list, delete: if false;
     }
 
     match /lazy_listings/{listingId} {
-      allow read: if true;
+      allow get, list: if true;
       allow create: if isAuthenticated() && isValidListingPayload(request.resource.data);
-      allow update: if isAuthenticated() && (
-        resource.data.creatorUid == request.auth.uid ||
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'status',
-          'settlingBy',
-          'settlingAtMs',
-          'mintedAssetAddress',
-          'mintTxSignature',
-          'buyerPubkey',
-          'minted_at',
-          'storageState',
-          'purgedAtIso',
-          'permanentMetadataUri',
-          'permanentImageUri',
-          'originPointerMemo',
-          'updatedAt'
-        ])
-      );
-      allow delete: if isAuthenticated() && resource.data.creatorUid == request.auth.uid;
+      allow update: if isAuthenticated() && isValidListingUpdate();
+      allow delete: if isAuthenticated() &&
+        resource.data.creatorUid == request.auth.uid &&
+        resource.data.status != 'minted';
     }
 
     match /atomic_events/{eventId} {
-      allow read: if true;
+      allow get, list: if isAuthenticated() && resource.data.uid == request.auth.uid;
       allow create, update: if isAuthenticated() && request.resource.data.uid == request.auth.uid;
       allow delete: if false;
     }

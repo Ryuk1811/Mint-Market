@@ -1,6 +1,9 @@
 import type { Env } from './health';
+import { runEdgeSecurityGuards } from './security/_helpers';
 import { gzipDecompressBytes } from '../../src/lib/compression';
+import { verifyFirebaseBearerToken } from '../../src/lib/firebaseAuthServer';
 import { getR2Object, listR2UsageSummary } from '../../src/lib/r2Storage';
+import { buildCorsHeaders, STRICT_SVG_CSP } from '../../src/lib/securityEdge';
 
 function isSafeObjectKey(key: string): boolean {
   return (
@@ -11,18 +14,50 @@ function isSafeObjectKey(key: string): boolean {
   );
 }
 
+export const onRequestOptions: PagesFunction<Env> = async ({ request, env }) => {
+  return new Response(null, {
+    status: 204,
+    headers: buildCorsHeaders(request.headers.get('Origin'), env, 'GET, OPTIONS'),
+  });
+};
+
 export const onRequestGet: PagesFunction<Env> = async ({ env, request }) => {
   const url = new URL(request.url);
   const key = (url.searchParams.get('key') ?? '').trim();
 
   if (!key) {
+    const guard = await runEdgeSecurityGuards({
+      request,
+      env,
+      routeKey: 'storage-summary',
+      rateLimitPerMin: 30,
+    });
+    if (!guard.ok) return guard.response;
+
+    const authRes = await verifyFirebaseBearerToken(
+      request.headers.get('Authorization'),
+      env.FIREBASE_PROJECT_ID || 'mintmarket1'
+    );
+    if (!authRes.verified) {
+      return Response.json(
+        { ok: false, error: 'Authentication required to inspect R2 bucket storage summary.' },
+        { status: 401, headers: { 'Cache-Control': 'no-store', ...guard.corsHeaders } }
+      );
+    }
+
     try {
       const summary = await listR2UsageSummary(env);
-      return Response.json(summary);
+      return Response.json(summary, {
+        headers: {
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          ...guard.corsHeaders,
+        },
+      });
     } catch (err) {
       return Response.json(
         { ok: false, error: err instanceof Error ? err.message : 'Unable to read Cloudflare R2 bucket.' },
-        { status: 502 }
+        { status: 502, headers: { 'Cache-Control': 'no-store', ...guard.corsHeaders } }
       );
     }
   }
@@ -47,10 +82,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ env, request }) => {
   headers.set('Vary', 'Accept-Encoding');
   if (obj.etag) headers.set('ETag', obj.etag);
   if (isSvg) {
-    headers.set(
-      'Content-Security-Policy',
-      "default-src 'none'; script-src 'none'; object-src 'none'; style-src 'unsafe-inline'; sandbox"
-    );
+    headers.set('Content-Security-Policy', STRICT_SVG_CSP);
   }
 
   if (obj.contentEncoding === 'gzip' && acceptEncoding.includes('gzip')) {

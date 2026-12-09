@@ -1,9 +1,13 @@
-import * as ed25519 from '@noble/ed25519';
 import { AwsClient } from 'aws4fetch';
-import bs58 from 'bs58';
 import { z } from 'zod';
 import type { Env } from './health';
+import {
+  parseEdgeEncryptedOrJsonBody,
+  runEdgeSecurityGuards,
+  verifyEdgeActorOrChallenge,
+} from './security/_helpers';
 import { MAX_MEDIA_BYTES } from '../../src/lib/mediaBinary';
+import { buildCorsHeaders } from '../../src/lib/securityEdge';
 
 const ALLOWED_MIME_TYPES = new Set([
   'image/png',
@@ -21,48 +25,71 @@ const UploadRequestSchema = z.object({
     .max(80)
     .regex(/^[a-zA-Z0-9._-]+$/, 'Filename may only contain safe alphanumeric characters'),
   contentType: z.string().refine((t) => ALLOWED_MIME_TYPES.has(t), 'Only PNG, JPG, SVG, or JSON allowed'),
-  byteSize: z.number().int().positive().max(MAX_MEDIA_BYTES, 'Max media size is 2 MB').optional(),
+  byteSize: z.number().int().positive().max(MAX_MEDIA_BYTES, 'Max media size is 2 MB'),
+  challengeToken: z.string().min(16).max(512),
   authMessage: z.string().min(16).max(512),
   authSignatureBase58: z.string().min(64).max(128),
 });
 
-export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return Response.json({ error: 'Invalid JSON request' }, { status: 400 });
-  }
+export const onRequestOptions: PagesFunction<Env> = async ({ request, env }) => {
+  return new Response(null, {
+    status: 204,
+    headers: buildCorsHeaders(request.headers.get('Origin'), env, 'POST, OPTIONS'),
+  });
+};
 
-  const parsed = UploadRequestSchema.safeParse(body);
+export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+  const guard = await runEdgeSecurityGuards({
+    request,
+    env,
+    routeKey: 'upload-url-post',
+    rateLimitPerMin: 15,
+  });
+  if (!guard.ok) return guard.response;
+
+  const bodyState = await parseEdgeEncryptedOrJsonBody({
+    request,
+    env,
+    pathname: '/api/upload-url',
+    corsHeaders: guard.corsHeaders,
+  });
+  if (!bodyState.ok) return bodyState.response;
+
+  const parsed = UploadRequestSchema.safeParse(bodyState.body);
   if (!parsed.success) {
-    return Response.json(
-      { error: 'Validation failed', issues: parsed.error.issues },
-      { status: 400 }
+    return bodyState.respondJson(
+      { ok: false, error: 'Validation failed', issues: parsed.error.issues },
+      400
     );
   }
 
-  const { creatorPubkey, fileName, contentType, authMessage, authSignatureBase58 } = parsed.data;
+  const {
+    creatorPubkey,
+    fileName,
+    contentType,
+    byteSize,
+    challengeToken,
+    authMessage,
+    authSignatureBase58,
+  } = parsed.data;
 
-  try {
-    const pubBytes = bs58.decode(creatorPubkey);
-    const sigBytes = bs58.decode(authSignatureBase58);
-    if (pubBytes.length !== 32 || sigBytes.length !== 64) {
-      return Response.json({ error: 'Malformed wallet signature' }, { status: 401 });
-    }
-    const msgBytes = new TextEncoder().encode(authMessage);
-    const ok = await ed25519.verifyAsync(sigBytes, msgBytes, pubBytes);
-    if (!ok || !authMessage.includes(creatorPubkey)) {
-      return Response.json({ error: 'Wallet authentication mismatch' }, { status: 401 });
-    }
-  } catch {
-    return Response.json({ error: 'Wallet verification error' }, { status: 401 });
+  const actor = await verifyEdgeActorOrChallenge({
+    request,
+    env,
+    purpose: 'upload-url',
+    expectedPubkey: creatorPubkey,
+    challengeToken,
+    authMessage,
+    authSignatureBase58,
+  });
+  if (!actor.authorized) {
+    return bodyState.respondJson({ ok: false, error: actor.error }, 401);
   }
 
   if (!env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY || !env.R2_S3_ENDPOINT) {
-    return Response.json(
-      { error: 'R2 S3 credentials are not configured in Cloudflare environment secrets.' },
-      { status: 503 }
+    return bodyState.respondJson(
+      { ok: false, error: 'R2 S3 credentials are not configured in Cloudflare environment secrets.' },
+      503
     );
   }
 
@@ -84,16 +111,21 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const signedRequest = await r2.sign(
     new Request(targetEndpoint.toString(), {
       method: 'PUT',
-      headers: { 'Content-Type': contentType },
+      headers: {
+        'Content-Type': contentType,
+        'Content-Length': String(byteSize),
+      },
     }),
     { aws: { signQuery: true } }
   );
 
   const publicBase = env.R2_PUBLIC_BASE_URL?.replace(/\/$/, '') ?? '';
-  return Response.json({
+  return bodyState.respondJson({
+    ok: true,
     uploadUrl: signedRequest.url,
     objectKey: safeKey,
     publicUri: publicBase ? `${publicBase}/${safeKey}` : null,
     expiresInSeconds: 300,
+    signedContentLength: byteSize,
   });
 };

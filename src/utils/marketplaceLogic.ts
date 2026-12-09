@@ -1,10 +1,6 @@
 import { MIN_MEDIA_DIMENSION_PX } from '../lib/mediaValidation';
 import { MIN_LISTING_PRICE_SOL, isValidSolanaAddress } from '../lib/solanaConfig';
-import type {
-  ActivityEntry,
-  MarketplaceEdition,
-  NftType,
-} from '../types/marketplace';
+import type { MarketplaceEdition, NftType } from '../types/marketplace';
 
 export type DateRangeFilter = 'all' | '24h' | '7d' | '30d';
 export type StatusFilter = 'all' | 'listed' | 'minted';
@@ -154,7 +150,7 @@ export function resolveEditionActionState(
     canCollect: true,
     isLowBalance,
     helperMessage: isLowBalance
-      ? `Your balance (${params.solBalance!.toFixed(4)} SOL) is lower than ${formatSol(edition.priceSol, 2)}.`
+      ? `Your SOL balance (${params.solBalance!.toFixed(4)} SOL) is lower than ${formatSol(edition.priceSol, 2)}.`
       : null,
   };
 }
@@ -200,15 +196,15 @@ export function resolveMintMachineActionState(params: {
   const buttonLabel = !params.walletConnected
     ? 'Connect Wallet to Mint'
     : params.submitting
-      ? 'Minting Artwork...'
+      ? 'Minting on Solana...'
       : isLowBalance
         ? 'Insufficient SOL for Minting'
-        : `Mint to Wallet (${params.selfMintTotalSol.toFixed(3)} SOL)`;
+        : `Mint to Wallet (${formatSol(params.selfMintTotalSol, 3)})`;
 
   const gateNotice = !params.walletConnected
     ? 'Connect your Solana wallet to mint directly.'
     : isLowBalance
-      ? `${params.selfMintTotalSol.toFixed(3)} SOL required for Solana Core 1-of-1 rent & fees (wallet balance: ${params.solBalance!.toFixed(4)} SOL).`
+      ? `${formatSol(params.selfMintTotalSol, 3)} required to mint to wallet (wallet balance: ${params.solBalance!.toFixed(4)} SOL).`
       : null;
 
   return {
@@ -250,7 +246,9 @@ export function computeFinestScore(
 
   // 3. Provenance & acquisition readiness (0..25)
   let provenanceScore = 5;
-  if (isValidSolanaAddress(item.beneficiaryAddress)) provenanceScore += 7;
+  if (isValidSolanaAddress(item.beneficiaryAddress)) {
+    provenanceScore += 7;
+  }
   if (item.voucher && item.creatorSignatureBase58) provenanceScore += 8;
   if (item.status === 'listed') provenanceScore += 5;
 
@@ -428,19 +426,69 @@ export function filterPortfolioListings(
 }
 
 export interface ParsedDocBlock {
-  type: 'h2' | 'h3' | 'paragraph' | 'display-math' | 'callout' | 'list';
+  type:
+    | 'h2'
+    | 'h3'
+    | 'paragraph'
+    | 'display-math'
+    | 'callout'
+    | 'list'
+    | 'ordered-list'
+    | 'table'
+    | 'divider';
   content: string;
+  id?: string;
   items?: string[];
+  headers?: string[];
+  rows?: string[][];
 }
 
 export interface InlineToken {
-  type: 'text' | 'bold' | 'code' | 'inline-math';
+  type: 'text' | 'bold' | 'code' | 'inline-math' | 'link';
   value: string;
+  href?: string;
+}
+
+export interface DocOutlineItem {
+  id: string;
+  title: string;
+}
+
+export function slugifyDocHeading(text: string): string {
+  const base = text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return base || 'section';
+}
+
+export function sanitizeSafeDocHref(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('doc:') && /^doc:[a-z0-9-]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('#') && /^#[a-z0-9-]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol === 'https:' ||
+      parsed.protocol === 'http:' ||
+      parsed.protocol === 'mailto:'
+    ) {
+      return trimmed;
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 export function tokenizeInlineMarkdown(line: string): InlineToken[] {
   const tokens: InlineToken[] = [];
-  const pattern = /(\$[^$\n]+\$|\*\*[^*]+\*\*|`[^`]+`)/g;
+  const pattern = /(\$[^$\n]+\$|\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)\s]+\))/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -455,6 +503,18 @@ export function tokenizeInlineMarkdown(line: string): InlineToken[] {
       tokens.push({ type: 'bold', value: raw.slice(2, -2) });
     } else if (raw.startsWith('`') && raw.endsWith('`')) {
       tokens.push({ type: 'code', value: raw.slice(1, -1) });
+    } else if (raw.startsWith('[')) {
+      const linkMatch = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(raw);
+      if (linkMatch) {
+        const safeHref = sanitizeSafeDocHref(linkMatch[2]);
+        if (safeHref) {
+          tokens.push({ type: 'link', value: linkMatch[1], href: safeHref });
+        } else {
+          tokens.push({ type: 'text', value: linkMatch[1] });
+        }
+      } else {
+        tokens.push({ type: 'text', value: raw });
+      }
     }
     lastIndex = pattern.lastIndex;
   }
@@ -466,15 +526,45 @@ export function tokenizeInlineMarkdown(line: string): InlineToken[] {
   return tokens;
 }
 
+function parseTableCells(rowLine: string): string[] {
+  const stripped = rowLine.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return stripped.split('|').map((cell) => cell.trim());
+}
+
+function isTableSeparatorLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.includes('|') || !trimmed.includes('-')) return false;
+  const cells = parseTableCells(trimmed);
+  return cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+}
+
+function isOrderedListLine(line: string): boolean {
+  return /^\d+\.\s+/.test(line.trim());
+}
+
 export function parseMarkdownDocument(source: string): ParsedDocBlock[] {
   const lines = source.trim().split('\n');
   const blocks: ParsedDocBlock[] = [];
+  const usedSlugs = new Map<string, number>();
   let i = 0;
+
+  const nextUniqueSlug = (headingText: string): string => {
+    const base = slugifyDocHeading(headingText);
+    const seen = usedSlugs.get(base) ?? 0;
+    usedSlugs.set(base, seen + 1);
+    return seen === 0 ? base : `${base}-${seen + 1}`;
+  };
 
   while (i < lines.length) {
     const line = lines[i].trim();
 
     if (!line) {
+      i++;
+      continue;
+    }
+
+    if (line === '---' || line === '***') {
+      blocks.push({ type: 'divider', content: '' });
       i++;
       continue;
     }
@@ -497,14 +587,32 @@ export function parseMarkdownDocument(source: string): ParsedDocBlock[] {
     }
 
     if (line.startsWith('## ')) {
-      blocks.push({ type: 'h2', content: line.slice(3).trim() });
+      const content = line.slice(3).trim();
+      blocks.push({ type: 'h2', id: nextUniqueSlug(content), content });
       i++;
       continue;
     }
 
     if (line.startsWith('### ')) {
-      blocks.push({ type: 'h3', content: line.slice(4).trim() });
+      const content = line.slice(4).trim();
+      blocks.push({ type: 'h3', id: nextUniqueSlug(content), content });
       i++;
+      continue;
+    }
+
+    if (
+      line.startsWith('|') &&
+      i + 1 < lines.length &&
+      isTableSeparatorLine(lines[i + 1])
+    ) {
+      const headers = parseTableCells(line);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && lines[i].trim().startsWith('|')) {
+        rows.push(parseTableCells(lines[i]));
+        i++;
+      }
+      blocks.push({ type: 'table', content: '', headers, rows });
       continue;
     }
 
@@ -528,15 +636,33 @@ export function parseMarkdownDocument(source: string): ParsedDocBlock[] {
       continue;
     }
 
+    if (isOrderedListLine(line)) {
+      const items: string[] = [];
+      while (i < lines.length && isOrderedListLine(lines[i])) {
+        items.push(lines[i].trim().replace(/^\d+\.\s+/, ''));
+        i++;
+      }
+      blocks.push({ type: 'ordered-list', content: '', items });
+      continue;
+    }
+
     const paraLines: string[] = [];
     while (
       i < lines.length &&
       lines[i].trim() !== '' &&
+      lines[i].trim() !== '---' &&
+      lines[i].trim() !== '***' &&
       !lines[i].trim().startsWith('## ') &&
       !lines[i].trim().startsWith('### ') &&
       !lines[i].trim().startsWith('$$') &&
       !lines[i].trim().startsWith('> ') &&
-      !lines[i].trim().startsWith('- ')
+      !lines[i].trim().startsWith('- ') &&
+      !isOrderedListLine(lines[i]) &&
+      !(
+        lines[i].trim().startsWith('|') &&
+        i + 1 < lines.length &&
+        isTableSeparatorLine(lines[i + 1])
+      )
     ) {
       paraLines.push(lines[i].trim());
       i++;
@@ -545,4 +671,10 @@ export function parseMarkdownDocument(source: string): ParsedDocBlock[] {
   }
 
   return blocks;
+}
+
+export function extractDocOutline(blocks: readonly ParsedDocBlock[]): DocOutlineItem[] {
+  return blocks
+    .filter((block): block is ParsedDocBlock & { id: string } => block.type === 'h2' && Boolean(block.id))
+    .map((block) => ({ id: block.id, title: block.content }));
 }

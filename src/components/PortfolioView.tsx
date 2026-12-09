@@ -70,9 +70,14 @@ export function PortfolioView({
   const [listingsError, setListingsError] = useState('');
   const [copiedWalletId, setCopiedWalletId] = useState<string | null>(null);
 
+  const creatorListingsFingerprint = useMemo(
+    () => creatorListings.map((l) => `${l.id}:${l.status}`).join(','),
+    [creatorListings]
+  );
+
   const syncCreatorListings = useCallback(async () => {
     if (!currentUser || creatorListings.length === 0) {
-      setParityChecks(new Map());
+      setParityChecks((prev) => (prev.size === 0 ? prev : new Map()));
       return;
     }
     setRefreshingListings(true);
@@ -87,7 +92,8 @@ export function PortfolioView({
     } finally {
       setRefreshingListings(false);
     }
-  }, [currentUser, creatorListings]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser?.uid, creatorListingsFingerprint]);
 
   useEffect(() => {
     void syncCreatorListings();
@@ -462,7 +468,7 @@ export function PortfolioView({
                                   src={item.imageUrl}
                                   alt={item.title}
                                   referrerPolicy="no-referrer"
-                                  className="w-10 h-10 rounded-lg object-cover border border-[#FFF8EE]/70 shrink-0 bg-[#FFF8EE]/70"
+                                  className="w-10 h-10 rounded-lg object-contain p-1 border border-[#FFF8EE]/80 shrink-0 bg-[#FFF8EE]/60 backdrop-blur-sm"
                                 />
                               ) : (
                                 <div className="w-10 h-10 rounded-lg bg-[#E8D8C3]/70 border border-[#FFF8EE]/70 flex items-center justify-center font-heading text-[10px] font-bold text-[#6C5E54] shrink-0">

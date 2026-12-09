@@ -1,10 +1,16 @@
 import { z } from 'zod';
 import type { Env } from './health';
+import {
+  parseEdgeEncryptedOrJsonBody,
+  runEdgeSecurityGuards,
+  verifyEdgeActorOrChallenge,
+} from './security/_helpers';
 import { compressPayloadForStorage } from '../../src/lib/compression';
 import { verifyFirebaseBearerToken } from '../../src/lib/firebaseAuthServer';
 import {
   CANONICAL_SITE_ORIGIN,
   finalizePermanentIpfsArchiveInR2,
+  normalizeCanonicalSiteOrigin,
   purgeUnmintedIpfsObjectsForListing,
 } from '../../src/lib/ipfsR2Archive';
 import {
@@ -12,7 +18,6 @@ import {
   LazyMintVoucherSchema,
   NFT_TYPE_VALUES,
   verifyCreatorVoucherSignature,
-  verifyWalletMessageSignature,
 } from '../../src/lib/lazyMintVoucher';
 import { extractR2KeyFromUrl } from '../../src/lib/optionBHandoff';
 import {
@@ -21,13 +26,14 @@ import {
   deriveDeterministicMarkerKeypair,
   resolveServerRpcEndpoint,
   signPlatformLazyMintVoucher,
-  verifyTransactionFinalityOnChain,
+  verifyTransactionSettlementOnChain,
 } from '../../src/lib/protocolSettlement';
 import {
   deleteAndVerifyPurgeR2,
   headR2Object,
   putCompressedR2Object,
 } from '../../src/lib/r2Storage';
+import { buildCorsHeaders, consumeSingleUseReplayKey } from '../../src/lib/securityEdge';
 import {
   MIN_LISTING_LAMPORTS,
   MIN_LISTING_PRICE_SOL,
@@ -39,7 +45,7 @@ const SignedVoucherSubmitSchema = z.object({
   mode: z.literal('signed-voucher').optional(),
   voucher: LazyMintVoucherSchema,
   metadata: LazyMintMetadataSchema,
-  creatorSignatureBase58: z.string().min(64).max(128),
+  creatorSignatureBase58: z.string().min(64).max(256),
   mediaObjectKey: z.string().max(180).optional(),
   rawBytes: z.number().int().nonnegative().optional(),
   storedBytes: z.number().int().nonnegative().optional(),
@@ -76,15 +82,16 @@ const ListingSubmitSchema = z.union([AuthOnlyListingSubmitSchema, SignedVoucherS
 const SettlePatchSchema = z.object({
   listingId: z.string().uuid(),
   status: z.enum(['minted', 'cancelled']),
-  mintedAssetAddress: z.string().min(32).max(44).optional(),
+  mintedAssetAddress: z.string().min(16).max(64).optional(),
   mintTxSignature: z.string().min(64).max(128).optional(),
-  buyerPubkey: z.string().min(32).max(44).optional(),
+  buyerPubkey: z.string().min(16).max(64).optional(),
   originSite: z.string().url().optional(),
   permanentMetadataUri: z.string().url().optional(),
   permanentImageUri: z.string().url().optional(),
   sha256: z.string().max(128).optional(),
+  cancelChallengeToken: z.string().max(512).optional(),
   cancelMessage: z.string().max(512).optional(),
-  cancelSignatureBase58: z.string().max(128).optional(),
+  cancelSignatureBase58: z.string().max(256).optional(),
   mediaObjectKey: z.string().max(180).optional(),
 });
 
@@ -94,7 +101,23 @@ function randomNonceBase58(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export const onRequestGet: PagesFunction<Env> = async ({ env }) => {
+export const onRequestOptions: PagesFunction<Env> = async ({ request, env }) => {
+  return new Response(null, {
+    status: 204,
+    headers: buildCorsHeaders(request.headers.get('Origin'), env, 'GET, POST, PATCH, OPTIONS'),
+  });
+};
+
+export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
+  const guard = await runEdgeSecurityGuards({
+    request,
+    env,
+    routeKey: 'listings-get',
+    rateLimitPerMin: 120,
+    requireAppCheck: false,
+  });
+  if (!guard.ok) return guard.response;
+
   if (!env.MINT_MARKET_DB) {
     return Response.json(
       {
@@ -102,7 +125,14 @@ export const onRequestGet: PagesFunction<Env> = async ({ env }) => {
         configured: false,
         message: 'Using Firestore ledger + Cloudflare R2 bucket mintmarket.',
       },
-      { status: 200 }
+      {
+        status: 200,
+        headers: {
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          ...guard.corsHeaders,
+        },
+      }
     );
   }
 
@@ -116,24 +146,26 @@ export const onRequestGet: PagesFunction<Env> = async ({ env }) => {
      LIMIT 100`
   ).all();
 
-  return Response.json({ listings: results, configured: true });
+  return Response.json(
+    { listings: results, configured: true },
+    {
+      headers: {
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        ...guard.corsHeaders,
+      },
+    }
+  );
 };
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return Response.json({ ok: false, error: 'Invalid JSON payload' }, { status: 400 });
-  }
-
-  const parsed = ListingSubmitSchema.safeParse(body);
-  if (!parsed.success) {
-    return Response.json(
-      { ok: false, error: 'Invalid listing payload', issues: parsed.error.issues },
-      { status: 400 }
-    );
-  }
+  const guard = await runEdgeSecurityGuards({
+    request,
+    env,
+    routeKey: 'listings-post',
+    rateLimitPerMin: 20,
+  });
+  if (!guard.ok) return guard.response;
 
   const projectId = env.FIREBASE_PROJECT_ID || 'mintmarket1';
   const authRes = await verifyFirebaseBearerToken(
@@ -141,11 +173,26 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     projectId
   );
 
-  // Strict platform gate: Listing on Mint Market ALWAYS requires Firebase Authentication (no wallet needed)
   if (!authRes.verified) {
     return Response.json(
       { ok: false, error: 'Account sign-in is required before publishing to Mint Market.' },
-      { status: 401 }
+      { status: 401, headers: { 'Cache-Control': 'no-store', ...guard.corsHeaders } }
+    );
+  }
+
+  const bodyState = await parseEdgeEncryptedOrJsonBody({
+    request,
+    env,
+    pathname: '/api/listings',
+    corsHeaders: guard.corsHeaders,
+  });
+  if (!bodyState.ok) return bodyState.response;
+
+  const parsed = ListingSubmitSchema.safeParse(bodyState.body);
+  if (!parsed.success) {
+    return bodyState.respondJson(
+      { ok: false, error: 'Invalid listing payload', issues: parsed.error.issues },
+      400
     );
   }
 
@@ -160,12 +207,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   if (parsed.data.mode === 'auth-listing') {
     if (!cosignerSecret) {
-      return Response.json(
+      return bodyState.respondJson(
         {
           ok: false,
           error: 'MARKETPLACE_COSIGNER_SECRET is required to seal walletless Mint Market listings.',
         },
-        { status: 503 }
+        503
       );
     }
 
@@ -200,18 +247,17 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     sha256 = sha256 || voucher.sha256?.trim().toLowerCase();
     const verified = await verifyCreatorVoucherSignature(voucher, creatorSignatureBase58);
     if (!verified.valid) {
-      return Response.json(
+      return bodyState.respondJson(
         { ok: false, error: verified.reason ?? 'Creator signature verification failed' },
-        { status: 401 }
+        401
       );
     }
   }
 
-  // Anti-duplication check (Firestore active/minted + On-chain Marker accounts)
   if (sha256) {
     const dup = await checkFirestoreSha256Exists(projectId, sha256, voucher.listingId);
     if (dup.duplicate) {
-      return Response.json(
+      return bodyState.respondJson(
         {
           ok: false,
           error:
@@ -219,7 +265,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
               ? 'This 1-of-1 artwork has already been minted on-chain and cannot be listed again.'
               : 'This 1-of-1 artwork already has an active Mint Market listing.',
         },
-        { status: 409 }
+        409
       );
     }
   }
@@ -243,12 +289,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
     const markerAvail = await checkMarkersAvailableOnChain(rpcUrl, markers);
     if (!markerAvail.available) {
-      return Response.json(
+      return bodyState.respondJson(
         {
           ok: false,
           error: `On-chain Marker (${markerAvail.alreadyClaimedPubkey}) already claimed; refusing duplicate listing.`,
         },
-        { status: 409 }
+        409
       );
     }
   }
@@ -296,7 +342,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       .run();
   }
 
-  return Response.json(
+  return bodyState.respondJson(
     {
       ok: true,
       verified: true,
@@ -312,23 +358,32 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       artworkMarkerPubkey,
       listingMarkerPubkey,
     },
-    { status: 201 }
+    201
   );
 };
 
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return Response.json({ ok: false, error: 'Invalid JSON payload' }, { status: 400 });
-  }
+  const guard = await runEdgeSecurityGuards({
+    request,
+    env,
+    routeKey: 'listings-patch',
+    rateLimitPerMin: 20,
+  });
+  if (!guard.ok) return guard.response;
 
-  const parsed = SettlePatchSchema.safeParse(body);
+  const bodyState = await parseEdgeEncryptedOrJsonBody({
+    request,
+    env,
+    pathname: '/api/listings',
+    corsHeaders: guard.corsHeaders,
+  });
+  if (!bodyState.ok) return bodyState.response;
+
+  const parsed = SettlePatchSchema.safeParse(bodyState.body);
   if (!parsed.success) {
-    return Response.json(
+    return bodyState.respondJson(
       { ok: false, error: 'Invalid settlement payload', issues: parsed.error.issues },
-      { status: 400 }
+      400
     );
   }
 
@@ -341,21 +396,26 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
     originSite,
     permanentImageUri,
     permanentMetadataUri,
+    sha256,
+    cancelChallengeToken,
     cancelMessage,
     cancelSignatureBase58,
     mediaObjectKey: explicitMediaKey,
   } = parsed.data;
 
+  const metaKey = `metadata/${listingId}.json`;
   let mediaKey = explicitMediaKey || null;
   let storedCreatorPubkey: string | undefined;
   let storedMetaJson: string | undefined;
+  let storedStatus: string | undefined;
 
   if (env.MINT_MARKET_DB) {
     const row = await env.MINT_MARKET_DB.prepare(
-      'SELECT creator_pubkey, metadata_json FROM lazy_listings WHERE listing_id = ? LIMIT 1'
+      'SELECT status, creator_pubkey, metadata_json FROM lazy_listings WHERE listing_id = ? LIMIT 1'
     )
       .bind(listingId)
-      .first<{ creator_pubkey?: string; metadata_json?: string }>();
+      .first<{ status?: string; creator_pubkey?: string; metadata_json?: string }>();
+    storedStatus = row?.status;
     storedCreatorPubkey = row?.creator_pubkey;
     storedMetaJson = row?.metadata_json;
     if (!mediaKey && storedMetaJson) {
@@ -368,22 +428,67 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
     }
   }
 
+  if (storedStatus === 'minted' || storedStatus === 'cancelled') {
+    return bodyState.respondJson(
+      { ok: false, error: `Listing is already finalized (${storedStatus}).` },
+      409
+    );
+  }
+
+  const stagedMetaHead = await headR2Object(env, metaKey).catch(() => ({
+    exists: false,
+    size: 0,
+    customMetadata: {} as Record<string, string>,
+  }));
+  const storedCreatorUid = stagedMetaHead.customMetadata['creator-uid'];
+  const effectiveSha = sha256?.trim().toLowerCase() || stagedMetaHead.customMetadata['sha256'];
+
   if (status === 'minted') {
     if (!mintTxSignature) {
-      return Response.json(
+      return bodyState.respondJson(
         { ok: false, error: 'mintTxSignature is required to commit finality & purge staging R2.' },
-        { status: 400 }
+        400
       );
     }
+
+    const txFresh = await consumeSingleUseReplayKey(
+      `tx:${mintTxSignature}`,
+      365 * 24 * 60 * 60 * 1000,
+      env.MINT_MARKET_DB
+    );
+    if (!txFresh) {
+      return bodyState.respondJson(
+        { ok: false, error: 'Transaction signature has already been used to settle a listing.' },
+        409
+      );
+    }
+
+    const cosignerSecret = env.MARKETPLACE_COSIGNER_SECRET?.trim();
+    const expectedMarkerPubkeys: string[] = [];
+    if (cosignerSecret) {
+      if (effectiveSha) {
+        const artKp = await deriveDeterministicMarkerKeypair(cosignerSecret, 'artwork', effectiveSha);
+        expectedMarkerPubkeys.push(artKp.publicKey.toBase58());
+      } else {
+        const listKp = await deriveDeterministicMarkerKeypair(cosignerSecret, 'listing', listingId);
+        expectedMarkerPubkeys.push(listKp.publicKey.toBase58());
+      }
+    }
+
     const rpcUrl = resolveServerRpcEndpoint(env);
-    const finality = await verifyTransactionFinalityOnChain(rpcUrl, mintTxSignature);
-    if (!finality.confirmed) {
-      return Response.json(
+    const settlement = await verifyTransactionSettlementOnChain(rpcUrl, mintTxSignature, {
+      expectedAssetAddress: mintedAssetAddress,
+      expectedBuyerPubkey: buyerPubkey,
+      expectedMarkerPubkeys: expectedMarkerPubkeys.length > 0 ? expectedMarkerPubkeys : undefined,
+      requireTreasuryAccount: true,
+    });
+    if (!settlement.confirmed) {
+      return bodyState.respondJson(
         {
           ok: false,
-          error: finality.err ?? 'Solana Mainnet transaction finality could not be verified.',
+          error: settlement.err ?? 'Solana Mainnet transaction settlement could not be verified.',
         },
-        { status: 409 }
+        409
       );
     }
   }
@@ -393,28 +498,47 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
       request.headers.get('Authorization'),
       env.FIREBASE_PROJECT_ID || 'mintmarket1'
     );
-    let walletAuthorized = false;
-    if (storedCreatorPubkey && cancelMessage && cancelSignatureBase58) {
-      walletAuthorized = await verifyWalletMessageSignature(
-        storedCreatorPubkey,
-        cancelMessage,
-        cancelSignatureBase58
-      );
+
+    const uidMatchesCreator =
+      authRes.verified &&
+      (!storedCreatorUid || storedCreatorUid === 'anon' || authRes.user.uid === storedCreatorUid);
+
+    let walletChallengeAuthorized = false;
+    if (!uidMatchesCreator && storedCreatorPubkey && cancelChallengeToken && cancelMessage && cancelSignatureBase58) {
+      const challengeActor = await verifyEdgeActorOrChallenge({
+        request,
+        env,
+        purpose: 'cancel',
+        expectedPubkey: storedCreatorPubkey,
+        challengeToken: cancelChallengeToken,
+        authMessage: cancelMessage,
+        authSignatureBase58: cancelSignatureBase58,
+      });
+      walletChallengeAuthorized = challengeActor.authorized;
     }
-    if (!authRes.verified && !walletAuthorized) {
-      return Response.json(
-        { ok: false, error: 'Authentication required to cancel and purge listing.' },
-        { status: 401 }
+
+    if (!uidMatchesCreator && !walletChallengeAuthorized) {
+      return bodyState.respondJson(
+        {
+          ok: false,
+          error:
+            storedCreatorUid && authRes.verified
+              ? 'Forbidden: only the creator who published this listing may cancel it.'
+              : 'Authentication or signed creator wallet challenge required to cancel listing.',
+        },
+        authRes.verified ? 403 : 401
       );
     }
   }
 
-  const metaKey = `metadata/${listingId}.json`;
   let archived: { permanentImageUri?: string; permanentMetadataUri?: string } = {
     permanentImageUri,
     permanentMetadataUri,
   };
   let extraPurgeKeys: string[] = [];
+  const pinnedSite = normalizeCanonicalSiteOrigin(
+    originSite || env.SITE_ORIGIN || CANONICAL_SITE_ORIGIN
+  );
 
   if (status === 'minted') {
     let parsedMeta: z.infer<typeof LazyMintMetadataSchema> | undefined;
@@ -432,15 +556,9 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
       permanentMetadataUri,
       mediaKey,
       fallbackMetadata: parsedMeta,
-      originSite: originSite || env.SITE_ORIGIN || CANONICAL_SITE_ORIGIN,
+      originSite: pinnedSite,
     });
   } else {
-    // Cancelled listing -> verify if an aborted checkout staged pending ipfs/{cid} keys and purge them too
-    const stagedMetaHead = await headR2Object(env, metaKey).catch(() => ({
-      exists: false,
-      size: 0,
-      customMetadata: {} as Record<string, string>,
-    }));
     const stagedImgCid = stagedMetaHead.customMetadata['staged-image-cid'];
     const stagedMetaCid = stagedMetaHead.customMetadata['staged-metadata-cid'];
     extraPurgeKeys = await purgeUnmintedIpfsObjectsForListing({
@@ -468,7 +586,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
            mint_tx_signature = COALESCE(?, mint_tx_signature),
            buyer_pubkey = COALESCE(?, buyer_pubkey),
            minted_at = CASE WHEN ? = 'minted' THEN datetime('now') ELSE minted_at END
-       WHERE listing_id = ? AND status = 'listed'`
+       WHERE listing_id = ? AND status IN ('listed', 'settling')`
     )
       .bind(
         status,
@@ -481,7 +599,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
       .run();
   }
 
-  return Response.json({
+  return bodyState.respondJson({
     ok: true,
     listingId,
     status,

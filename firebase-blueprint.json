@@ -1,0 +1,76 @@
+{
+  "entities": {
+    "User": {
+      "title": "User Profile",
+      "description": "Authenticated user profile storing encrypted vault credentials and wallet linkage.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "encryptedVault": { "type": "object" },
+        "encryptedWalletProof": { "type": "object" },
+        "verifiedWalletAddress": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId"]
+    },
+    "LazyListing": {
+      "title": "Lazy Mint Listing",
+      "description": "1-of-1 artwork listing awaiting on-chain atomic settlement.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "craftedBy": { "type": "string" },
+        "sidenote": { "type": "string" },
+        "beneficiaryAddress": { "type": "string" },
+        "priceSol": { "type": "number", "minimum": 1.0 },
+        "supplyCap": { "type": "number", "enum": [1] },
+        "royaltyBps": { "type": "number", "enum": [0] },
+        "status": { "type": "string", "enum": ["listed", "settling", "minted", "cancelled"] },
+        "creatorUid": { "type": "string" },
+        "storageState": { "type": "string", "enum": ["active_r2", "purged_sold", "purged_cancelled"] },
+        "sha256": { "type": "string" },
+        "mintTxSignature": { "type": "string" },
+        "mintedAssetAddress": { "type": "string" },
+        "settlingBy": { "type": "string" },
+        "settlingAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "beneficiaryAddress", "priceSol", "creatorUid", "status"]
+    },
+    "AtomicEvent": {
+      "title": "Atomic Protocol Event",
+      "description": "User-scoped telemetry and transaction ledger event.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "uid": { "type": "string" },
+        "kind": { "type": "string" },
+        "stage": { "type": "string" },
+        "editionTitle": { "type": "string" },
+        "amountSol": { "type": "number" },
+        "walletAddress": { "type": "string" },
+        "txSignature": { "type": "string" },
+        "timestampIso": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "kind", "stage"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "Owner-only private user profile and encrypted vault credentials."
+    },
+    "/lazy_listings/{listingId}": {
+      "schema": "LazyListing",
+      "description": "Public marketplace listings with strict terminal state locking."
+    },
+    "/atomic_events/{eventId}": {
+      "schema": "AtomicEvent",
+      "description": "Owner-isolated telemetry and transaction confirmation records."
+    }
+  }
+}

@@ -9,6 +9,7 @@
 
 import { AwsClient } from 'aws4fetch';
 import type { CompressionCodec } from './compression';
+import { decryptR2StagingBytes, encryptR2StagingBytes } from './e2eeServer';
 
 export const R2_FREE_TIER_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB
 
@@ -61,6 +62,9 @@ export interface R2RuntimeEnv {
   R2_S3_ENDPOINT?: string;
   R2_BUCKET_NAME?: string;
   R2_PUBLIC_BASE_URL?: string;
+  R2_STAGE_ENCRYPTION_KEY?: string;
+  E2EE_MASTER_SECRET?: string;
+  MARKETPLACE_COSIGNER_SECRET?: string;
 }
 
 export interface ResolvedR2Target {
@@ -70,6 +74,18 @@ export interface ResolvedR2Target {
   publicBaseUrl?: string;
   binding?: R2BindingMinimal;
   s3Client?: AwsClient;
+}
+
+function resolveStagingEncryptionSecret(env: R2RuntimeEnv): string | null {
+  const s =
+    env.R2_STAGE_ENCRYPTION_KEY?.trim() ||
+    env.E2EE_MASTER_SECRET?.trim() ||
+    env.MARKETPLACE_COSIGNER_SECRET?.trim();
+  return s || null;
+}
+
+function isStagingObjectKey(cleanKey: string): boolean {
+  return cleanKey.startsWith('media/') || cleanKey.startsWith('metadata/');
 }
 
 export function normalizeR2Endpoint(rawEndpoint: string | undefined, accountId: string | undefined, bucketName: string): string | undefined {
@@ -141,15 +157,36 @@ export async function putCompressedR2Object(params: {
 }): Promise<{ stored: boolean; bucket: string; mode: ResolvedR2Target['mode']; key: string }> {
   const target = resolveR2Target(params.env);
   const cleanKey = params.key.replace(/^\/+/, '');
-  const meta = params.customMetadata ?? {};
+  const meta: Record<string, string> = { ...(params.customMetadata ?? {}) };
+
+  let bytesToStore = params.bytes;
+  let storedContentType = params.contentType;
+  let storedCodec: CompressionCodec = params.codec;
+
+  const stageSecret = resolveStagingEncryptionSecret(params.env);
+  if (stageSecret && isStagingObjectKey(cleanKey) && meta['x-mm-enc'] !== 'aes-256-gcm') {
+    const encrypted = await encryptR2StagingBytes({
+      masterSecret: stageSecret,
+      objectKey: cleanKey,
+      bytes: params.bytes,
+    });
+    bytesToStore = encrypted.cipherBytes;
+    storedContentType = 'application/octet-stream';
+    storedCodec = 'none';
+    meta['x-mm-enc'] = 'aes-256-gcm';
+    meta['x-mm-iv'] = encrypted.ivB64;
+    meta['x-mm-salt'] = encrypted.saltB64;
+    meta['x-mm-orig-ct'] = params.contentType;
+    meta['x-mm-orig-codec'] = params.codec;
+  }
 
   if (target.mode === 'binding' && target.binding) {
-    const copy = new Uint8Array(params.bytes.byteLength);
-    copy.set(params.bytes);
+    const copy = new Uint8Array(bytesToStore.byteLength);
+    copy.set(bytesToStore);
     await target.binding.put(cleanKey, copy.buffer, {
       httpMetadata: {
-        contentType: params.contentType,
-        ...(params.codec === 'gzip' ? { contentEncoding: 'gzip' } : {}),
+        contentType: storedContentType,
+        ...(storedCodec === 'gzip' ? { contentEncoding: 'gzip' } : {}),
         cacheControl: 'public, max-age=31536000, immutable',
       },
       customMetadata: meta,
@@ -159,10 +196,10 @@ export async function putCompressedR2Object(params: {
 
   if (target.mode === 's3' && target.s3Client && target.endpointBase) {
     const headers: Record<string, string> = {
-      'Content-Type': params.contentType,
+      'Content-Type': storedContentType,
       'Cache-Control': 'public, max-age=31536000, immutable',
     };
-    if (params.codec === 'gzip') {
+    if (storedCodec === 'gzip') {
       headers['Content-Encoding'] = 'gzip';
     }
     for (const [k, v] of Object.entries(meta)) {
@@ -171,8 +208,8 @@ export async function putCompressedR2Object(params: {
       }
     }
 
-    const copy = new Uint8Array(params.bytes.byteLength);
-    copy.set(params.bytes);
+    const copy = new Uint8Array(bytesToStore.byteLength);
+    copy.set(bytesToStore);
     const resp = await target.s3Client.fetch(buildS3ObjectUrl(target, cleanKey), {
       method: 'PUT',
       headers,
@@ -200,6 +237,53 @@ function isGzipMagicBytes(bytes: Uint8Array): boolean {
   return bytes.length >= 3 && bytes[0] === 0x1f && bytes[1] === 0x8b && bytes[2] === 0x08;
 }
 
+async function maybeDecryptStagingObject(
+  env: R2RuntimeEnv,
+  cleanKey: string,
+  bytes: Uint8Array,
+  rawContentType: string,
+  rawContentEncoding: string | undefined,
+  customMetadata: Record<string, string>,
+  etag?: string
+): Promise<FetchedR2Object> {
+  if (
+    customMetadata['x-mm-enc'] === 'aes-256-gcm' &&
+    customMetadata['x-mm-iv'] &&
+    customMetadata['x-mm-salt']
+  ) {
+    const stageSecret = resolveStagingEncryptionSecret(env);
+    if (!stageSecret) {
+      throw new Error('Encrypted staging object requires staging decryption key.');
+    }
+    const decrypted = await decryptR2StagingBytes({
+      masterSecret: stageSecret,
+      objectKey: cleanKey,
+      cipherBytes: bytes,
+      ivB64: customMetadata['x-mm-iv'],
+      saltB64: customMetadata['x-mm-salt'],
+    });
+    const origCt = customMetadata['x-mm-orig-ct'] || 'application/octet-stream';
+    const origCodec = customMetadata['x-mm-orig-codec'];
+    const contentEncoding =
+      origCodec === 'gzip' && isGzipMagicBytes(decrypted) ? 'gzip' : undefined;
+    return {
+      bytes: decrypted,
+      contentType: origCt,
+      contentEncoding,
+      etag,
+      customMetadata,
+    };
+  }
+
+  return {
+    bytes,
+    contentType: rawContentType,
+    contentEncoding: rawContentEncoding,
+    etag,
+    customMetadata,
+  };
+}
+
 export async function getR2Object(
   env: R2RuntimeEnv,
   key: string
@@ -211,17 +295,20 @@ export async function getR2Object(
     const obj = await target.binding.get(cleanKey);
     if (!obj) return null;
     const buf = new Uint8Array(await obj.arrayBuffer());
+    const meta = obj.customMetadata ?? {};
     const contentEncoding =
       obj.httpMetadata?.contentEncoding === 'gzip' && isGzipMagicBytes(buf)
         ? 'gzip'
         : undefined;
-    return {
-      bytes: buf,
-      contentType: obj.httpMetadata?.contentType || 'application/octet-stream',
+    return maybeDecryptStagingObject(
+      env,
+      cleanKey,
+      buf,
+      obj.httpMetadata?.contentType || 'application/octet-stream',
       contentEncoding,
-      etag: obj.httpEtag,
-      customMetadata: obj.customMetadata ?? {},
-    };
+      meta,
+      obj.httpEtag
+    );
   }
 
   if (target.mode === 's3' && target.s3Client && target.endpointBase) {
@@ -239,16 +326,16 @@ export async function getR2Object(
         customMetadata[name.slice('x-amz-meta-'.length)] = value;
       }
     });
-    // Node/undici fetch auto-decompresses Content-Encoding: gzip while preserving the header;
-    // inspect actual magic bytes so downstream routes never mislabel uncompressed bytes as gzip.
     const contentEncoding = isGzipMagicBytes(buf) ? 'gzip' : undefined;
-    return {
-      bytes: buf,
-      contentType: resp.headers.get('content-type') || 'application/octet-stream',
+    return maybeDecryptStagingObject(
+      env,
+      cleanKey,
+      buf,
+      resp.headers.get('content-type') || 'application/octet-stream',
       contentEncoding,
-      etag: resp.headers.get('etag') || undefined,
       customMetadata,
-    };
+      resp.headers.get('etag') || undefined
+    );
   }
 
   return null;

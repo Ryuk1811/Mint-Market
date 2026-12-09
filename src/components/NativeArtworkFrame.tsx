@@ -59,9 +59,14 @@ export function NativeArtworkFrame({
       typeof initialHeight === 'number' &&
       initialHeight > 0
     ) {
-      setNaturalSize({ width: initialWidth, height: initialHeight });
+      setNaturalSize((prev) => {
+        if (prev && prev.width === initialWidth && prev.height === initialHeight) {
+          return prev;
+        }
+        return { width: initialWidth, height: initialHeight };
+      });
     } else {
-      setNaturalSize(null);
+      setNaturalSize((prev) => (prev === null ? prev : null));
     }
   }, [src, initialWidth, initialHeight]);
 
@@ -82,9 +87,17 @@ export function NativeArtworkFrame({
             )
           : maxHeightPx;
       if (rect.width > 0) {
-        setStageSize({
-          width: rect.width,
-          height: effectiveMaxH,
+        setStageSize((prev) => {
+          if (
+            Math.abs(prev.width - rect.width) < 1 &&
+            Math.abs(prev.height - effectiveMaxH) < 1
+          ) {
+            return prev;
+          }
+          return {
+            width: rect.width,
+            height: effectiveMaxH,
+          };
         });
       }
     };

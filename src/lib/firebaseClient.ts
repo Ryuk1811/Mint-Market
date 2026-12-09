@@ -4,6 +4,7 @@
  */
 
 import { getApp, getApps, initializeApp } from 'firebase/app';
+import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
 import {
   createUserWithEmailAndPassword,
   getAuth,
@@ -16,6 +17,8 @@ import {
   type User,
 } from 'firebase/auth';
 import { doc, getFirestore, serverTimestamp, setDoc } from 'firebase/firestore';
+import { encryptVaultJson } from './e2eeCrypto';
+import { registerClientAppCheck } from './secureApiClient';
 
 // Public Firebase Web App configuration for mintmarket1
 const firebaseConfig = {
@@ -35,19 +38,51 @@ export const db = getFirestore(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
+// Initialize App Check if site key is configured
+if (typeof window !== 'undefined') {
+  const siteKey = (import.meta as unknown as { env?: Record<string, string | undefined> })?.env
+    ?.VITE_FIREBASE_APPCHECK_SITE_KEY;
+  if (siteKey) {
+    try {
+      const appCheck = initializeAppCheck(app, {
+        provider: new ReCaptchaV3Provider(siteKey),
+        isTokenAutoRefreshEnabled: true,
+      });
+      registerClientAppCheck(appCheck);
+    } catch (err) {
+      console.warn('Firebase App Check initialization failed:', err);
+    }
+  }
+}
+
 /**
  * Sync authenticated user profile to Firestore `/users/{uid}`.
+ * Sensitive profile metadata is vaulted with AES-256-GCM encryption.
  */
 export async function syncUserProfile(user: User): Promise<void> {
   try {
     const userRef = doc(db, 'users', user.uid);
+    let encryptedVault = null;
+    try {
+      encryptedVault = await encryptVaultJson({
+        secretMaterial: `USER_VAULT:${user.uid}`,
+        contextId: user.uid,
+        data: {
+          email: user.email ?? '',
+          photoURL: user.photoURL ?? '',
+          lastSyncedAt: new Date().toISOString(),
+        },
+      });
+    } catch {
+      encryptedVault = null;
+    }
+
     await setDoc(
       userRef,
       {
         userId: user.uid,
-        email: user.email ?? '',
         displayName: user.displayName || user.email?.split('@')[0] || 'Collector',
-        photoURL: user.photoURL ?? '',
+        ...(encryptedVault ? { encryptedVault } : {}),
         updatedAt: serverTimestamp(),
       },
       { merge: true }

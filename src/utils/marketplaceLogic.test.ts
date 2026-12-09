@@ -3,15 +3,18 @@ import assert from 'node:assert/strict';
 import {
   computeFinestScore,
   computePortfolioCounts,
+  extractDocOutline,
   filterAndSortListings,
   filterPortfolioListings,
   isUserMarketListing,
   parseMarkdownDocument,
   resolveEditionActionState,
   resolveMintMachineActionState,
+  sanitizeSafeDocHref,
   tokenizeInlineMarkdown,
 } from './marketplaceLogic';
 import { INITIAL_EDITIONS } from '../data/marketplaceData';
+import { DOCS_GROUP_ORDER, DOCS_PAGES } from '../data/docsContent';
 import { detectDangerousSvgPatterns, parseBinaryRasterDimensions } from '../lib/mediaValidation';
 import { formatAppError, validateListingPriceInput } from '../lib/errorCodes';
 import type { MarketplaceEdition } from '../types/marketplace';
@@ -37,12 +40,12 @@ test('filterAndSortListings filters by single Type, multi-Type combinations, dat
   assert.equal(artOnly.length, 1);
   assert.equal(artOnly[0].nftType, 'Art');
 
-  // Combined multi-Type filter (Art + 3D + Aesthetic)
+  // Combined multi-Type filter (Art + Generative + Aesthetic)
   const combined = filterAndSortListings(
     INITIAL_EDITIONS,
     {
       query: '',
-      selectedTypes: ['Art', '3D', 'Aesthetic'],
+      selectedTypes: ['Art', 'Generative', 'Aesthetic'],
       dateRange: '7d',
       minPriceSol: 1.0,
       maxPriceSol: 3.0,
@@ -53,7 +56,7 @@ test('filterAndSortListings filters by single Type, multi-Type combinations, dat
     refNow
   );
   assert.equal(combined.length, 3);
-  assert.ok(combined.every((item) => ['Art', '3D', 'Aesthetic'].includes(item.nftType)));
+  assert.ok(combined.every((item) => ['Art', 'Generative', 'Aesthetic'].includes(item.nftType)));
 });
 
 test('filterAndSortListings defaults to Finest Items First and enforces >=1.0 SOL floor', () => {
@@ -404,5 +407,71 @@ test('resolveMintMachineActionState gates sign-in for listings and wallet+SOL ba
   assert.equal(selfReady.isLowBalance, false);
   assert.equal(selfReady.disabled, false);
   assert.equal(selfReady.buttonLabel, 'Mint to Wallet (0.025 SOL)');
+});
+
+test('parseMarkdownDocument parses tables, ordered lists, dividers, safe links, and unique outline headings', () => {
+  const sample = `## Pricing Schedule
+
+Visit [Nullminds](https://nullminds.me) or [Terms](doc:terms-of-service) and avoid [Bad](javascript:alert(1)).
+
+---
+
+| Mode | Fee |
+| --- | --- |
+| Listing | 8.1% |
+| Self Mint | 0.025 SOL |
+
+1. First rule
+2. Second rule`;
+
+  const blocks = parseMarkdownDocument(sample);
+  const outline = extractDocOutline(blocks);
+  assert.deepEqual(outline, [{ id: 'pricing-schedule', title: 'Pricing Schedule' }]);
+
+  const paraTokens = tokenizeInlineMarkdown(blocks[1].content);
+  assert.ok(paraTokens.some((t) => t.type === 'link' && t.href === 'https://nullminds.me'));
+  assert.ok(paraTokens.some((t) => t.type === 'link' && t.href === 'doc:terms-of-service'));
+  assert.ok(!paraTokens.some((t) => t.href?.startsWith('javascript:')));
+
+  assert.equal(sanitizeSafeDocHref('javascript:alert(1)'), null);
+  assert.equal(sanitizeSafeDocHref('mailto:nullminds@outlook.com'), 'mailto:nullminds@outlook.com');
+
+  assert.equal(blocks[2].type, 'divider');
+  assert.equal(blocks[3].type, 'table');
+  assert.deepEqual(blocks[3].headers, ['Mode', 'Fee']);
+  assert.equal(blocks[3].rows?.length, 2);
+  assert.equal(blocks[4].type, 'ordered-list');
+  assert.deepEqual(blocks[4].items, ['First rule', 'Second rule']);
+});
+
+test('DOCS_PAGES provides 9 substantial grouped chapters anchored to Nullminds, Udaipur India, and live platform rules', () => {
+  assert.equal(DOCS_PAGES.length, 9);
+  assert.equal(DOCS_GROUP_ORDER.length, 4);
+
+  for (const page of DOCS_PAGES) {
+    assert.ok(DOCS_GROUP_ORDER.includes(page.group), `Invalid group on ${page.id}`);
+    assert.ok(
+      page.markdownSource.length >= 2500,
+      `Expected substantial content length on ${page.id}, got ${page.markdownSource.length}`
+    );
+    const outline = extractDocOutline(parseMarkdownDocument(page.markdownSource));
+    assert.ok(outline.length >= 2, `Expected Top Jump Outline items on ${page.id}`);
+  }
+
+  const combinedCorpus = DOCS_PAGES.map((p) => p.markdownSource).join('\n');
+  assert.ok(combinedCorpus.includes('https://nullminds.me'));
+  assert.ok(combinedCorpus.includes('Republic of India'));
+  assert.ok(combinedCorpus.includes('Udaipur, Rajasthan'));
+  assert.ok(combinedCorpus.includes('8.1%'));
+  assert.ok(combinedCorpus.includes('91.9%'));
+  assert.ok(combinedCorpus.includes('0.025 SOL'));
+  assert.ok(combinedCorpus.includes('1.00 SOL'));
+  assert.ok(combinedCorpus.includes('nullminds@outlook.com'));
+
+  // Regression guard: ensure no itemized breakup of 0.025 SOL remains in user-facing docs
+  assert.equal(combinedCorpus.includes('net_platform'), false);
+  assert.equal(combinedCorpus.includes('Residual after network'), false);
+  assert.equal(combinedCorpus.includes('minus actual chain fees'), false);
+  assert.equal(combinedCorpus.includes('all-in atomic transaction cap'), false);
 });
 

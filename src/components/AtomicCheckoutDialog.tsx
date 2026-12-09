@@ -98,48 +98,54 @@ export function AtomicCheckoutDialog({
 
   const hasLiveVoucher = Boolean(edition.voucher && edition.creatorSignatureBase58);
   const feeBps = getClientMarketplaceFeeBps();
-  const split = computeAtomicPriceSplit(edition.priceSol, feeBps, true);
-  const overheadEstimate = estimateMarketBuyerOverhead(split.totalLamports, {
+  const solSplit = computeAtomicPriceSplit(edition.priceSol, feeBps, true);
+  const solOverhead = estimateMarketBuyerOverhead(solSplit.totalLamports, {
     markerCount: 1,
     signerCount: 3,
   });
-  const typeMeta = getNftTypeMeta(edition.nftType);
 
-  const creatorSol = split.creatorPayoutLamports / 1_000_000_000;
-  const feeSol = split.marketplaceFeeLamports / 1_000_000_000;
-  const overheadSol = overheadEstimate.totalOverheadLamports / 1_000_000_000;
-  const totalBuyerSol = overheadEstimate.estimatedTotalBuyerLamports / 1_000_000_000;
+  const creatorSolAmount = solSplit.creatorPayoutLamports / 1_000_000_000;
+  const feeSolAmount = solSplit.marketplaceFeeLamports / 1_000_000_000;
+  const overheadSolAmount = solOverhead.totalOverheadLamports / 1_000_000_000;
+  const totalBuyerSol = solOverhead.estimatedTotalBuyerLamports / 1_000_000_000;
+
+  const typeMeta = getNftTypeMeta(edition.nftType);
+  const isWalletConnected = Boolean(wallet.connected && wallet.publicKey);
+  const activeWalletAddress = wallet.publicKey?.toBase58() ?? null;
   const isCreatorWallet = Boolean(
-    wallet.connected && wallet.publicKey && edition.beneficiaryAddress === wallet.publicKey.toBase58()
+    activeWalletAddress && edition.beneficiaryAddress === activeWalletAddress
   );
-  const isInsufficientSol = Boolean(
-    wallet.connected && solBalance !== null && solBalance < totalBuyerSol
+  const isInsufficientFunds = Boolean(
+    isWalletConnected && solBalance !== null && solBalance < totalBuyerSol
   );
 
   const handleCheckout = async () => {
-    if (!wallet.connected || !wallet.publicKey) {
+    if (!isWalletConnected || !activeWalletAddress) {
       openWalletModal({
-        title: 'Connect Wallet to Pay',
-        message: `Connect your Solana wallet to complete purchase of "${edition.title}" (${edition.code}) for ${formatSol(edition.priceSol, 2)}.`,
+        title: 'Connect Solana Wallet to Pay',
+        message: `Connect your Solana wallet to collect "${edition.title}" (${edition.code}) for ${formatSol(edition.priceSol, 2)}.`,
       });
       return;
     }
+
     if (isCreatorWallet) {
       setErrorMsg('You are connected with the creator wallet and cannot purchase your own listing.');
       return;
     }
-    if (isInsufficientSol && solBalance !== null) {
+
+    if (isInsufficientFunds && solBalance !== null) {
       setErrorMsg(
-        `Insufficient SOL: Your wallet has ${solBalance.toFixed(4)} SOL, but ~${totalBuyerSol.toFixed(4)} SOL is required including network and minting fees.`
+        `Insufficient SOL: Your wallet has ${solBalance.toFixed(4)} SOL, but ~${totalBuyerSol.toFixed(4)} SOL is required.`
       );
       return;
     }
-    if (!edition.voucher || !edition.creatorSignatureBase58) {
-      setErrorMsg('This artwork is an exhibition piece and is not available for purchase.');
+
+    if (!hasLiveVoucher || !edition.voucher || !edition.creatorSignatureBase58) {
+      setErrorMsg('This artwork cannot be settled right now.');
       return;
     }
 
-    const buyerAddress = wallet.publicKey.toBase58();
+    const buyerAddress = activeWalletAddress;
     const eventId = `ev-buy-${Date.now()}`;
     const emitEvent = (
       stage: AtomicEventStage,
@@ -170,7 +176,7 @@ export function AtomicCheckoutDialog({
     let locked = false;
 
     try {
-      emitEvent('locking', 'Reserving 1-of-1 artwork...');
+      emitEvent('locking', 'Reserving 1-of-1 artwork on Solana...');
       await acquireListingSettlementLock(edition.id, buyerAddress);
       locked = true;
 
@@ -205,7 +211,7 @@ export function AtomicCheckoutDialog({
 
       emitEvent(
         'committed',
-        'Purchase complete. Artwork minted to your wallet.',
+        'Purchase complete. Artwork minted to your Solana wallet.',
         { txSignature: execRes.txSignature, assetAddress: execRes.assetAddress }
       );
 
@@ -248,7 +254,7 @@ export function AtomicCheckoutDialog({
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-1">
             <span className="font-heading text-xs font-bold text-[#D81B80]">
-              {edition.code} &middot; 1-of-1 Edition
+              {edition.code} &middot; 1-of-1 Edition &middot; Solana Mainnet
             </span>
             <PHeading
               id="atomic-checkout-title"
@@ -277,13 +283,13 @@ export function AtomicCheckoutDialog({
             src={edition.imageUrl}
             alt={edition.title}
             referrerPolicy="no-referrer"
-            className="w-16 h-16 rounded-lg object-cover border border-[#FFF8EE]/65 shrink-0"
+            className="w-16 h-16 rounded-lg object-contain p-1 border border-[#FFF8EE]/80 bg-[#FFF8EE]/55 shrink-0"
           />
           <div className="min-w-0 flex-1 space-y-1">
             <div className="font-heading text-sm font-bold text-[#1F1916] truncate">
               {edition.title}
             </div>
-            <div className="font-body text-xs text-[#4B4039] flex items-center gap-1.5">
+            <div className="font-body text-xs text-[#4B4039] flex flex-wrap items-center gap-1.5">
               <span
                 aria-hidden="true"
                 className="w-2 h-2 rounded-[2px] shrink-0"
@@ -307,18 +313,22 @@ export function AtomicCheckoutDialog({
         {/* Price Breakdown */}
         <div className="rounded-xl border border-[#1F1916]/12 bg-[#E8D8C3]/45 p-4 space-y-2 font-heading text-xs">
           <div className="flex items-center justify-between">
-            <span className="text-[#4B4039]">Creator Proceeds (91.9%)</span>
+            <span className="text-[#4B4039]">
+              Creator Proceeds (91.9% to {truncateAddress(edition.beneficiaryAddress, 4, 4)})
+            </span>
             <span className="text-[#1F1916] font-bold tabular-nums">
-              {formatSol(creatorSol, 4)}
+              {formatSol(creatorSolAmount, 4)}
             </span>
           </div>
           <div className="flex items-center justify-between">
             <span className="text-[#4B4039]">Platform Fee (8.1%)</span>
-            <span className="text-[#1F1916] tabular-nums">{formatSol(feeSol, 4)}</span>
+            <span className="text-[#1F1916] tabular-nums">
+              {formatSol(feeSolAmount, 4)}
+            </span>
           </div>
           <div className="flex items-center justify-between">
             <span className="text-[#4B4039]">Network &amp; Minting Fees</span>
-            <span className="text-[#4B4039] tabular-nums">~{formatSol(overheadSol, 5)}</span>
+            <span className="text-[#4B4039] tabular-nums">~{formatSol(overheadSolAmount, 5)}</span>
           </div>
           <div className="flex items-center justify-between pt-1.5 border-t border-[#1F1916]/10">
             <span className="text-[#1F1916] font-bold">Estimated Total</span>
@@ -327,10 +337,10 @@ export function AtomicCheckoutDialog({
             </span>
           </div>
           <div className="flex items-center justify-between text-[11px] text-[#4B4039]">
-            <span>Delivered directly to your wallet</span>
+            <span>Minted on Solana Mainnet</span>
             <span>
-              {wallet.publicKey
-                ? `${truncateAddress(wallet.publicKey.toBase58(), 4, 4)}${
+              {activeWalletAddress
+                ? `${truncateAddress(activeWalletAddress, 4, 4)}${
                     solBalance !== null ? ` · Bal: ${solBalance.toFixed(4)} SOL` : ''
                   }`
                 : 'Wallet not connected'}
@@ -345,11 +355,11 @@ export function AtomicCheckoutDialog({
           </div>
         )}
 
-        {isInsufficientSol && solBalance !== null && !confirmedTx && (
+        {isInsufficientFunds && solBalance !== null && !confirmedTx && (
           <div className="rounded-xl px-4 py-2.5 border border-[#D81B80]/35 bg-[#D81B80]/10 font-heading text-xs text-[#D81B80] flex items-center gap-2">
             <AlertCircle size={14} className="shrink-0" />
             <span>
-              Insufficient SOL: Balance is {solBalance.toFixed(4)} SOL (~{totalBuyerSol.toFixed(4)} SOL needed).
+              Insufficient SOL: Balance is {solBalance.toFixed(4)} SOL (~{totalBuyerSol.toFixed(4)} SOL required).
             </span>
           </div>
         )}
@@ -395,7 +405,7 @@ export function AtomicCheckoutDialog({
           <div className="mm-glass-mint rounded-xl p-4 space-y-2">
             <div className="flex items-center gap-2 font-heading text-xs font-bold text-[#1F1916]">
               <CheckCircle2 size={15} />
-              <span>Purchase Confirmed</span>
+              <span>Purchase Confirmed on Solana</span>
             </div>
             <div className="flex flex-wrap items-center gap-4 font-heading text-xs">
               <a
@@ -449,25 +459,26 @@ export function AtomicCheckoutDialog({
               </button>
               <button
                 type="button"
-                disabled={busy || isCreatorWallet || isInsufficientSol}
+                disabled={busy || isCreatorWallet || isInsufficientFunds}
                 onClick={() => void handleCheckout()}
+                data-testid="checkout-confirm-btn"
                 className={`relative overflow-hidden inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-heading text-xs font-semibold cursor-pointer shadow-md disabled:opacity-60 ${
-                  !wallet.connected
+                  !isWalletConnected
                     ? 'bg-[#1F1916] text-[#FFF9FB]'
                     : 'bg-[#D81B80] text-[#FFF9FB]'
                 }`}
               >
                 <md-ripple></md-ripple>
-                {!wallet.connected ? <Wallet size={14} /> : <CreditCard size={14} />}
+                {!isWalletConnected ? <Wallet size={14} /> : <CreditCard size={14} />}
                 <span>
-                  {!wallet.connected
-                    ? 'Connect Wallet to Pay'
+                  {!isWalletConnected
+                    ? 'Connect Wallet'
                     : isCreatorWallet
                       ? 'Your Listing'
-                      : isInsufficientSol
+                      : isInsufficientFunds
                         ? 'Insufficient SOL'
                         : busy
-                          ? 'Processing Purchase...'
+                          ? 'Settling on Solana...'
                           : `Confirm & Pay · ${formatSol(edition.priceSol, 2)}`}
                 </span>
               </button>

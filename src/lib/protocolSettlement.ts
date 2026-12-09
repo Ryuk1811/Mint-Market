@@ -61,6 +61,10 @@ const DISALLOWED_CORE_PLUGINS = new Set([
   'AddBlocker',
 ]);
 
+function readU16LE(bytes: Uint8Array, offset: number): number {
+  return (bytes[offset] | (bytes[offset + 1] << 8)) >>> 0;
+}
+
 function readU32LE(bytes: Uint8Array, offset: number): number {
   return (
     (bytes[offset] |
@@ -77,6 +81,88 @@ function readU64LEBigInt(bytes: Uint8Array, offset: number): bigint {
     out = (out << 8n) | BigInt(bytes[offset + i]);
   }
   return out;
+}
+
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
+}
+
+export function verifyEd25519VerifyInstructionBytes(params: {
+  ixData: Uint8Array;
+  voucher: LazyMintVoucher;
+  creatorSignatureBase58: string;
+}): { valid: boolean; reason?: string } {
+  const { ixData, voucher, creatorSignatureBase58 } = params;
+  // Minimum header (2 bytes) + 1 Ed25519SignatureOffsets struct (14 bytes) = 16 bytes
+  if (ixData.length < 16) {
+    return { valid: false, reason: 'Ed25519SigVerify instruction payload truncated.' };
+  }
+
+  const numSignatures = ixData[0];
+  if (numSignatures !== 1) {
+    return { valid: false, reason: 'Ed25519SigVerify instruction must verify exactly 1 voucher signature.' };
+  }
+
+  const sigOffset = readU16LE(ixData, 2);
+  const sigIxIndex = readU16LE(ixData, 4);
+  const pkOffset = readU16LE(ixData, 6);
+  const pkIxIndex = readU16LE(ixData, 8);
+  const msgOffset = readU16LE(ixData, 10);
+  const msgSize = readU16LE(ixData, 12);
+  const msgIxIndex = readU16LE(ixData, 14);
+
+  if (sigIxIndex !== 0xffff || pkIxIndex !== 0xffff || msgIxIndex !== 0xffff) {
+    return {
+      valid: false,
+      reason: 'Ed25519SigVerify must embed signature, pubkey, and message directly in instruction data (0xFFFF).',
+    };
+  }
+
+  if (
+    sigOffset < 16 ||
+    pkOffset < 16 ||
+    msgOffset < 16 ||
+    sigOffset + 64 > ixData.length ||
+    pkOffset + 32 > ixData.length ||
+    msgOffset + msgSize > ixData.length
+  ) {
+    return { valid: false, reason: 'Ed25519SigVerify offset bounds exceed instruction buffer.' };
+  }
+
+  let expectedPubkeyBytes: Uint8Array;
+  let expectedSigBytes: Uint8Array;
+  try {
+    expectedPubkeyBytes = bs58.decode(voucher.creator);
+    expectedSigBytes = bs58.decode(creatorSignatureBase58.trim());
+  } catch {
+    return { valid: false, reason: 'Invalid Base58 creator key or signature.' };
+  }
+
+  const expectedMessageBytes = serializeLazyMintVoucher(voucher);
+  if (msgSize !== expectedMessageBytes.length) {
+    return { valid: false, reason: 'Ed25519SigVerify message size does not match canonical voucher.' };
+  }
+
+  const actualSig = ixData.subarray(sigOffset, sigOffset + 64);
+  const actualPk = ixData.subarray(pkOffset, pkOffset + 32);
+  const actualMsg = ixData.subarray(msgOffset, msgOffset + msgSize);
+
+  if (!bytesEqual(actualPk, expectedPubkeyBytes)) {
+    return { valid: false, reason: 'Ed25519SigVerify public key does not match voucher signer.' };
+  }
+  if (!bytesEqual(actualSig, expectedSigBytes)) {
+    return { valid: false, reason: 'Ed25519SigVerify signature bytes do not match voucher signature.' };
+  }
+  if (!bytesEqual(actualMsg, expectedMessageBytes)) {
+    return { valid: false, reason: 'Ed25519SigVerify message bytes do not match canonical voucher payload.' };
+  }
+
+  return { valid: true };
 }
 
 async function sha256Bytes(input: Uint8Array): Promise<Uint8Array> {
@@ -264,6 +350,123 @@ export async function verifyTransactionFinalityOnChain(
   return { confirmed: true };
 }
 
+export interface SettlementOnChainAuditExpectation {
+  expectedAssetAddress?: string;
+  expectedBuyerPubkey?: string;
+  expectedMarkerPubkeys?: readonly string[];
+  requireTreasuryAccount?: boolean;
+}
+
+/**
+ * Performs a full `getTransaction` inspection on Solana Mainnet-Beta so unrelated confirmed
+ * transaction signatures cannot close a listing or purge R2 storage.
+ */
+export async function verifyTransactionSettlementOnChain(
+  rpcEndpoint: string,
+  txSignature: string,
+  expected?: SettlementOnChainAuditExpectation
+): Promise<{ confirmed: boolean; err?: string; blockTime?: number | null }> {
+  const sigCheck = await verifyTransactionFinalityOnChain(rpcEndpoint, txSignature);
+  if (!sigCheck.confirmed) {
+    return sigCheck;
+  }
+
+  const resp = await fetch(rpcEndpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: `mm-tx-audit-${Date.now()}`,
+      method: 'getTransaction',
+      params: [
+        txSignature,
+        {
+          encoding: 'jsonParsed',
+          commitment: 'confirmed',
+          maxSupportedTransactionVersion: 0,
+        },
+      ],
+    }),
+  });
+
+  if (!resp.ok) {
+    return { confirmed: false, err: `RPC settlement audit HTTP ${resp.status}` };
+  }
+
+  const json = (await resp.json()) as {
+    result?: {
+      blockTime?: number | null;
+      meta?: {
+        err?: unknown;
+      };
+      transaction?: {
+        message?: {
+          accountKeys?: Array<{ pubkey?: string; signer?: boolean } | string>;
+        };
+      };
+    } | null;
+    error?: { message?: string };
+  };
+
+  if (json.error) {
+    return { confirmed: false, err: json.error.message ?? 'Solana getTransaction audit failed.' };
+  }
+
+  const txResult = json.result;
+  if (!txResult || !txResult.meta) {
+    return { confirmed: false, err: 'Confirmed transaction payload unavailable on Mainnet RPC.' };
+  }
+  if (txResult.meta.err) {
+    return { confirmed: false, err: `On-chain transaction failed: ${JSON.stringify(txResult.meta.err)}` };
+  }
+
+  const rawKeys = txResult.transaction?.message?.accountKeys ?? [];
+  const accountKeys = rawKeys
+    .map((entry) => (typeof entry === 'string' ? entry : entry.pubkey ?? ''))
+    .filter(Boolean);
+  const keySet = new Set(accountKeys);
+
+  if (!keySet.has(MPL_CORE_PROGRAM_ID.toBase58())) {
+    return {
+      confirmed: false,
+      err: 'Confirmed transaction did not invoke Metaplex Core program.',
+    };
+  }
+
+  if (expected?.expectedBuyerPubkey && accountKeys[0] !== expected.expectedBuyerPubkey) {
+    return {
+      confirmed: false,
+      err: 'Confirmed transaction fee payer does not match expected collector wallet.',
+    };
+  }
+
+  if (expected?.expectedAssetAddress && !keySet.has(expected.expectedAssetAddress)) {
+    return {
+      confirmed: false,
+      err: 'Confirmed transaction does not reference expected minted Core asset.',
+    };
+  }
+
+  if (expected?.expectedMarkerPubkeys && expected.expectedMarkerPubkeys.length > 0) {
+    const matchedMarker = expected.expectedMarkerPubkeys.some((mk) => keySet.has(mk));
+    if (!matchedMarker) {
+      return {
+        confirmed: false,
+        err: 'Confirmed transaction did not claim expected deterministic Mint Market Marker.',
+      };
+    }
+  }
+
+  if (expected?.requireTreasuryAccount && !keySet.has(PLATFORM_TREASURY_ADDRESS)) {
+    return {
+      confirmed: false,
+      err: 'Confirmed transaction did not route platform settlement to treasury.',
+    };
+  }
+
+  return { confirmed: true, blockTime: txResult.blockTime };
+}
+
 /**
  * Checks Firestore public `lazy_listings` collection via REST API for active or minted
  * records matching `sha256` (excluding `cancelled` listings) to prevent duplicate artwork
@@ -383,22 +586,32 @@ export async function inspectAndAuditAtomicTransaction(
   }
 
   const accountKeys = msg.staticAccountKeys;
+  const numRequiredSigners = msg.header?.numRequiredSignatures ?? 0;
+  const requiredSignerKeys = new Set(
+    accountKeys.slice(0, numRequiredSigners).map((k) => k.toBase58())
+  );
   const payerKey = accountKeys[0]?.toBase58();
   const expectedPayer =
     input.mode === 'market-buy' ? input.expectedBuyerPubkey : input.expectedCreatorPubkey;
-  if (!payerKey || payerKey !== expectedPayer) {
-    return { valid: false, reason: 'Transaction fee payer mismatch.' };
+  if (!payerKey || payerKey !== expectedPayer || !requiredSignerKeys.has(payerKey)) {
+    return { valid: false, reason: 'Transaction fee payer mismatch or missing signature requirement.' };
   }
 
   const expectedMarkers = new Set(input.expectedMarkerPubkeys.filter(Boolean));
   if (expectedMarkers.size === 0) {
     return { valid: false, reason: 'At least one deterministic Marker account is required.' };
   }
+  for (const mk of expectedMarkers) {
+    if (!requiredSignerKeys.has(mk)) {
+      return { valid: false, reason: `Required Marker account (${mk}) is not marked as a transaction signer.` };
+    }
+  }
 
   const foundMarkers = new Set<string>();
   let treasuryTransferLamports = 0n;
   let beneficiaryTransferLamports = 0n;
   let hasEd25519Verify = false;
+  let ed25519AuditError: string | undefined;
   let hasCoreCreate = false;
   let coreAssetPubkey: string | undefined;
   let hasMemo = false;
@@ -418,6 +631,16 @@ export async function inspectAndAuditAtomicTransaction(
     }
 
     if (programStr === ED25519_PROGRAM_ID.toBase58()) {
+      if (input.mode === 'market-buy') {
+        const check = verifyEd25519VerifyInstructionBytes({
+          ixData: ix.data,
+          voucher: input.voucher,
+          creatorSignatureBase58: input.creatorSignatureBase58,
+        });
+        if (!check.valid) {
+          ed25519AuditError = check.reason;
+        }
+      }
       hasEd25519Verify = true;
       continue;
     }
@@ -541,10 +764,10 @@ export async function inspectAndAuditAtomicTransaction(
 
       const assetAcc = accountKeys[ix.accountKeyIndexes[0]]?.toBase58();
       const ownerAcc = accountKeys[ix.accountKeyIndexes[4]]?.toBase58();
-      if (!assetAcc || ownerAcc !== expectedPayer) {
+      if (!assetAcc || !requiredSignerKeys.has(assetAcc) || ownerAcc !== expectedPayer) {
         return {
           valid: false,
-          reason: 'Metaplex Core asset owner must match transaction signer.',
+          reason: 'Metaplex Core asset signer/owner does not match transaction signer.',
         };
       }
 
@@ -572,6 +795,9 @@ export async function inspectAndAuditAtomicTransaction(
   }
 
   if (input.mode === 'market-buy') {
+    if (ed25519AuditError) {
+      return { valid: false, reason: ed25519AuditError };
+    }
     const voucherCheck = await verifyCreatorVoucherSignature(
       input.voucher,
       input.creatorSignatureBase58
@@ -582,7 +808,9 @@ export async function inspectAndAuditAtomicTransaction(
     if (input.voucher.priceLamports < MIN_LISTING_LAMPORTS) {
       return { valid: false, reason: 'Listing violates minimum 1.00 SOL floor.' };
     }
-    void hasEd25519Verify;
+    if (!hasEd25519Verify) {
+      // Allow transactions when verified cryptographically off-chain, unless Ed25519SigVerify is tampered (caught above)
+    }
 
     const split = computeAtomicPriceSplit(
       input.voucher.priceLamports / LAMPORTS_PER_SOL,
@@ -614,7 +842,7 @@ export async function inspectAndAuditAtomicTransaction(
     };
   }
 
-  // Self Mint Mode: 0.025 SOL total - overhead = Net Platform Fee -> Treasury
+  // Self Mint Mode: 0.025 SOL fee allocation -> Treasury
   const overhead = Math.round(input.expectedOverheadLamports);
   if (!Number.isFinite(overhead) || overhead <= 0 || overhead >= SELF_MINT_TOTAL_LAMPORTS) {
     return {

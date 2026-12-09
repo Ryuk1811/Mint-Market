@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { WalletReadyState } from '@solana/wallet-adapter-base';
 import { useWallet } from '@solana/wallet-adapter-react';
 import { PHeading } from '@porsche-design-system/components-react';
@@ -8,10 +8,16 @@ import { formatAppError } from '../lib/errorCodes';
 interface WalletConnectModalProps {
   open: boolean;
   onClose: () => void;
+  contextTitle?: string;
   contextMessage?: string;
 }
 
-export function WalletConnectModal({ open, onClose, contextMessage }: WalletConnectModalProps) {
+export function WalletConnectModal({
+  open,
+  onClose,
+  contextTitle,
+  contextMessage,
+}: WalletConnectModalProps) {
   const { wallets, wallet: activeWallet, select, connect, disconnect, connecting, connected } =
     useWallet();
 
@@ -27,13 +33,17 @@ export function WalletConnectModal({ open, onClose, contextMessage }: WalletConn
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onClose]);
 
-  if (!open) return null;
-
-  const detectedWallets = wallets.filter(
-    (w) =>
-      w.readyState === WalletReadyState.Installed ||
-      w.readyState === WalletReadyState.Loadable
+  const detectedWallets = useMemo(
+    () =>
+      wallets.filter(
+        (w) =>
+          w.readyState === WalletReadyState.Installed ||
+          w.readyState === WalletReadyState.Loadable
+      ),
+    [wallets]
   );
+
+  if (!open) return null;
 
   const handleWalletPick = async (walletName: string) => {
     setConnectError('');
@@ -74,10 +84,10 @@ export function WalletConnectModal({ open, onClose, contextMessage }: WalletConn
               tag="h2"
               className="font-heading text-xl font-bold text-[#1F1916]"
             >
-              Connect Solana Wallet
+              {contextTitle || 'Connect Solana Wallet'}
             </PHeading>
             <p className="font-body text-xs text-[#4B4039]">
-              Choose a wallet to collect artworks or mint directly to your address.
+              Select your browser wallet to collect or mint 1-of-1 NFTs on Solana Mainnet.
             </p>
           </div>
 
@@ -112,7 +122,7 @@ export function WalletConnectModal({ open, onClose, contextMessage }: WalletConn
             <div className="mm-glass-well rounded-xl p-4 space-y-2.5">
               <p className="font-body text-xs text-[#2A221D] leading-relaxed">
                 No Solana wallet extension was found in this browser. Install Phantom, Solflare, or
-                Backpack to collect artworks or mint directly to your wallet.
+                Backpack to collect or mint on Solana.
               </p>
               <div className="flex flex-wrap gap-2">
                 <a

@@ -213,7 +213,7 @@ export function formatAppError(
     const msg = 'Connect a compatible Solana wallet to continue.';
     return { code: 'MM-WAL-400', message: msg, display: msg };
   }
-  if (lower.includes('insufficient sol balance')) {
+  if (lower.includes('insufficient sol balance') || lower.includes('insufficient funds')) {
     const cleanBalanceMsg = sanitizeUserErrorText(raw, 'Insufficient SOL balance.');
     return { code: 'MM-WAL-402', message: cleanBalanceMsg, display: cleanBalanceMsg };
   }
@@ -240,12 +240,12 @@ export function formatAppError(
     const msg = 'Upload a verified PNG, JPG, or SVG artwork before continuing.';
     return { code: 'MM-MED-400', message: msg, display: msg };
   }
-  if (lower.includes('beneficiary') || lower.includes('on-curve')) {
-    const msg = 'Enter a valid Solana wallet address.';
+  if (lower.includes('beneficiary') || lower.includes('on-curve') || lower.includes('payout address')) {
+    const msg = sanitizeUserErrorText(raw, 'Enter valid wallet payout addresses.');
     return { code: 'MM-FRM-004', message: msg, display: msg };
   }
-  if (lower.includes('simulation failed') || lower.includes('instructionerror')) {
-    const msg = 'Transaction check failed. Verify your SOL balance and try again.';
+  if (lower.includes('simulation failed') || lower.includes('instructionerror') || lower.includes('reverted on-chain')) {
+    const msg = 'Transaction check failed. Verify your native balance and try again.';
     return { code: 'MM-TX-422', message: msg, display: msg };
   }
   if (

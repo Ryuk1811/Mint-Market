@@ -42,7 +42,11 @@ export function TopNavBar({
   onAuthClick,
 }: TopNavBarProps) {
   const { publicKey, connected, wallet, disconnect } = useWallet();
-  const { solBalance, setWalletModalOpen, refreshWalletData } = useSolanaSession();
+  const {
+    solBalance,
+    setWalletModalOpen,
+    refreshWalletData,
+  } = useSolanaSession();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const headerRef = useRef<HTMLElement | null>(null);
@@ -74,7 +78,14 @@ export function TopNavBar({
     };
   }, [mobileMenuOpen, connected]);
 
-  const address = publicKey?.toBase58() ?? '';
+  const address = connected && publicKey ? publicKey.toBase58() : '';
+  const balanceText =
+    solBalance === null ? '-- SOL' : formatSol(solBalance, 3);
+  const activeWalletLabel = connected ? wallet?.adapter.name : undefined;
+
+  const handleDisconnect = () => {
+    void disconnect();
+  };
 
   const handleCopy = async () => {
     if (!address) return;
@@ -154,14 +165,24 @@ export function TopNavBar({
           {/* Wallet Button */}
           {connected && address ? (
             <div className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#E8D8C3]/70 border border-[#FFF8EE]/65 font-heading text-xs text-[#1F1916]">
-              <span className="font-bold text-[#D81B80] tabular-nums">
-                {solBalance === null ? '-- SOL' : formatSol(solBalance, 3)}
-              </span>
+              <button
+                type="button"
+                onClick={() => setWalletModalOpen(true)}
+                className="font-bold text-[#D81B80] tabular-nums cursor-pointer bg-transparent border-0 p-0"
+                title="Manage wallets"
+              >
+                {balanceText}
+              </button>
               <span className="text-[#6C5E54]" aria-hidden="true">&middot;</span>
-              <span className="font-medium truncate max-w-[90px]">
-                {wallet?.adapter.name ? `${wallet.adapter.name}: ` : ''}
+              <button
+                type="button"
+                onClick={() => setWalletModalOpen(true)}
+                className="font-medium truncate max-w-[90px] cursor-pointer bg-transparent border-0 p-0 text-[#1F1916]"
+                title="Switch or manage wallets"
+              >
+                {activeWalletLabel ? `${activeWalletLabel}: ` : ''}
                 {truncateAddress(address, 3, 3)}
-              </span>
+              </button>
               <button
                 type="button"
                 onClick={() => void handleCopy()}
@@ -180,7 +201,7 @@ export function TopNavBar({
               </button>
               <button
                 type="button"
-                onClick={() => void disconnect()}
+                onClick={handleDisconnect}
                 aria-label="Disconnect wallet"
                 className="p-1 hover:text-[#D81B80] cursor-pointer text-[#D81B80]"
               >
@@ -259,12 +280,12 @@ export function TopNavBar({
           {connected && address ? (
             <div className="px-3 py-2.5 rounded-xl bg-[#E8D8C3]/70 border border-[#FFF8EE]/70 flex items-center justify-between gap-2 font-heading text-xs">
               <span className="font-bold text-[#D81B80]">
-                {solBalance === null ? '-- SOL' : formatSol(solBalance, 3)}
+                {balanceText}
               </span>
               <span className="text-[#1F1916] truncate">{truncateAddress(address, 4, 4)}</span>
               <button
                 type="button"
-                onClick={() => void disconnect()}
+                onClick={handleDisconnect}
                 className="text-[#D81B80] font-semibold cursor-pointer"
               >
                 Disconnect
@@ -279,7 +300,7 @@ export function TopNavBar({
               }}
               className="w-full px-4 py-2.5 rounded-xl bg-[#98E2C6]/70 text-[#1F1916] font-heading text-xs font-semibold text-center cursor-pointer"
             >
-              Connect Solana Wallet
+              Connect Wallet
             </button>
           )}
 

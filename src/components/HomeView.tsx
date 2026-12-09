@@ -50,11 +50,11 @@ export function HomeView({
       };
 
   return (
-    <div className="mm-page-shell pt-2 sm:pt-4 pb-[clamp(4rem,8vw,6rem)] space-y-[clamp(4.5rem,9vw,10rem)]">
+    <div className="mm-page-shell pt-[85px] sm:pt-[85px] pb-[clamp(3rem,6vw,4.5rem)] space-y-[clamp(2.5rem,5vw,5rem)]">
       {/* ── SECTION 1: HERO (Free-Floating Illustration Left + Text Right) ── */}
       <section
         aria-label="Hero Showcase"
-        className="grid grid-cols-1 lg:grid-cols-12 gap-[clamp(2rem,4vw,3.5rem)] items-center lg:min-h-[clamp(28rem,62dvh,40rem)]"
+        className="grid grid-cols-1 lg:grid-cols-12 gap-[clamp(1.5rem,3vw,2.5rem)] items-center lg:min-h-[clamp(26rem,58dvh,36rem)]"
       >
         {/* Left: Strictly Free-Floating NFT Waterfall (decorative illustration only, zero popovers) */}
         <div className="lg:col-span-6 order-2 lg:order-1 select-none">
@@ -313,19 +313,23 @@ export function HomeView({
               {[
                 {
                   code: 'MM-004',
-                  title: 'Kitsune Mask #512',
+                  title: 'Isagi Meta Vision',
                   creator: 'Mint Market',
-                  nftType: 'Art' as NftType,
-                  priceSol: 2.8,
-                  imageUrl: AUTHENTIC_NFT_IMAGES.mechaKitsuneAvatar,
+                  nftType: 'Meta' as NftType,
+                  priceSol: 3.4,
+                  width: 731,
+                  height: 918,
+                  imageUrl: AUTHENTIC_NFT_IMAGES.animeStrike,
                 },
                 {
                   code: 'MM-003',
-                  title: 'Astro Ape #88',
+                  title: 'Cubist Gentleman #08',
                   creator: 'Mint Market',
-                  nftType: 'Collectible' as NftType,
-                  priceSol: 3.4,
-                  imageUrl: AUTHENTIC_NFT_IMAGES.astroApeCollectible,
+                  nftType: 'Art' as NftType,
+                  priceSol: 2.75,
+                  width: 1047,
+                  height: 1143,
+                  imageUrl: AUTHENTIC_NFT_IMAGES.cubistPortrait,
                 },
               ].map((card) => {
                 const typeMeta = getNftTypeMeta(card.nftType);
@@ -340,11 +344,16 @@ export function HomeView({
                         <span className="font-semibold text-[#D81B80]">Available</span>
                       </div>
 
-                      <div className="mm-glass-well rounded-xl p-2.5 border border-[#1F1916]/12">
+                      <div
+                        style={{ aspectRatio: `${card.width} / ${card.height}` }}
+                        className="mm-glass-well rounded-xl p-2.5 border border-[#FFF8EE]/80 bg-[#FFF8EE]/50 backdrop-blur-md flex items-center justify-center w-full"
+                      >
                         <img
                           src={card.imageUrl}
                           alt={card.title}
-                          className="w-full aspect-square object-cover rounded-lg block"
+                          width={card.width}
+                          height={card.height}
+                          className="w-full h-full object-contain rounded-lg block"
                         />
                       </div>
 
@@ -403,21 +412,26 @@ export function HomeView({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-6 sm:gap-8 items-center">
-                <div className="sm:col-span-5 mm-glass-well rounded-xl p-2.5 border border-[#1F1916]/12">
+                <div
+                  style={{ aspectRatio: '714 / 970' }}
+                  className="sm:col-span-5 mm-glass-well rounded-xl p-2.5 border border-[#FFF8EE]/80 bg-[#FFF8EE]/50 backdrop-blur-md flex items-center justify-center w-full"
+                >
                   <img
-                    src={AUTHENTIC_NFT_IMAGES.vaporwaveStatueDrop}
-                    alt="Vaporwave Bust #42 preview in Mint Machine"
-                    className="w-full aspect-[3/4] object-cover rounded-lg block"
+                    src={AUTHENTIC_NFT_IMAGES.tigerFloral}
+                    alt="Floral Bengal Tiger preview in Mint Machine"
+                    width={714}
+                    height={970}
+                    className="w-full h-full object-contain rounded-lg block"
                   />
                 </div>
 
                 <div className="sm:col-span-7 space-y-4">
                   <div className="space-y-1.5">
                     <div className="font-heading text-[11px] font-bold text-[#D81B80]">
-                      Edition &middot; MM-002
+                      Edition &middot; MM-002 &middot; Collectible
                     </div>
                     <h4 className="font-heading text-base sm:text-lg font-bold text-[#1F1916]">
-                      Vaporwave Bust #42
+                      Floral Bengal Tiger
                     </h4>
                     <p className="font-body text-xs text-[#4B4039] leading-relaxed">
                       Set your artwork title, artist name, category, and Solana payout wallet while
@@ -578,22 +592,28 @@ export function HomeView({
               <div className="space-y-3.5">
                 {[
                   {
-                    title: 'Cypher Punk #084',
+                    title: 'Pixel Ember Dragon',
                     code: 'MM-007',
+                    category: 'Pixel',
                     status: 'Listed',
                     statusColor: 'text-[#D81B80]',
                     priceSol: 1.5,
                     payout: '98iB...ZqWa',
-                    imageUrl: AUTHENTIC_NFT_IMAGES.pixelPunkPortrait,
+                    width: 322,
+                    height: 242,
+                    imageUrl: AUTHENTIC_NFT_IMAGES.pixelDragon,
                   },
                   {
-                    title: 'Wizard Frog #07',
+                    title: 'Bananini Ape Sculpture',
                     code: 'MM-006',
+                    category: 'Meme',
                     status: 'Sold',
                     statusColor: 'text-[#16794F]',
                     priceSol: 1.85,
                     payout: '7xKm...4QpV',
-                    imageUrl: AUTHENTIC_NFT_IMAGES.vinylFrogWizard,
+                    width: 802,
+                    height: 1036,
+                    imageUrl: AUTHENTIC_NFT_IMAGES.monkeyBananaMeme,
                   },
                 ].map((row) => (
                   <div
@@ -601,11 +621,16 @@ export function HomeView({
                     className="rounded-xl bg-[#F1E5D5]/55 border border-[#FFF8EE]/70 p-4 flex items-center justify-between gap-4"
                   >
                     <div className="flex items-center gap-3.5 min-w-0">
-                      <div className="w-12 h-12 rounded-lg overflow-hidden border border-[#1F1916]/12 shrink-0">
+                      <div
+                        style={{ aspectRatio: `${row.width} / ${row.height}` }}
+                        className="h-14 rounded-lg overflow-hidden border border-[#FFF8EE]/80 bg-[#FFF8EE]/55 backdrop-blur-md p-1.5 flex items-center justify-center shrink-0"
+                      >
                         <img
                           src={row.imageUrl}
                           alt={row.title}
-                          className="w-full h-full object-cover block"
+                          width={row.width}
+                          height={row.height}
+                          className="w-full h-full object-contain block"
                         />
                       </div>
                       <div className="min-w-0 space-y-0.5">
@@ -749,7 +774,7 @@ export function HomeView({
                 <span className="font-heading text-3xl sm:text-4xl font-bold text-[#1F1916] tabular-nums">
                   {formatSol(pricing.selfMintTotalSol, 3)}
                 </span>
-                <span className="font-body text-xs text-[#6C5E54]">flat all-in total</span>
+                <span className="font-body text-xs text-[#6C5E54]">flat fee</span>
               </div>
 
               <ul className="space-y-2.5 pt-2 border-t border-[#1F1916]/10 font-body text-xs sm:text-[13px] text-[#2A221D]">
@@ -760,7 +785,7 @@ export function HomeView({
                 <li className="flex items-start gap-2.5">
                   <Check size={15} className="text-[#15803D] shrink-0 mt-0.5" />
                   <span>
-                    Single predictable charge covers all network and creation costs
+                    Single flat 0.025 SOL fee with no variable surcharges
                   </span>
                 </li>
                 <li className="flex items-start gap-2.5">
@@ -888,8 +913,8 @@ export function HomeView({
               </tr>
               <tr>
                 <td className="py-3.5 pr-4 font-heading font-semibold text-[#1F1916]">Direct Wallet Mint</td>
-                <td className="py-3.5 pr-4 font-heading font-bold text-[#1F1916]">0.025 SOL Flat</td>
-                <td className="py-3.5 text-[#4B4039]">All-in price to place a new 1-of-1 artwork directly into your wallet</td>
+                <td className="py-3.5 pr-4 font-heading font-bold text-[#1F1916]">0.025 SOL</td>
+                <td className="py-3.5 text-[#4B4039]">Fee to place a new 1-of-1 artwork directly into your wallet</td>
               </tr>
               <tr>
                 <td className="py-3.5 pr-4 font-heading font-semibold text-[#1F1916]">Resale Fees</td>

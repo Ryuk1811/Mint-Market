@@ -24,7 +24,6 @@ export function HeroWaterfall() {
         const pose = item.fallPose;
         if (!pose) return null;
 
-        const aspectClass = item.aspect === '3:4' ? 'aspect-[3/4]' : 'aspect-square';
         const waterfallVars: CSSProperties = {
           left: `${pose.leftPct}%`,
           bottom: '24%',
@@ -46,7 +45,8 @@ export function HeroWaterfall() {
             className="mm-waterfall-falling mm-waterfall-card absolute pointer-events-none select-none"
           >
             <div
-              className={`w-full ${aspectClass} rounded-xl overflow-hidden border border-[#FFF8EE]/85 shadow-[0_20px_38px_-12px_rgba(31,25,22,0.34)] p-0 bg-[#E8D8C3]/40`}
+              style={{ aspectRatio: `${item.width} / ${item.height}` }}
+              className="w-full rounded-2xl overflow-hidden border border-[#FFF8EE]/90 shadow-[0_20px_38px_-12px_rgba(31,25,22,0.34)] p-2.5 bg-[#FFF8EE]/58 backdrop-blur-md flex items-center justify-center"
             >
               <img
                 src={item.imageUrl}
@@ -54,7 +54,7 @@ export function HeroWaterfall() {
                 width={item.width}
                 height={item.height}
                 loading="eager"
-                className="w-full h-full object-cover block select-none pointer-events-none"
+                className="w-full h-full object-contain block select-none pointer-events-none rounded-lg"
               />
             </div>
           </div>
@@ -65,8 +65,6 @@ export function HeroWaterfall() {
       {stackCards.map((item, idx) => {
         const pose = item.stackPose;
         if (!pose) return null;
-
-        const aspectClass = item.aspect === '3:4' ? 'aspect-[3/4]' : 'aspect-square';
 
         return (
           <motion.div
@@ -95,7 +93,8 @@ export function HeroWaterfall() {
             className="mm-waterfall-card absolute pointer-events-none select-none"
           >
             <div
-              className={`w-full ${aspectClass} rounded-xl overflow-hidden border border-[#FFF8EE]/85 shadow-[0_18px_34px_-10px_rgba(31,25,22,0.3)] p-0 bg-[#E8D8C3]/40`}
+              style={{ aspectRatio: `${item.width} / ${item.height}` }}
+              className="w-full rounded-2xl overflow-hidden border border-[#FFF8EE]/90 shadow-[0_18px_34px_-10px_rgba(31,25,22,0.3)] p-2.5 bg-[#FFF8EE]/58 backdrop-blur-md flex items-center justify-center"
             >
               <img
                 src={item.imageUrl}
@@ -103,7 +102,7 @@ export function HeroWaterfall() {
                 width={item.width}
                 height={item.height}
                 loading="eager"
-                className="w-full h-full object-cover block select-none pointer-events-none"
+                className="w-full h-full object-contain block select-none pointer-events-none rounded-lg"
               />
             </div>
           </motion.div>

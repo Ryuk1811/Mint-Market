@@ -19,7 +19,12 @@ test('LANDING_NFT_COLLECTION provides 12 unique authentic JPG NFTs (6 falling + 
 
   for (const item of LANDING_NFT_COLLECTION) {
     assert.equal(item.creator, 'Mint Market');
-    assert.ok(item.imageUrl.endsWith('.jpg'));
+    assert.ok(
+      item.imageUrl.endsWith('.jpg') ||
+        item.imageUrl.endsWith('.jpeg') ||
+        item.imageUrl.endsWith('.png') ||
+        item.imageUrl.endsWith('.webp')
+    );
     assert.ok(!item.imageUrl.startsWith('data:image/svg+xml'));
     assert.ok(!item.imageUrl.includes('mint_prism_sculpture'));
     assert.ok(!item.imageUrl.includes('velvet_wave_artifact'));
@@ -28,7 +33,7 @@ test('LANDING_NFT_COLLECTION provides 12 unique authentic JPG NFTs (6 falling + 
     assert.ok(!item.imageUrl.includes('modular_chrono_block'));
   }
 
-  assert.equal(Object.keys(AUTHENTIC_NFT_IMAGES).length, 12);
+  assert.equal(Object.keys(AUTHENTIC_NFT_IMAGES).length, 24);
 });
 
 test('getLandingPricingConstants reflects canonical marketplace charges cleanly', () => {

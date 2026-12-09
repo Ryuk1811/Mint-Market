@@ -1,8 +1,12 @@
-import * as ed25519 from '@noble/ed25519';
-import bs58 from 'bs58';
+import { z } from 'zod';
 import type { Env } from './health';
+import {
+  parseEdgeEncryptedOrJsonBody,
+  runEdgeSecurityGuards,
+  verifyEdgeActorOrChallenge,
+} from './security/_helpers';
 import { compressPayloadForStorage } from '../../src/lib/compression';
-import { verifyFirebaseBearerToken } from '../../src/lib/firebaseAuthServer';
+import { base64ToBytes } from '../../src/lib/e2eeCrypto';
 import {
   MAX_MEDIA_BYTES,
   MIN_MEDIA_DIMENSION_PX,
@@ -12,73 +16,146 @@ import {
   formatAspectRatioLabel,
   parseBinaryRasterDimensions,
 } from '../../src/lib/mediaBinary';
-import { putCompressedR2Object } from '../../src/lib/r2Storage';
 import {
   checkFirestoreSha256Exists,
   checkMarkersAvailableOnChain,
   deriveDeterministicMarkerKeypair,
   resolveServerRpcEndpoint,
 } from '../../src/lib/protocolSettlement';
+import { putCompressedR2Object } from '../../src/lib/r2Storage';
+import { buildCorsHeaders, sanitizeAndValidateSvg } from '../../src/lib/securityEdge';
 
-function sanitizeEdgeSvg(rawSvg: string): string {
-  return rawSvg
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/<foreignObject\b[^>]*>[\s\S]*?<\/foreignObject>/gi, '')
-    .replace(/<(iframe|object|embed)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/(?:xlink:)?href\s*=\s*(?:"\s*javascript:[^"]*"|'\s*javascript:[^']*')/gi, '');
-}
+const EncryptedUploadBodySchema = z.object({
+  fileName: z.string().trim().min(1).max(160).optional(),
+  mimeType: z.string().max(64).optional(),
+  dataBase64: z.string().min(8).max(3_200_000),
+  creatorPubkey: z.string().min(32).max(128).optional(),
+  challengeToken: z.string().max(512).optional(),
+  authMessage: z.string().max(512).optional(),
+  authSignatureBase58: z.string().max(256).optional(),
+});
+
+export const onRequestOptions: PagesFunction<Env> = async ({ request, env }) => {
+  return new Response(null, {
+    status: 204,
+    headers: buildCorsHeaders(request.headers.get('Origin'), env, 'POST, OPTIONS'),
+  });
+};
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
-  let formData: FormData;
-  try {
-    formData = await request.formData();
-  } catch {
-    return Response.json({ ok: false, error: 'Expected multipart/form-data upload.' }, { status: 400 });
-  }
+  const guard = await runEdgeSecurityGuards({
+    request,
+    env,
+    routeKey: 'upload-post',
+    rateLimitPerMin: 15,
+  });
+  if (!guard.ok) return guard.response;
 
-  const fileEntry = formData.get('file');
-  if (!fileEntry || typeof fileEntry === 'string') {
-    return Response.json({ ok: false, error: 'Missing image file field.' }, { status: 400 });
-  }
+  const contentType = (request.headers.get('Content-Type') ?? '').toLowerCase();
 
-  const file = fileEntry as File;
-  if (file.size <= 0) {
-    return Response.json({ ok: false, error: 'Uploaded file is empty.' }, { status: 400 });
-  }
-  if (file.size > MAX_MEDIA_BYTES) {
-    return Response.json({ ok: false, error: 'Image exceeds the 2.00 MB limit.' }, { status: 413 });
-  }
+  let buffer: Uint8Array;
+  let creatorPubkey: string | undefined;
+  let challengeToken: string | undefined;
+  let authMessage: string | undefined;
+  let authSignatureBase58: string | undefined;
+  let respondJson: (data: unknown, status?: number) => Promise<Response> = async (
+    data,
+    status = 200
+  ) =>
+    Response.json(data, {
+      status,
+      headers: {
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        ...guard.corsHeaders,
+      },
+    });
 
-  const authRes = await verifyFirebaseBearerToken(
-    request.headers.get('Authorization'),
-    env.FIREBASE_PROJECT_ID || 'mintmarket1'
-  );
-  const creatorUid = authRes.verified ? authRes.user.uid : 'anon';
+  if (contentType.includes('application/json')) {
+    const bodyState = await parseEdgeEncryptedOrJsonBody({
+      request,
+      env,
+      pathname: '/api/upload',
+      corsHeaders: guard.corsHeaders,
+      maxBodyBytes: 4 * 1024 * 1024,
+    });
+    if (!bodyState.ok) return bodyState.response;
+    respondJson = bodyState.respondJson;
 
-  const creatorPubkey = formData.get('creatorPubkey');
-  const authMessage = formData.get('authMessage');
-  const authSignature = formData.get('authSignatureBase58');
-  if (
-    typeof creatorPubkey === 'string' &&
-    typeof authMessage === 'string' &&
-    typeof authSignature === 'string'
-  ) {
-    try {
-      const ok = await ed25519.verifyAsync(
-        bs58.decode(authSignature),
-        new TextEncoder().encode(authMessage),
-        bs58.decode(creatorPubkey)
+    const parsed = EncryptedUploadBodySchema.safeParse(bodyState.body);
+    if (!parsed.success) {
+      return respondJson(
+        { ok: false, error: 'Invalid upload payload.', issues: parsed.error.issues },
+        400
       );
-      if (!ok || !authMessage.includes(creatorPubkey)) {
-        return Response.json({ ok: false, error: 'Wallet verification mismatch.' }, { status: 401 });
-      }
-    } catch {
-      return Response.json({ ok: false, error: 'Malformed wallet signature.' }, { status: 401 });
     }
+
+    try {
+      buffer = base64ToBytes(parsed.data.dataBase64);
+    } catch {
+      return respondJson({ ok: false, error: 'Malformed base64 media payload.' }, 400);
+    }
+    creatorPubkey = parsed.data.creatorPubkey;
+    challengeToken = parsed.data.challengeToken;
+    authMessage = parsed.data.authMessage;
+    authSignatureBase58 = parsed.data.authSignatureBase58;
+  } else {
+    let formData: FormData;
+    try {
+      formData = await request.formData();
+    } catch {
+      return respondJson(
+        { ok: false, error: 'Expected encrypted JSON or multipart/form-data upload.' },
+        400
+      );
+    }
+
+    const fileEntry = formData.get('file');
+    if (!fileEntry || typeof fileEntry === 'string') {
+      return respondJson({ ok: false, error: 'Missing image file field.' }, 400);
+    }
+
+    const file = fileEntry as File;
+    if (file.size <= 0) {
+      return respondJson({ ok: false, error: 'Uploaded file is empty.' }, 400);
+    }
+    if (file.size > MAX_MEDIA_BYTES) {
+      return respondJson({ ok: false, error: 'Image exceeds the 2.00 MB limit.' }, 413);
+    }
+
+    buffer = new Uint8Array(await file.arrayBuffer());
+    const pk = formData.get('creatorPubkey');
+    const tok = formData.get('challengeToken');
+    const msg = formData.get('authMessage');
+    const sig = formData.get('authSignatureBase58');
+    creatorPubkey = typeof pk === 'string' ? pk : undefined;
+    challengeToken = typeof tok === 'string' ? tok : undefined;
+    authMessage = typeof msg === 'string' ? msg : undefined;
+    authSignatureBase58 = typeof sig === 'string' ? sig : undefined;
   }
 
-  const buffer = new Uint8Array(await file.arrayBuffer());
+  if (buffer.byteLength <= 0) {
+    return respondJson({ ok: false, error: 'Uploaded image file is empty.' }, 400);
+  }
+  if (buffer.byteLength > MAX_MEDIA_BYTES) {
+    return respondJson({ ok: false, error: 'Image exceeds the 2.00 MB limit.' }, 413);
+  }
+
+  const actor = await verifyEdgeActorOrChallenge({
+    request,
+    env,
+    purpose: 'upload',
+    expectedPubkey: creatorPubkey,
+    challengeToken,
+    authMessage,
+    authSignatureBase58,
+  });
+  if (!actor.authorized) {
+    return respondJson({ ok: false, error: actor.error }, 401);
+  }
+
+  const creatorUid = actor.uid ?? `wallet:${actor.pubkey ?? 'verified'}`;
+
   const isPng =
     buffer.length >= 8 &&
     buffer[0] === 0x89 &&
@@ -98,9 +175,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     ext = isPng ? 'png' : 'jpg';
     const dims = parseBinaryRasterDimensions(buffer, mimeType);
     if (!dims || Math.min(dims.width, dims.height) < MIN_MEDIA_DIMENSION_PX) {
-      return Response.json(
+      return respondJson(
         { ok: false, error: 'Image resolution must meet the 720p minimum baseline on the shortest side.' },
-        { status: 400 }
+        400
       );
     }
     width = dims.width;
@@ -110,18 +187,21 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     const rawSvg = new TextDecoder().decode(buffer);
     const danger = detectDangerousSvgPatterns(rawSvg);
     if (danger) {
-      return Response.json({ ok: false, error: danger }, { status: 400 });
+      return respondJson({ ok: false, error: danger }, 400);
     }
-    const cleanSvg = sanitizeEdgeSvg(rawSvg);
-    if (!cleanSvg.toLowerCase().includes('<svg')) {
-      return Response.json({ ok: false, error: 'Unsupported file format. Only PNG, JPG, or SVG allowed.' }, { status: 415 });
+    const cleanSvgRes = sanitizeAndValidateSvg(rawSvg);
+    if (!cleanSvgRes.valid) {
+      return respondJson(
+        { ok: false, error: 'Unsupported file format or disallowed SVG markup.' },
+        415
+      );
     }
-    const dims = extractSvgDimensions(cleanSvg);
+    const dims = extractSvgDimensions(cleanSvgRes.svg);
     mimeType = 'image/svg+xml';
     ext = 'svg';
     width = dims.width;
     height = dims.height;
-    storedBytesInput = new TextEncoder().encode(cleanSvg);
+    storedBytesInput = new TextEncoder().encode(cleanSvgRes.svg);
   }
 
   const compressed = await compressPayloadForStorage(storedBytesInput, mimeType);
@@ -129,7 +209,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const projectId = env.FIREBASE_PROJECT_ID || 'mintmarket1';
   const dup = await checkFirestoreSha256Exists(projectId, compressed.sha256);
   if (dup.duplicate) {
-    return Response.json(
+    return respondJson(
       {
         ok: false,
         error:
@@ -137,7 +217,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
             ? 'Duplicate 1-of-1 artwork rejected: this media has already been minted on-chain.'
             : 'Duplicate 1-of-1 artwork rejected: this media is already active in Mint Market.',
       },
-      { status: 409 }
+      409
     );
   }
 
@@ -154,13 +234,13 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         markerKp.publicKey.toBase58(),
       ]);
       if (!markerCheck.available) {
-        return Response.json(
+        return respondJson(
           {
             ok: false,
             error:
               'Duplicate 1-of-1 artwork rejected: an on-chain Marker already exists for this media on Solana Mainnet-Beta.',
           },
-          { status: 409 }
+          409
         );
       }
     } catch {
@@ -186,14 +266,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   });
 
   if (!putRes.stored) {
-    return Response.json(
+    return respondJson(
       { ok: false, error: 'Cloudflare R2 is not configured for Mint Market uploads.' },
-      { status: 503 }
+      503
     );
   }
 
   const url = `/api/storage?key=${encodeURIComponent(key)}`;
-  return Response.json(
+  return respondJson(
     {
       ok: true,
       url,
@@ -211,6 +291,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       aspectRatioLabel: formatAspectRatioLabel(width, height),
       aspectHint: deriveAspectHint(width, height),
     },
-    { status: 201 }
+    201
   );
 };

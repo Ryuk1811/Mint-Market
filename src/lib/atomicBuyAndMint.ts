@@ -49,6 +49,8 @@ import {
   getClientTreasuryAddress,
   isValidSolanaAddress,
 } from './solanaConfig';
+import { getFirebaseIdToken } from './firestoreLedger';
+import { fetchServerSecurityChallenge, secureApiJson } from './secureApiClient';
 import type {
   AllowedMediaMime,
   AtomicEventStage,
@@ -265,13 +267,59 @@ export async function prepareMintOnServer(input: {
   metadata: LazyMintMetadata;
   voucher?: LazyMintVoucher;
   creatorSignatureBase58?: string;
+  wallet?: WalletContextState;
+  challengeToken?: string;
+  authMessage?: string;
+  authSignatureBase58?: string;
 }): Promise<PrepareMintResponse> {
-  const resp = await fetch('/api/mint/prepare', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  });
-  const json = (await resp.json()) as Partial<PrepareMintResponse> & { error?: string };
+  const idToken = await getFirebaseIdToken();
+  let challengeToken = input.challengeToken;
+  let authMessage = input.authMessage;
+  let authSignatureBase58 = input.authSignatureBase58;
+
+  if (
+    !idToken &&
+    input.mode === 'self-mint' &&
+    !challengeToken &&
+    input.wallet?.signMessage &&
+    input.wallet.publicKey
+  ) {
+    try {
+      const ch = await fetchServerSecurityChallenge('prepare-mint');
+      if (ch) {
+        challengeToken = ch.challengeToken;
+        authMessage = `Mint Market security challenge authorization\nPurpose: prepare-mint\nNonce: ${ch.nonce}\nPubkey: ${input.buyerOrCreatorPubkey}\nTimestamp: ${Date.now()}`;
+        const sig = await input.wallet.signMessage(new TextEncoder().encode(authMessage));
+        authSignatureBase58 = bs58.encode(sig);
+      }
+    } catch {
+      // Non-fatal challenge probe
+    }
+  }
+
+  const resp = await secureApiJson<Partial<PrepareMintResponse> & { error?: string }>(
+    '/api/mint/prepare',
+    {
+      method: 'POST',
+      headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
+      body: {
+        mode: input.mode,
+        listingId: input.listingId,
+        buyerOrCreatorPubkey: input.buyerOrCreatorPubkey,
+        sha256: input.sha256,
+        mediaObjectKey: input.mediaObjectKey,
+        originSite: input.originSite,
+        metadata: input.metadata,
+        voucher: input.voucher,
+        creatorSignatureBase58: input.creatorSignatureBase58,
+        challengeToken,
+        authMessage,
+        authSignatureBase58,
+      },
+    }
+  );
+
+  const json = resp.data;
   if (!resp.ok || !json.ok || !json.permanentMetadataUri || !json.permanentImageUri) {
     throw new Error(
       json.error || 'Could not prepare artwork metadata for minting.'
@@ -290,24 +338,59 @@ export async function cosignAtomicTxOnServer(input: {
   voucher?: LazyMintVoucher;
   creatorSignatureBase58?: string;
   selfMintOverheadLamports?: number;
+  wallet?: WalletContextState;
+  challengeToken?: string;
+  authMessage?: string;
+  authSignatureBase58?: string;
 }): Promise<CosignMintResponse> {
-  const resp = await fetch('/api/mint/cosign', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      mode: input.mode,
-      transactionBase64: uint8ToBase64(input.transaction.serialize()),
-      listingId: input.listingId,
-      sha256: input.sha256,
-      buyerOrCreatorPubkey: input.buyerOrCreatorPubkey,
-      expectedMetadataUri: input.expectedMetadataUri,
-      voucher: input.voucher,
-      creatorSignatureBase58: input.creatorSignatureBase58,
-      selfMintOverheadLamports: input.selfMintOverheadLamports,
-    }),
-  });
+  const idToken = await getFirebaseIdToken();
+  let challengeToken = input.challengeToken;
+  let authMessage = input.authMessage;
+  let authSignatureBase58 = input.authSignatureBase58;
 
-  const json = (await resp.json()) as Partial<CosignMintResponse> & { error?: string };
+  if (
+    !idToken &&
+    input.mode === 'self-mint' &&
+    !challengeToken &&
+    input.wallet?.signMessage &&
+    input.wallet.publicKey
+  ) {
+    try {
+      const ch = await fetchServerSecurityChallenge('cosign');
+      if (ch) {
+        challengeToken = ch.challengeToken;
+        authMessage = `Mint Market security challenge authorization\nPurpose: cosign\nNonce: ${ch.nonce}\nPubkey: ${input.buyerOrCreatorPubkey}\nTimestamp: ${Date.now()}`;
+        const sig = await input.wallet.signMessage(new TextEncoder().encode(authMessage));
+        authSignatureBase58 = bs58.encode(sig);
+      }
+    } catch {
+      // Non-fatal challenge probe
+    }
+  }
+
+  const resp = await secureApiJson<Partial<CosignMintResponse> & { error?: string }>(
+    '/api/mint/cosign',
+    {
+      method: 'POST',
+      headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
+      body: {
+        mode: input.mode,
+        transactionBase64: uint8ToBase64(input.transaction.serialize()),
+        listingId: input.listingId,
+        sha256: input.sha256,
+        buyerOrCreatorPubkey: input.buyerOrCreatorPubkey,
+        expectedMetadataUri: input.expectedMetadataUri,
+        voucher: input.voucher,
+        creatorSignatureBase58: input.creatorSignatureBase58,
+        selfMintOverheadLamports: input.selfMintOverheadLamports,
+        challengeToken,
+        authMessage,
+        authSignatureBase58,
+      },
+    }
+  );
+
+  const json = resp.data;
   if (!resp.ok || !json.ok || !json.coSignedTransactionBase64) {
     throw new Error(json.error || 'Transaction validation failed. Please try again.');
   }
@@ -320,13 +403,11 @@ export async function persistMetadataRecordToBackend(
   authToken?: string
 ): Promise<void> {
   try {
-    await fetch('/api/metadata', {
+    const idToken = authToken ?? (await getFirebaseIdToken());
+    await secureApiJson('/api/metadata', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
-      },
-      body: JSON.stringify({ id: listingId, metadata }),
+      headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
+      body: { id: listingId, metadata },
     });
   } catch {
     // Non-fatal fallback
@@ -734,6 +815,7 @@ export async function executeAtomicBuyAndMint(
     expectedMetadataUri: built.permanentMetadataUri,
     voucher,
     creatorSignatureBase58: params.creatorSignatureBase58,
+    wallet,
   });
 
   const coSignedTx = VersionedTransaction.deserialize(
@@ -804,8 +886,7 @@ export interface CreatorSelfMintParams {
 /**
  * Mint Machine Mode 2 ("Self Mint"):
  * Strictly Wallet-Only (no Firebase auth needed).
- * Total single-signed atomic budget = strictly 0.025 SOL (25,000,000 lamports):
- *   Net Platform Fee -> Treasury (98iB...qWa) = 25,000,000 - (Solana Base + Helius Priority + Core Mint/Rent + Marker Rent)
+ * Single-signed atomic transaction fee: 0.025 SOL.
  * Mints an unfrozen 1-of-1 immutable Metaplex Core NFT directly into creator wallet AND locks
  * the Native artwork SHA-256 Marker so the same artwork cannot bypass Mint Market's 8.1% flow.
  */
@@ -860,6 +941,7 @@ export async function executeCreatorSelfMint(
     mediaObjectKey: params.mediaObjectKey,
     originSite: params.origin,
     metadata,
+    wallet,
   });
 
   const markerPubkeys = Array.from(
@@ -1051,6 +1133,7 @@ export async function executeCreatorSelfMint(
     buyerOrCreatorPubkey: creatorPubkey.toBase58(),
     expectedMetadataUri: prepared.permanentMetadataUri,
     selfMintOverheadLamports: feeSplit.totalOverheadLamports,
+    wallet,
   });
 
   const coSignedTx = VersionedTransaction.deserialize(

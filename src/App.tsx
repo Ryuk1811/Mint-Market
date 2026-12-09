@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Provider as SpectrumProvider, lightTheme } from '@adobe/react-spectrum';
-import { useWallet } from '@solana/wallet-adapter-react';
 import { auth, logOut, onAuthStateChanged, type User } from './lib/firebaseClient';
 import {
   cancelAndPurgeListing,
@@ -55,8 +54,8 @@ const DEFAULT_STUDIO_CONFIG: MintStudioConfig = {
 };
 
 function MarketplaceShell() {
-  const { connected, publicKey } = useWallet();
-  const { walletModalOpen, openWalletModal, closeWalletModal } = useSolanaSession();
+  const { connected, publicKey, walletModalOpen, openWalletModal, closeWalletModal } =
+    useSolanaSession();
 
   const [activeTab, setActiveTab] = useState<NavTabId>('home');
   const [currentUser, setCurrentUser] = useState<User | null>(null);
@@ -73,10 +72,21 @@ function MarketplaceShell() {
   const [checkoutEdition, setCheckoutEdition] = useState<MarketplaceEdition | null>(null);
   const [pendingBuyEdition, setPendingBuyEdition] = useState<MarketplaceEdition | null>(null);
   const [marketCategoryFilter, setMarketCategoryFilter] = useState<NftType | null>(null);
+  const [requestedDocPageId, setRequestedDocPageId] = useState<string | null>(null);
 
   const handleSelectTab = useCallback((tab: NavTabId) => {
     setActiveTab(tab);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleOpenDoc = useCallback((pageId: string) => {
+    setRequestedDocPageId(pageId);
+    setActiveTab('docs');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleConsumeRequestedDoc = useCallback(() => {
+    setRequestedDocPageId(null);
   }, []);
 
   const handleJumpToCategory = useCallback((nftType: NftType) => {
@@ -146,17 +156,17 @@ function MarketplaceShell() {
   }, [editions, currentUser]);
 
   // Auto-resume queued purchase intent once user finishes connecting their Solana wallet
+  const pubkeyStr = publicKey ? publicKey.toBase58() : null;
   useEffect(() => {
     if (!pendingBuyEdition) return;
 
-    if (connected && publicKey) {
+    if (connected && pubkeyStr) {
       const target = pendingBuyEdition;
       setPendingBuyEdition(null);
       closeWalletModal();
 
-      const walletAddress = publicKey.toBase58();
       const isMinted = target.status === 'minted' || Boolean(target.mintedAssetAddress);
-      if (ownedIds.has(target.id) || isMinted || target.beneficiaryAddress === walletAddress) {
+      if (ownedIds.has(target.id) || isMinted || target.beneficiaryAddress === pubkeyStr) {
         setQuickLookEdition(target);
       } else {
         setCheckoutEdition(target);
@@ -167,7 +177,7 @@ function MarketplaceShell() {
     if (!walletModalOpen && !connected) {
       setPendingBuyEdition(null);
     }
-  }, [connected, publicKey, walletModalOpen, pendingBuyEdition, ownedIds, closeWalletModal]);
+  }, [connected, pubkeyStr, walletModalOpen, pendingBuyEdition, ownedIds, closeWalletModal]);
 
   const handleAuthClick = useCallback(async () => {
     if (isSignedIn) {
@@ -390,7 +400,12 @@ function MarketplaceShell() {
                     />
                   )}
 
-                  {activeTab === 'docs' && <DocsView />}
+                  {activeTab === 'docs' && (
+                    <DocsView
+                      requestedPageId={requestedDocPageId}
+                      onConsumeRequestedPage={handleConsumeRequestedDoc}
+                    />
+                  )}
 
                   {activeTab === 'mint-market' && (
                     <MintMarketView
@@ -432,7 +447,7 @@ function MarketplaceShell() {
               </AnimatePresence>
             </main>
 
-            <SiteFooter />
+            <SiteFooter onOpenDoc={handleOpenDoc} />
           </div>
 
           <QuickLookDialog

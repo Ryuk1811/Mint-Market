@@ -16,6 +16,8 @@ import {
   where,
 } from 'firebase/firestore';
 import { auth, db } from './firebaseClient';
+import { encryptVaultJson } from './e2eeCrypto';
+import { fetchServerSecurityChallenge, secureApiJson } from './secureApiClient';
 import type { AtomicEventEntry, MarketplaceEdition } from '../types/marketplace';
 
 const LISTINGS_COLLECTION = 'lazy_listings';
@@ -56,11 +58,26 @@ export async function linkVerifiedWalletToUser(
   const user = auth.currentUser;
   if (!user) return;
   try {
+    let encryptedWalletProof = null;
+    try {
+      encryptedWalletProof = await encryptVaultJson({
+        secretMaterial: `USER_WALLET:${user.uid}`,
+        contextId: user.uid,
+        data: {
+          walletAddress,
+          siwsSignature,
+          verifiedAtIso: new Date().toISOString(),
+        },
+      });
+    } catch {
+      encryptedWalletProof = null;
+    }
+
     await setDoc(
       doc(db, USERS_COLLECTION, user.uid),
       {
         verifiedWalletAddress: walletAddress,
-        siwsSignature,
+        ...(encryptedWalletProof ? { encryptedWalletProof } : { siwsSignature }),
         siwsVerifiedAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       },
@@ -126,13 +143,24 @@ export async function publishAuthOnlyListingToBackend(
     throw new Error('Artwork details are incomplete.');
   }
 
-  const resp = await fetch('/api/listings', {
+  const resp = await secureApiJson<{
+    ok?: boolean;
+    error?: string;
+    voucher?: MarketplaceEdition['voucher'];
+    creatorSignatureBase58?: string;
+    creatorPubkey?: string;
+    artworkMarkerPubkey?: string;
+    listingMarkerPubkey?: string;
+    storageBucket?: string;
+    mediaObjectKey?: string;
+    metadataObjectKey?: string;
+    storageState?: 'active_r2';
+  }>('/api/listings', {
     method: 'POST',
     headers: {
-      'Content-Type': 'application/json',
       Authorization: `Bearer ${idToken}`,
     },
-    body: JSON.stringify({
+    body: {
       mode: 'auth-listing',
       listingId: edition.id,
       name: edition.title,
@@ -148,22 +176,10 @@ export async function publishAuthOnlyListingToBackend(
       compressionCodec: edition.compressionCodec,
       savingsPercent: edition.savingsPercent,
       sha256: edition.sha256,
-    }),
+    },
   });
 
-  const payload = (await resp.json()) as {
-    ok?: boolean;
-    error?: string;
-    voucher?: MarketplaceEdition['voucher'];
-    creatorSignatureBase58?: string;
-    creatorPubkey?: string;
-    artworkMarkerPubkey?: string;
-    listingMarkerPubkey?: string;
-    storageBucket?: string;
-    mediaObjectKey?: string;
-    metadataObjectKey?: string;
-    storageState?: 'active_r2';
-  };
+  const payload = resp.data;
 
   if (!resp.ok || !payload.ok || !payload.voucher || !payload.creatorSignatureBase58) {
     throw new Error(payload.error || 'Could not publish this listing.');
@@ -209,13 +225,19 @@ export async function persistLazyListing(
 
   // 1. Sync to Express / Cloudflare Pages /api/listings (stores compressed metadata to R2)
   if (edition.voucher && edition.metadataPayload && edition.creatorSignatureBase58) {
-    const resp = await fetch('/api/listings', {
+    const resp = await secureApiJson<{
+      ok?: boolean;
+      error?: string;
+      storageBucket?: string;
+      mediaObjectKey?: string;
+      metadataObjectKey?: string;
+      artworkMarkerPubkey?: string;
+      listingMarkerPubkey?: string;
+      storageState?: 'active_r2';
+    }>('/api/listings', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
-      },
-      body: JSON.stringify({
+      headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
+      body: {
         mode: 'signed-voucher',
         voucher: edition.voucher,
         metadata: edition.metadataPayload,
@@ -226,18 +248,9 @@ export async function persistLazyListing(
         compressionCodec: edition.compressionCodec,
         savingsPercent: edition.savingsPercent,
         sha256: edition.sha256,
-      }),
+      },
     });
-    const resJson = (await resp.json()) as {
-      ok?: boolean;
-      error?: string;
-      storageBucket?: string;
-      mediaObjectKey?: string;
-      metadataObjectKey?: string;
-      artworkMarkerPubkey?: string;
-      listingMarkerPubkey?: string;
-      storageState?: 'active_r2';
-    };
+    const resJson = resp.data;
     if (!resp.ok) {
       throw new Error(resJson.error || 'Could not save listing.');
     }
@@ -381,13 +394,15 @@ export async function commitListingSettlement(
 
   // 1. Verify Mainnet finality + execute complete R2 object purge via /api/listings PATCH
   try {
-    const resp = await fetch('/api/listings', {
+    const resp = await secureApiJson<{
+      purgedAtIso?: string;
+      permanentMetadataUri?: string;
+      permanentImageUri?: string;
+      verifiedGone?: boolean;
+    }>('/api/listings', {
       method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
-      },
-      body: JSON.stringify({
+      headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
+      body: {
         listingId,
         status: 'minted',
         buyerPubkey: payload.buyerPubkey,
@@ -398,15 +413,10 @@ export async function commitListingSettlement(
         permanentMetadataUri: payload.permanentMetadataUri,
         permanentImageUri: payload.permanentImageUri,
         sha256: payload.sha256,
-      }),
+      },
     });
     if (resp.ok) {
-      const data = (await resp.json()) as {
-        purgedAtIso?: string;
-        permanentMetadataUri?: string;
-        permanentImageUri?: string;
-        verifiedGone?: boolean;
-      };
+      const data = resp.data;
       purgedAtIso = data.purgedAtIso;
       permanentMetadataUri = data.permanentMetadataUri ?? permanentMetadataUri;
       permanentImageUri = data.permanentImageUri ?? permanentImageUri;
@@ -461,13 +471,24 @@ export async function cancelAndPurgeListing(
     throw new Error('Sign in to cancel this listing.');
   }
 
-  const resp = await fetch('/api/listings', {
+  let cancelChallengeToken: string | undefined;
+  if (!idToken && walletProof) {
+    const ch = await fetchServerSecurityChallenge('cancel');
+    if (ch) {
+      cancelChallengeToken = ch.challengeToken;
+    }
+  }
+
+  const resp = await secureApiJson<{
+    ok?: boolean;
+    error?: string;
+    purgedAtIso?: string;
+    purgedKeys?: string[];
+    verifiedGone?: boolean;
+  }>('/api/listings', {
     method: 'PATCH',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
-    },
-    body: JSON.stringify({
+    headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
+    body: {
       listingId: edition.id,
       status: 'cancelled',
       mediaObjectKey: edition.mediaObjectKey,
@@ -475,18 +496,13 @@ export async function cancelAndPurgeListing(
         ? {
             cancelMessage: walletProof.message,
             cancelSignatureBase58: walletProof.signatureBase58,
+            ...(cancelChallengeToken ? { challengeToken: cancelChallengeToken } : {}),
           }
         : {}),
-    }),
+    },
   });
 
-  const data = (await resp.json()) as {
-    ok?: boolean;
-    error?: string;
-    purgedAtIso?: string;
-    purgedKeys?: string[];
-    verifiedGone?: boolean;
-  };
+  const data = resp.data;
 
   if (!resp.ok || !data.ok) {
     throw new Error(data.error || 'Could not cancel this listing.');
@@ -535,13 +551,15 @@ export async function verifyListingsParity(
   }
 
   try {
-    const resp = await fetch('/api/listings/parity', {
+    const resp = await secureApiJson<{
+      bucket?: R2BucketUsageReport | null;
+      checks?: ListingParityItemCheck[];
+    }>('/api/listings/parity', {
       method: 'POST',
       headers: {
-        'Content-Type': 'application/json',
         Authorization: `Bearer ${idToken}`,
       },
-      body: JSON.stringify({
+      body: {
         listings: listings.slice(0, 60).map((item) => ({
           listingId: item.id,
           status: item.status,
@@ -549,15 +567,12 @@ export async function verifyListingsParity(
           metadataObjectKey: item.metadataObjectKey,
           imageUrl: item.imageUrl,
         })),
-      }),
+      },
     });
     if (!resp.ok) {
       return { bucket: null, checks };
     }
-    const json = (await resp.json()) as {
-      bucket?: R2BucketUsageReport | null;
-      checks?: ListingParityItemCheck[];
-    };
+    const json = resp.data;
     for (const c of json.checks ?? []) {
       checks.set(c.listingId, c);
     }

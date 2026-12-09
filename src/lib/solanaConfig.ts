@@ -17,7 +17,7 @@ export const DEFAULT_MAINNET_RPC_URL = 'https://api.mainnet-beta.solana.com';
 
 /**
  * Canonical Platform Treasury SOL address — all Mint Market (8.1%) and
- * Self Mint (0.025 SOL residual) platform fees route directly here.
+ * Self Mint (0.025 SOL) platform fees route directly here.
  */
 export const PLATFORM_TREASURY_ADDRESS =
   '98iB5m7uiZgjnSaLSovHS4qyNpzrZdzgCdFLegTNZqWa' as const;
@@ -29,9 +29,7 @@ export const MIN_LISTING_PRICE_SOL = 1.0;
 export const MIN_LISTING_LAMPORTS = LAMPORTS_PER_SOL;
 
 /**
- * Self Mint atomic transaction budget: strictly 0.025 SOL total.
- * Network, Helius priority, Marker rent, and Metaplex Core minting/rent
- * are deducted first; remaining lamports route directly to Treasury.
+ * Self Mint atomic transaction fee: strictly 0.025 SOL total.
  */
 export const SELF_MINT_TOTAL_SOL = 0.025;
 export const SELF_MINT_TOTAL_LAMPORTS = 25_000_000;
@@ -196,8 +194,7 @@ export interface SelfMintFeeBreakdown {
 }
 
 /**
- * Exact 0.025 SOL Self Mint atomic deduction formula:
- * Net Platform Fee = 25,000,000 - (Solana Base Fee + Helius Priority Fee + Core Mint/Rent + Marker Rent)
+ * Programmatic 0.025 SOL Self Mint atomic transaction allocation.
  */
 export function computeSelfMintFeeSplit(params?: {
   solanaBaseFeeLamports?: number;
@@ -227,7 +224,7 @@ export function computeSelfMintFeeSplit(params?: {
 
   if (totalOverheadLamports >= SELF_MINT_TOTAL_LAMPORTS) {
     throw new Error(
-      `Network and minting overhead (${(totalOverheadLamports / LAMPORTS_PER_SOL).toFixed(6)} SOL) exceeds the 0.025 SOL Self Mint budget.`
+      `Network overhead (${(totalOverheadLamports / LAMPORTS_PER_SOL).toFixed(6)} SOL) exceeds the 0.025 SOL fee limit.`
     );
   }
 

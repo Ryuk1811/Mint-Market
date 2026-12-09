@@ -1,9 +1,10 @@
 import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
 import { createServer as createViteServer } from 'vite';
 import multer from 'multer';
 import { fileTypeFromBuffer } from 'file-type';
-import DOMPurify from 'isomorphic-dompurify';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +12,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { Keypair, VersionedTransaction } from '@solana/web3.js';
+import { AwsClient } from 'aws4fetch';
 import {
   compressPayloadForStorage,
   gzipDecompressBytes,
@@ -38,6 +40,7 @@ import {
   finalizePermanentIpfsArchiveInR2,
   isMintMarketIpfsUri,
   isValidIpfsCid,
+  normalizeCanonicalSiteOrigin,
   purgeUnmintedIpfsObjectsForListing,
 } from './src/lib/ipfsR2Archive';
 import {
@@ -55,6 +58,7 @@ import {
   resolveServerRpcEndpoint,
   signPlatformLazyMintVoucher,
   verifyTransactionFinalityOnChain,
+  verifyTransactionSettlementOnChain,
 } from './src/lib/protocolSettlement';
 import {
   deleteAndVerifyPurgeR2,
@@ -65,6 +69,7 @@ import {
   resolveR2Target,
 } from './src/lib/r2Storage';
 import {
+  DEFAULT_MARKETPLACE_FEE_BPS,
   MIN_LISTING_LAMPORTS,
   MIN_LISTING_PRICE_SOL,
   NATIVE_MARKER_RENT_LAMPORTS,
@@ -72,6 +77,29 @@ import {
   SOLANA_CLUSTER_ID,
   isValidSolanaAddress,
 } from './src/lib/solanaConfig';
+import {
+  E2EE_HEADER_NAME,
+  base64ToBytes,
+  type E2eeEncryptedRequestEnvelope,
+} from './src/lib/e2eeCrypto';
+import {
+  getServerE2eePublicBundle,
+  isE2eeRequestEnvelope,
+  issueSignedChallenge,
+  openE2eeJsonRequest,
+  resolveServerMasterSecret,
+  verifySignedChallengeToken,
+  type DecryptedE2eeSessionContext,
+} from './src/lib/e2eeServer';
+import {
+  STRICT_SVG_CSP,
+  buildCorsHeaders,
+  checkEdgeRateLimit,
+  consumeSingleUseReplayKey,
+  isOriginAllowed,
+  sanitizeAndValidateSvg,
+} from './src/lib/securityEdge';
+import { verifyFirebaseAppCheckToken } from './src/lib/appCheckServer';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UPLOAD_STORAGE_DIR = path.join(os.tmpdir(), 'mintmarket-uploads');
@@ -168,7 +196,7 @@ const SignedVoucherSubmitSchema = z.object({
   mode: z.literal('signed-voucher').optional(),
   voucher: LazyMintVoucherSchema,
   metadata: LazyMintMetadataSchema,
-  creatorSignatureBase58: z.string().min(64).max(128),
+  creatorSignatureBase58: z.string().min(64).max(256),
   mediaObjectKey: z.string().max(180).optional(),
   rawBytes: z.number().int().nonnegative().optional(),
   storedBytes: z.number().int().nonnegative().optional(),
@@ -205,28 +233,34 @@ const ListingSubmitSchema = z.union([AuthOnlyListingSubmitSchema, SignedVoucherS
 const SettlePatchSchema = z.object({
   listingId: z.string().uuid(),
   status: z.enum(['minted', 'cancelled']),
-  mintedAssetAddress: z.string().min(32).max(44).optional(),
+  mintedAssetAddress: z.string().min(16).max(64).optional(),
   mintTxSignature: z.string().min(64).max(128).optional(),
-  buyerPubkey: z.string().min(32).max(44).optional(),
+  buyerPubkey: z.string().min(16).max(64).optional(),
   originSite: z.string().url().optional(),
   permanentMetadataUri: z.string().url().optional(),
   permanentImageUri: z.string().url().optional(),
   sha256: z.string().max(128).optional(),
+  cancelChallengeToken: z.string().max(512).optional(),
   cancelMessage: z.string().max(512).optional(),
-  cancelSignatureBase58: z.string().max(128).optional(),
+  cancelSignatureBase58: z.string().max(256).optional(),
   mediaObjectKey: z.string().max(180).optional(),
 });
 
 const PrepareMintSchema = z.object({
   mode: z.enum(['market-buy', 'self-mint']),
   listingId: z.string().uuid(),
-  buyerOrCreatorPubkey: z.string().min(32).max(44),
+  buyerOrCreatorPubkey: z
+    .string()
+    .refine(isValidSolanaAddress, 'Wallet address must be a valid Solana Mainnet Base58 key.'),
   sha256: z.string().max(128).optional(),
   mediaObjectKey: z.string().max(200).optional(),
   originSite: z.string().url().optional(),
   metadata: LazyMintMetadataSchema,
   voucher: LazyMintVoucherSchema.optional(),
-  creatorSignatureBase58: z.string().min(64).max(128).optional(),
+  creatorSignatureBase58: z.string().min(64).max(256).optional(),
+  challengeToken: z.string().max(512).optional(),
+  authMessage: z.string().max(512).optional(),
+  authSignatureBase58: z.string().max(256).optional(),
 });
 
 const CosignMintSchema = z.object({
@@ -234,7 +268,7 @@ const CosignMintSchema = z.object({
   transactionBase64: z.string().min(64).max(32_000),
   listingId: z.string().uuid(),
   sha256: z.string().max(128).optional(),
-  buyerOrCreatorPubkey: z.string().min(32).max(44),
+  buyerOrCreatorPubkey: z.string().min(32).max(128),
   expectedMetadataUri: z
     .string()
     .url()
@@ -243,8 +277,21 @@ const CosignMintSchema = z.object({
       'Expected canonical Mint Market IPFS CID URI (https://mintmarket.org/ipfs/<cid>)'
     ),
   voucher: LazyMintVoucherSchema.optional(),
-  creatorSignatureBase58: z.string().min(64).max(128).optional(),
+  creatorSignatureBase58: z.string().min(64).max(256).optional(),
   selfMintOverheadLamports: z.number().int().positive().optional(),
+  challengeToken: z.string().max(512).optional(),
+  authMessage: z.string().max(512).optional(),
+  authSignatureBase58: z.string().max(256).optional(),
+});
+
+const EncryptedUploadBodySchema = z.object({
+  fileName: z.string().trim().min(1).max(160).optional(),
+  mimeType: z.string().max(64).optional(),
+  dataBase64: z.string().min(8).max(3_200_000),
+  creatorPubkey: z.string().min(32).max(128).optional(),
+  challengeToken: z.string().max(512).optional(),
+  authMessage: z.string().max(512).optional(),
+  authSignatureBase58: z.string().max(256).optional(),
 });
 
 async function ensureUploadDir() {
@@ -252,12 +299,211 @@ async function ensureUploadDir() {
 }
 
 function sanitizeSvgStrict(rawSvg: string): string {
-  return DOMPurify.sanitize(rawSvg, {
-    USE_PROFILES: { svg: true, svgFilters: true },
-    FORBID_TAGS: ['script', 'foreignObject', 'iframe', 'object', 'embed'],
-    FORBID_ATTR: ['onload', 'onerror', 'onclick', 'onmouseover', 'onfocus', 'onblur'],
+  const result = sanitizeAndValidateSvg(rawSvg);
+  if (!result.valid) {
+    throw new Error(result.reason);
+  }
+  return result.svg;
+}
+
+function resolveServerE2eeMasterSecret(): string | null {
+  return resolveServerMasterSecret({
+    E2EE_MASTER_SECRET: process.env.E2EE_MASTER_SECRET,
+    MARKETPLACE_COSIGNER_SECRET: process.env.MARKETPLACE_COSIGNER_SECRET,
+    NODE_ENV: process.env.NODE_ENV,
   });
 }
+
+async function parseExpressEncryptedOrJsonBody<T = unknown>(
+  req: Request,
+  res: Response,
+  pathname: string
+): Promise<
+  | {
+      ok: true;
+      body: T;
+      e2eeSession: DecryptedE2eeSessionContext<T> | null;
+      respondJson: (data: unknown, status?: number) => Promise<void>;
+    }
+  | { ok: false }
+> {
+  const wantsE2ee =
+    req.get(E2EE_HEADER_NAME) === '1' || isE2eeRequestEnvelope(req.body);
+
+  if (wantsE2ee) {
+    if (!isE2eeRequestEnvelope(req.body)) {
+      res.status(400).json({ ok: false, error: 'Malformed E2EE envelope.' });
+      return { ok: false };
+    }
+    const masterSecret = resolveServerE2eeMasterSecret();
+    if (!masterSecret) {
+      res.status(503).json({ ok: false, error: 'Server E2EE master secret is not configured.' });
+      return { ok: false };
+    }
+    try {
+      const session = await openE2eeJsonRequest<T>({
+        masterSecret,
+        envelope: req.body as E2eeEncryptedRequestEnvelope,
+        method: req.method,
+        pathname,
+        consumeNonce: (nonceKey, ttlMs) => consumeSingleUseReplayKey(nonceKey, ttlMs),
+      });
+      return {
+        ok: true,
+        body: session.payload,
+        e2eeSession: session,
+        respondJson: async (data: unknown, status = 200) => {
+          const enc = await session.encryptResponse(data);
+          res.setHeader(E2EE_HEADER_NAME, '1');
+          res.setHeader('Cache-Control', 'no-store');
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+          res.status(status).json(enc);
+        },
+      };
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'E2EE decryption failed.',
+      });
+      return { ok: false };
+    }
+  }
+
+  return {
+    ok: true,
+    body: req.body as T,
+    e2eeSession: null,
+    respondJson: async (data: unknown, status = 200) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.status(status).json(data);
+    },
+  };
+}
+
+async function verifyExpressActorOrChallenge(params: {
+  req: Request;
+  purpose: 'upload' | 'prepare-mint' | 'cosign' | 'upload-url' | 'cancel' | 'metadata';
+  expectedPubkey?: string;
+  challengeToken?: string;
+  authMessage?: string;
+  authSignatureBase58?: string;
+}): Promise<{ authorized: true; uid?: string; pubkey?: string } | { authorized: false; error: string; status: number }> {
+  const authRes = await verifyFirebaseBearerToken(
+    params.req.headers.authorization,
+    process.env.FIREBASE_PROJECT_ID || 'mintmarket1'
+  );
+  if (authRes.verified) {
+    return { authorized: true, uid: authRes.user.uid };
+  }
+
+  if (
+    params.challengeToken &&
+    params.authMessage &&
+    params.authSignatureBase58 &&
+    params.expectedPubkey
+  ) {
+    const masterSecret = resolveServerE2eeMasterSecret();
+    if (!masterSecret) {
+      return { authorized: false, error: 'Server challenge verification key unavailable.', status: 503 };
+    }
+    const tokenCheck = verifySignedChallengeToken({
+      secret: masterSecret,
+      challengeToken: params.challengeToken,
+      expectedPurpose: params.purpose,
+    });
+    if (!tokenCheck.valid) {
+      return { authorized: false, error: tokenCheck.reason, status: 401 };
+    }
+    if (!params.authMessage.includes(tokenCheck.nonce) || !params.authMessage.includes(params.expectedPubkey)) {
+      return { authorized: false, error: 'Wallet proof does not bind the issued challenge nonce and pubkey.', status: 401 };
+    }
+    const fresh = await consumeSingleUseReplayKey(
+      `challenge:${tokenCheck.nonce}`,
+      5 * 60_000
+    );
+    if (!fresh) {
+      return { authorized: false, error: 'Challenge nonce already consumed.', status: 409 };
+    }
+    const sigValid = await verifyWalletMessageSignature(
+      params.expectedPubkey,
+      params.authMessage,
+      params.authSignatureBase58
+    );
+    if (!sigValid) {
+      return { authorized: false, error: 'Wallet challenge signature invalid.', status: 401 };
+    }
+    return { authorized: true, pubkey: params.expectedPubkey };
+  }
+
+  return {
+    authorized: false,
+    error: 'Authentication required (Firebase Auth or signed wallet security challenge).',
+    status: 401,
+  };
+}
+
+async function checkExpressAppCheck(req: Request, res: Response, next: NextFunction) {
+  const appCheckEnforced = process.env.APP_CHECK_ENFORCED === 'true';
+  const appCheckRes = await verifyFirebaseAppCheckToken({
+    tokenHeader: req.get('X-Firebase-AppCheck'),
+    projectNumber: process.env.FIREBASE_PROJECT_NUMBER || '235083914014',
+    enforced: appCheckEnforced,
+  });
+  if (!appCheckRes.verified) {
+    res.status(403).json({ ok: false, error: appCheckRes.error || 'App attestation verification failed.' });
+    return;
+  }
+  next();
+}
+
+const apiLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { ok: false, error: 'Too many requests. Please slow down.' },
+});
+
+const rpcLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 90,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { jsonrpc: '2.0', error: { code: -32000, message: 'RPC rate limit exceeded.' }, id: null },
+});
+
+const uploadLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { ok: false, error: 'Upload rate limit exceeded.' },
+});
+
+const mintLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { ok: false, error: 'Mint rate limit exceeded.' },
+});
+
+const listingsMutateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { ok: false, error: 'Listings mutation rate limit exceeded.' },
+});
+
+const securityLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { ok: false, error: 'Security challenge rate limit exceeded.' },
+});
 
 function isSafeObjectKey(key: string): boolean {
   return (
@@ -280,18 +526,68 @@ function resolveRequestOrigin(req: Request): string {
 export function createApiRouter() {
   const router = express.Router();
 
+  router.use((req, res, next) => {
+    const origin = req.get('Origin');
+    const corsHeaders = buildCorsHeaders(origin, {
+      ALLOWED_CORS_ORIGINS: process.env.ALLOWED_CORS_ORIGINS,
+      SITE_ORIGIN: process.env.SITE_ORIGIN,
+      NODE_ENV: process.env.NODE_ENV,
+    });
+    for (const [k, v] of Object.entries(corsHeaders)) {
+      res.setHeader(k, v);
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
+  router.use(apiLimiter);
+
+  router.get('/security/e2ee-key', securityLimiter, async (_req: Request, res: Response) => {
+    const masterSecret = resolveServerE2eeMasterSecret();
+    if (!masterSecret) {
+      res.status(503).json({ ok: false, error: 'Server E2EE key is not configured.' });
+      return;
+    }
+    try {
+      const bundle = await getServerE2eePublicBundle(masterSecret);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, ...bundle });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : 'Failed to derive E2EE public bundle.' });
+    }
+  });
+
+  router.get('/security/challenge', securityLimiter, (req: Request, res: Response) => {
+    const masterSecret = resolveServerE2eeMasterSecret();
+    if (!masterSecret) {
+      res.status(503).json({ ok: false, error: 'Server security challenge key is not configured.' });
+      return;
+    }
+    const purpose = typeof req.query.purpose === 'string' ? req.query.purpose.trim() : 'general';
+    const domain = req.get('host') || 'mintmarket.org';
+    const bundle = issueSignedChallenge({ secret: masterSecret, purpose, domain });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, ...bundle });
+  });
+
   router.get('/health', (_req: Request, res: Response) => {
     const heliusKey = process.env.HELIUS_API_KEY || '';
     const rpcUrl = process.env.SOLANA_RPC_URL || '';
     const heliusConfigured = Boolean(heliusKey.trim() || rpcUrl.toLowerCase().includes('helius'));
     const r2Target = resolveR2Target(process.env);
-    const siteOrigin = (process.env.SITE_ORIGIN || CANONICAL_SITE_ORIGIN).replace(/\/+$/, '');
+    const siteOrigin = normalizeCanonicalSiteOrigin(process.env.SITE_ORIGIN || CANONICAL_SITE_ORIGIN);
 
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.json({
       ok: true,
       app: process.env.APP_NAME ?? 'Mint Market',
       siteOrigin,
       runtime: process.env.NODE_ENV === 'production' ? 'node-express-cloudflare' : 'node-express-dev',
+      supportedProtocols: ['solana'],
       solanaNetwork: process.env.SOLANA_NETWORK ?? 'mainnet-beta',
       treasuryAddress: PLATFORM_TREASURY_ADDRESS,
       marketplaceFeeBps: 810,
@@ -299,16 +595,15 @@ export function createApiRouter() {
       heliusConfigured,
       solanaRpcConfigured: Boolean(heliusKey.trim() || rpcUrl.trim()),
       cosignerConfigured: Boolean(resolveCosignerSecret()),
+      e2eeEnabled: true,
+      appCheckEnforced: process.env.APP_CHECK_ENFORCED === 'true',
       ipfsMode: 'r2-compressed-cidv1',
       ipfsGatewayBase: `${siteOrigin}/ipfs`,
       r2Configured: r2Target.mode !== 'unconfigured',
-      r2Mode: r2Target.mode,
-      r2Bucket: r2Target.bucketName,
-      firebaseProjectId: process.env.FIREBASE_PROJECT_ID || 'mintmarket1',
     });
   });
 
-  router.post('/rpc', async (req: Request, res: Response) => {
+  router.post('/rpc', rpcLimiter, async (req: Request, res: Response) => {
     const payload = req.body;
     const items = Array.isArray(payload) ? payload : [payload];
     if (items.length === 0 || items.length > 10) {
@@ -319,7 +614,11 @@ export function createApiRouter() {
     for (const item of items) {
       const method = (item as Record<string, unknown>)?.method;
       if (typeof method !== 'string' || !ALLOWED_RPC_METHODS.has(method)) {
-        res.status(403).json({ jsonrpc: '2.0', error: { code: -32601, message: `RPC method "${String(method)}" not permitted` }, id: null });
+        res.status(403).json({
+          jsonrpc: '2.0',
+          error: { code: -32601, message: `RPC method "${String(method)}" not permitted` },
+          id: null,
+        });
         return;
       }
     }
@@ -1274,6 +1573,7 @@ export function createApiRouter() {
       const cosignerKp = await derivePlatformCosignerKeypair(cosignerSecret);
       res.json({
         ok: true,
+        chain: 'solana',
         listingId: data.listingId,
         imageCid: archived.imageCid,
         metadataCid: archived.metadataCid,
@@ -1782,7 +2082,66 @@ async function startServer() {
   const PORT = Number(process.env.PORT || 3000);
   const isProd = process.env.NODE_ENV === 'production';
 
-  app.use(express.json({ limit: '2mb' }));
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+
+  app.use(
+    helmet({
+      crossOriginEmbedderPolicy: false,
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          frameAncestors: [
+            "'self'",
+            'https://aistudio.google.com',
+            'https://*.google.com',
+            'http://localhost:*',
+          ],
+          scriptSrc: [
+            "'self'",
+            "'unsafe-inline'",
+            "'unsafe-eval'",
+            'https://apis.google.com',
+            'https://www.gstatic.com',
+            'https://www.google.com',
+            'https://recaptcha.net',
+            'https://*.recaptcha.net',
+            'https://cdn.ui.porsche.com',
+          ],
+          scriptSrcAttr: ["'unsafe-inline'"],
+          styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://cdn.ui.porsche.com'],
+          fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:', 'https://cdn.ui.porsche.com'],
+          imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+          connectSrc: [
+            "'self'",
+            'https://*.google.com',
+            'https://*.googleapis.com',
+            'https://*.firebaseio.com',
+            'https://*.identitytoolkit.googleapis.com',
+            'https://securetoken.googleapis.com',
+            'https://*.solana.com',
+            'https://*.helius-rpc.com',
+            'https://*.helius.xyz',
+            'https://*.r2.cloudflarestorage.com',
+            'https://*.cloudflare.com',
+            'http://localhost:*',
+            'ws://localhost:*',
+            'wss://localhost:*',
+            'wss://*.solana.com',
+            'wss://*.helius-rpc.com',
+          ],
+          objectSrc: ["'none'"],
+          upgradeInsecureRequests: isProd ? [] : null,
+        },
+      },
+    })
+  );
+
+  // Targeted 4 MB limit specifically for E2EE base64 encrypted image uploads
+  app.use('/api/upload', express.json({ limit: '4mb' }));
+  // Global 64 KB limit for all other API endpoints
+  app.use(express.json({ limit: '64kb' }));
+
   app.use('/api', createApiRouter());
   app.get('/ipfs/:cid', (req, res) => {
     void handleIpfsGatewayGet(req, res);
@@ -1802,6 +2161,16 @@ async function startServer() {
     app.use(vite.middlewares);
   }
 
+  // Safe production error boundary: no stack traces or path leaks
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const status =
+      err && typeof err === 'object' && 'status' in err && typeof (err as { status: unknown }).status === 'number'
+        ? (err as { status: number }).status
+        : 500;
+    const message = err instanceof Error ? err.message : 'Internal Server Error';
+    res.status(status).json({ ok: false, error: message });
+  });
+
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`[Mint Market Server] Running on http://0.0.0.0:${PORT} (${isProd ? 'production' : 'dev'})`);
   });
@@ -1810,3 +2179,4 @@ async function startServer() {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   void startServer();
 }
+

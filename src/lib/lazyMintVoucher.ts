@@ -41,7 +41,7 @@ export const MetadataFileSchema = z.object({
 export const MetadataCreatorSchema = z.object({
   address: z
     .string()
-    .refine(isValidSolanaAddress, 'Beneficiary creator address must be valid on-curve Solana pubkey'),
+    .refine(isValidSolanaAddress, 'Beneficiary creator address must be a valid Solana address'),
   share: z.literal(100),
 });
 
@@ -55,7 +55,7 @@ export const OriginProvenanceSchema = z.object({
   sha256: z.string().max(128).optional(),
   storage_state: z.enum(['active_r2', 'purged_sold', 'purged_cancelled']).optional(),
   tx_signature: z.string().max(128).optional(),
-  asset_address: z.string().max(64).optional(),
+  asset_address: z.string().max(128).optional(),
   permanent_image_uri: z.string().url().optional(),
 });
 
