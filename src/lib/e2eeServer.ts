@@ -54,7 +54,13 @@ const serverKeyCache = new Map<
   }
 >();
 
-const devEphemeralFallbackSeed = randomBytes(32);
+let cachedEphemeralFallbackSeed: Uint8Array | null = null;
+function getDevEphemeralFallbackSeed(): Uint8Array {
+  if (!cachedEphemeralFallbackSeed) {
+    cachedEphemeralFallbackSeed = randomBytes(32);
+  }
+  return cachedEphemeralFallbackSeed;
+}
 
 export function resolveServerMasterSecret(env: {
   E2EE_MASTER_SECRET?: string;
@@ -68,7 +74,7 @@ export function resolveServerMasterSecret(env: {
   if (env.NODE_ENV === 'production') {
     return null;
   }
-  return bytesToBase64(devEphemeralFallbackSeed);
+  return bytesToBase64(getDevEphemeralFallbackSeed());
 }
 
 function toBase64Url(buf: Uint8Array): string {
