@@ -5,11 +5,14 @@ import {
   AlertCircle,
   Check,
   Eye,
+  Plus,
   ShoppingBag,
   SlidersHorizontal,
-  Wallet,
+  User as UserIcon,
+  X,
 } from 'lucide-react';
 import { NFT_TYPES, getNftTypeMeta } from '../lib/nftTypes';
+import { getCreatorPath, getMarketListingPath } from '../lib/routes';
 import { MIN_LISTING_PRICE_SOL } from '../lib/solanaConfig';
 import type {
   AtomicEventEntry,
@@ -19,6 +22,7 @@ import type {
 import {
   filterAndSortListings,
   formatSol,
+  getEditionDisplayPriceSol,
   resolveEditionActionState,
   type DateRangeFilter,
   type SortOption,
@@ -31,10 +35,12 @@ interface MintMarketViewProps {
   editions: readonly MarketplaceEdition[];
   ownedIds: ReadonlySet<string>;
   initialCategory?: NftType | null;
+  initialCreatorSlug?: string | null;
   onConsumeInitialCategory?: () => void;
   onInspectEdition: (edition: MarketplaceEdition) => void;
   onRequestAtomicBuy: (edition: MarketplaceEdition) => void;
   onAtomicEvent: (event: AtomicEventEntry) => void;
+  onNavigateUrl?: (url: string) => void;
 }
 
 const DATE_RANGE_OPTIONS: Array<{ key: DateRangeFilter; label: string }> = [
@@ -54,10 +60,12 @@ export function MintMarketView({
   editions,
   ownedIds,
   initialCategory = null,
+  initialCreatorSlug = null,
   onConsumeInitialCategory,
   onInspectEdition,
   onRequestAtomicBuy,
   onAtomicEvent: _onAtomicEvent,
+  onNavigateUrl,
 }: MintMarketViewProps) {
   const { connected, publicKey } = useWallet();
   const { solBalance } = useSolanaSession();
@@ -65,6 +73,9 @@ export function MintMarketView({
   const [query, setQuery] = useState('');
   const [selectedTypes, setSelectedTypes] = useState<NftType[]>(() =>
     initialCategory ? [initialCategory] : []
+  );
+  const [creatorSlugFilter, setCreatorSlugFilter] = useState<string | null>(
+    initialCreatorSlug ?? null
   );
   const [dateRange, setDateRange] = useState<DateRangeFilter>('all');
   const [minPriceSol, setMinPriceSol] = useState<number>(MIN_LISTING_PRICE_SOL);
@@ -83,8 +94,15 @@ export function MintMarketView({
     onConsumeInitialCategory?.();
   }, [initialCategory, onConsumeInitialCategory]);
 
+  useEffect(() => {
+    setCreatorSlugFilter(initialCreatorSlug ?? null);
+  }, [initialCreatorSlug]);
+
   const catalogMaxPrice = useMemo(() => {
-    const peak = editions.reduce((acc, item) => Math.max(acc, item.priceSol), 10);
+    const peak = editions.reduce(
+      (acc, item) => Math.max(acc, getEditionDisplayPriceSol(item)),
+      10
+    );
     return Math.max(10, Math.ceil(peak));
   }, [editions]);
 
@@ -99,6 +117,7 @@ export function MintMarketView({
         statusFilter,
         verifiedOnly,
         sortBy,
+        creatorSlug: creatorSlugFilter,
       }),
     [
       editions,
@@ -111,6 +130,7 @@ export function MintMarketView({
       statusFilter,
       verifiedOnly,
       sortBy,
+      creatorSlugFilter,
     ]
   );
 
@@ -142,6 +162,7 @@ export function MintMarketView({
   const resetFilters = () => {
     setQuery('');
     setSelectedTypes([]);
+    setCreatorSlugFilter(null);
     setDateRange('all');
     setMinPriceSol(MIN_LISTING_PRICE_SOL);
     setMaxPriceCapSol(catalogMaxPrice);
@@ -149,6 +170,16 @@ export function MintMarketView({
     setStatusFilter('all');
     setVerifiedOnly(false);
     setSortBy('finest');
+    if (creatorSlugFilter && onNavigateUrl) {
+      onNavigateUrl('/market');
+    }
+  };
+
+  const handleLinkClick = (e: React.MouseEvent<HTMLAnchorElement>, url: string) => {
+    if (!onNavigateUrl) return;
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    onNavigateUrl(url);
   };
 
   return (
@@ -202,6 +233,35 @@ export function MintMarketView({
             </button>
           </div>
         </div>
+
+        {creatorSlugFilter && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#1F1916]/10 font-heading text-xs">
+            <div className="flex items-center gap-2 text-[#1F1916]">
+              <UserIcon size={13} className="text-[#D81B80]" />
+              <span>
+                Showing works by creator <strong>@{creatorSlugFilter}</strong>
+              </span>
+              <a
+                href={getCreatorPath(creatorSlugFilter)}
+                onClick={(e) => handleLinkClick(e, getCreatorPath(creatorSlugFilter))}
+                className="text-[#D81B80] font-semibold hover:underline"
+              >
+                Open Public Showcase
+              </a>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setCreatorSlugFilter(null);
+                onNavigateUrl?.('/market');
+              }}
+              className="inline-flex items-center gap-1 text-[#4B4039] hover:text-[#D81B80] cursor-pointer"
+            >
+              <X size={12} />
+              <span>Clear Creator</span>
+            </button>
+          </div>
+        )}
 
         {filtersExpanded && (
           <div className="pt-4 border-t border-[#1F1916]/10 space-y-4">
@@ -362,15 +422,33 @@ export function MintMarketView({
       {filteredEditions.length === 0 ? (
         <div className="mm-glass-card rounded-2xl p-12 text-center space-y-3">
           <h2 className="font-heading text-lg font-bold text-[#1F1916]">
-            No matching artworks found
+            {editions.length === 0
+              ? 'No live artworks listed right now'
+              : 'No matching artworks found'}
           </h2>
-          <button
-            type="button"
-            onClick={resetFilters}
-            className="mt-2 px-5 py-2.5 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs font-semibold cursor-pointer"
-          >
-            Reset Filters
-          </button>
+          <p className="font-body text-xs sm:text-sm text-[#4B4039] max-w-md mx-auto">
+            {editions.length === 0
+              ? 'Publish a verified 1-of-1 artwork in Mint Machine with zero upfront fees to open the live gallery.'
+              : 'Try adjusting your category, creator, or price filters.'}
+          </p>
+          {editions.length === 0 ? (
+            <a
+              href="/mint"
+              onClick={(e) => handleLinkClick(e, '/mint')}
+              className="mt-2 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs font-semibold shadow-sm hover:brightness-105"
+            >
+              <Plus size={14} />
+              <span>Publish First 1-of-1 Artwork</span>
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="mt-2 px-5 py-2.5 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs font-semibold cursor-pointer"
+            >
+              Reset Filters
+            </button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,16.25rem),1fr))] gap-[clamp(1rem,1.8vw,1.35rem)] items-stretch">
@@ -381,7 +459,10 @@ export function MintMarketView({
               walletAddress: publicKey?.toBase58() ?? null,
               solBalance,
             });
+            const formattedPrice = formatSol(actionState.finalPriceSol, 4);
             const typeMeta = getNftTypeMeta(edition.nftType);
+            const listingPath = getMarketListingPath(edition);
+            const creatorHref = edition.creatorSlug ? getCreatorPath(edition.creatorSlug) : null;
 
             const statusColorClass =
               actionState.kind === 'owned'
@@ -394,7 +475,11 @@ export function MintMarketView({
 
             const handleCardAction = () => {
               if (!actionState.canCollect) {
-                onInspectEdition(edition);
+                if (onNavigateUrl) {
+                  onNavigateUrl(listingPath);
+                } else {
+                  onInspectEdition(edition);
+                }
                 return;
               }
               onRequestAtomicBuy(edition);
@@ -414,17 +499,28 @@ export function MintMarketView({
                     <span className="font-bold text-[#6C5E54] tabular-nums">
                       {edition.code}
                     </span>
-                    <span className={`font-semibold ${statusColorClass}`}>
-                      {actionState.statusLabel}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className={`font-semibold ${statusColorClass}`}>
+                        {actionState.statusLabel}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onInspectEdition(edition)}
+                        aria-label={`Quick inspect ${edition.title}`}
+                        title="Quick Look (Space)"
+                        className="p-1 rounded-md text-[#6C5E54] hover:text-[#D81B80] hover:bg-[#98E2C6]/30 cursor-pointer"
+                      >
+                        <Eye size={12} />
+                      </button>
+                    </div>
                   </div>
 
-                  {/* Uniform Stage with Snug Native-Ratio Inner Artwork Frame */}
-                  <button
-                    type="button"
-                    onClick={() => onInspectEdition(edition)}
-                    aria-label={`Inspect ${edition.title}`}
-                    className="w-full p-0 m-0 border-0 bg-transparent cursor-pointer block group focus-visible:outline-2 focus-visible:outline-[#D81B80] rounded-xl"
+                  {/* Crawlable Link to Dedicated Artwork Page (/market/:slug) */}
+                  <a
+                    href={listingPath}
+                    onClick={(e) => handleLinkClick(e, listingPath)}
+                    aria-label={`View ${edition.title}`}
+                    className="block group focus-visible:outline-2 focus-visible:outline-[#D81B80] rounded-xl"
                   >
                     <NativeArtworkFrame
                       src={edition.imageUrl}
@@ -437,12 +533,18 @@ export function MintMarketView({
                       fallbackTitle={edition.title}
                       frameClassName="group-hover:border-[#D81B80]/55 group-hover:shadow-md"
                     />
-                  </button>
+                  </a>
 
-                  {/* Artwork Title & Creator with breathing space */}
-                  <div className="space-y-1.5 pt-1.5">
+                  {/* Artwork Title & Creator */}
+                  <div className="space-y-1.5 pt-1">
                     <h2 className="font-heading text-sm font-bold text-[#1F1916] leading-snug line-clamp-1">
-                      {edition.title}
+                      <a
+                        href={listingPath}
+                        onClick={(e) => handleLinkClick(e, listingPath)}
+                        className="hover:text-[#D81B80] transition-colors"
+                      >
+                        {edition.title}
+                      </a>
                     </h2>
                     <div className="flex items-center gap-1.5 min-w-0">
                       <span
@@ -461,19 +563,29 @@ export function MintMarketView({
                       <span aria-hidden="true" className="text-[#6C5E54] text-xs">
                         &middot;
                       </span>
-                      <span className="font-body text-xs text-[#4B4039] truncate">
-                        {edition.craftedBy}
-                      </span>
+                      {creatorHref ? (
+                        <a
+                          href={creatorHref}
+                          onClick={(e) => handleLinkClick(e, creatorHref)}
+                          className="font-body text-xs text-[#D81B80] font-medium truncate hover:underline"
+                        >
+                          {edition.craftedBy}
+                        </a>
+                      ) : (
+                        <span className="font-body text-xs text-[#4B4039] truncate">
+                          {edition.craftedBy}
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
 
-                {/* Footer Row: Price, Publish Date & Single CTA */}
+                {/* Footer Row: All-Inclusive Price, Date & Buy Now CTA */}
                 <div className="flex items-end justify-between gap-3 pt-2.5 border-t border-[#1F1916]/10">
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex items-center gap-1.5">
                       <span className="font-heading text-sm font-bold text-[#1F1916] tabular-nums">
-                        {formatSol(edition.priceSol, 2)}
+                        {formattedPrice}
                       </span>
                       {actionState.isLowBalance && actionState.helperMessage && (
                         <span
@@ -496,9 +608,7 @@ export function MintMarketView({
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-heading text-[11px] font-semibold cursor-pointer transition-colors shrink-0 ${
                       !actionState.canCollect
                         ? 'bg-[#E8D8C3]/75 text-[#1F1916] border border-[#FFF8EE]/70 hover:bg-[#98E2C6]/45'
-                        : actionState.kind === 'connect_to_collect'
-                          ? 'bg-[#1F1916] text-[#FFF9FB] hover:brightness-110 shadow-xs'
-                          : 'bg-[#D81B80] text-[#FFF9FB] hover:brightness-105 shadow-xs'
+                        : 'bg-[#D81B80] text-[#FFF9FB] hover:brightness-105 shadow-xs'
                     }`}
                   >
                     {actionState.kind === 'owned' ? (
@@ -510,20 +620,12 @@ export function MintMarketView({
                       <span>Sold</span>
                     ) : actionState.kind === 'creator' ? (
                       <span>Your Listing</span>
-                    ) : actionState.kind === 'exhibition' ? (
-                      <>
-                        <Eye size={12} />
-                        <span>Inspect</span>
-                      </>
-                    ) : actionState.kind === 'connect_to_collect' ? (
-                      <>
-                        <Wallet size={12} />
-                        <span>Connect &amp; Collect</span>
-                      </>
+                    ) : actionState.kind === 'unavailable' ? (
+                      <span>Unavailable</span>
                     ) : (
                       <>
                         <ShoppingBag size={12} />
-                        <span>Collect</span>
+                        <span>Buy Now</span>
                       </>
                     )}
                   </button>

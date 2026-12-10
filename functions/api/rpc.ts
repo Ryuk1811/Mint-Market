@@ -38,7 +38,7 @@ function resolveUpstreamRpc(env: Env): { url: string; provider: string } {
   if (customUrl) {
     const lower = customUrl.toLowerCase();
     if (lower.includes('devnet') || lower.includes('testnet')) {
-      throw new Error('Non-mainnet RPC URL rejected by server proxy.');
+      throw new Error('Unsupported Solana network address.');
     }
     return {
       url: customUrl,
@@ -53,16 +53,16 @@ function resolveUpstreamRpc(env: Env): { url: string; provider: string } {
 function validateJsonRpcPayload(payload: unknown): string | null {
   const items = Array.isArray(payload) ? payload : [payload];
   if (items.length === 0 || items.length > 10) {
-    return 'Batch size must be between 1 and 10 RPC calls.';
+    return 'Too many network requests in a single batch (1-10 allowed).';
   }
 
   for (const item of items) {
     if (!item || typeof item !== 'object') {
-      return 'Invalid JSON-RPC request item.';
+      return 'Invalid network request.';
     }
     const method = (item as Record<string, unknown>).method;
     if (typeof method !== 'string' || !ALLOWED_SOLANA_RPC_METHODS.has(method)) {
-      return `RPC method "${String(method)}" is not permitted.`;
+      return 'Requested Solana network action is not supported.';
     }
   }
   return null;
@@ -89,7 +89,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const rawText = await request.text();
   if (new TextEncoder().encode(rawText).byteLength > 64 * 1024) {
     return Response.json(
-      { jsonrpc: '2.0', error: { code: -32700, message: 'RPC payload exceeds 64 KB cap' }, id: null },
+      { jsonrpc: '2.0', error: { code: -32700, message: 'Request size exceeds limit.' }, id: null },
       { status: 413, headers: { 'Cache-Control': 'no-store', ...guard.corsHeaders } }
     );
   }
@@ -99,7 +99,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     payload = JSON.parse(rawText);
   } catch {
     return Response.json(
-      { jsonrpc: '2.0', error: { code: -32700, message: 'Invalid JSON body' }, id: null },
+      { jsonrpc: '2.0', error: { code: -32700, message: 'Invalid request format.' }, id: null },
       { status: 400, headers: { 'Cache-Control': 'no-store', ...guard.corsHeaders } }
     );
   }
@@ -121,7 +121,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         jsonrpc: '2.0',
         error: {
           code: -32000,
-          message: err instanceof Error ? err.message : 'Invalid upstream RPC config',
+          message: 'Solana network connection is temporarily unavailable.',
         },
         id: null,
       },

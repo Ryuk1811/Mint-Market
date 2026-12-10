@@ -288,7 +288,7 @@ export async function prepareMintOnServer(input: {
       const ch = await fetchServerSecurityChallenge('prepare-mint');
       if (ch) {
         challengeToken = ch.challengeToken;
-        authMessage = `Mint Market security challenge authorization\nPurpose: prepare-mint\nNonce: ${ch.nonce}\nPubkey: ${input.buyerOrCreatorPubkey}\nTimestamp: ${Date.now()}`;
+        authMessage = `Mint Market verification\nPurpose: prepare-mint\nNonce: ${ch.nonce}\nPubkey: ${input.buyerOrCreatorPubkey}\nTimestamp: ${Date.now()}`;
         const sig = await input.wallet.signMessage(new TextEncoder().encode(authMessage));
         authSignatureBase58 = bs58.encode(sig);
       }
@@ -359,7 +359,7 @@ export async function cosignAtomicTxOnServer(input: {
       const ch = await fetchServerSecurityChallenge('cosign');
       if (ch) {
         challengeToken = ch.challengeToken;
-        authMessage = `Mint Market security challenge authorization\nPurpose: cosign\nNonce: ${ch.nonce}\nPubkey: ${input.buyerOrCreatorPubkey}\nTimestamp: ${Date.now()}`;
+        authMessage = `Mint Market verification\nPurpose: cosign\nNonce: ${ch.nonce}\nPubkey: ${input.buyerOrCreatorPubkey}\nTimestamp: ${Date.now()}`;
         const sig = await input.wallet.signMessage(new TextEncoder().encode(authMessage));
         authSignatureBase58 = bs58.encode(sig);
       }
@@ -435,9 +435,9 @@ export interface SignLazyListingInput {
 }
 
 /**
- * Optional legacy wallet-signed Ed25519 listing helper (kept for compatibility).
- * Note: Mint Machine Mode 1 ("MintMarket Listing") now uses Auth-only server voucher signing
- * via `publishAuthOnlyListingToBackend` with ZERO Solana wallet requirement.
+ * Optional wallet-signed listing helper.
+ * Mint Market listings use server-signed verification via `publishAuthOnlyListingToBackend`
+ * with zero Solana wallet connection required.
  */
 export async function signLazyListingVoucher(input: SignLazyListingInput): Promise<{
   voucher: LazyMintVoucher;
@@ -524,15 +524,15 @@ export async function signLazyListingVoucher(input: SignLazyListingInput): Promi
 }
 
 /**
- * Single Atomic Mint Market Transaction (8.1% Flat Fee + Buyer Pays Network/Helius/Core/Marker Overhead):
- *   1. ComputeBudgetProgram.setComputeUnitLimit
- *   2. ComputeBudgetProgram.setComputeUnitPrice (Helius priority fee)
- *   3. Ed25519SigVerify verifying voucher (Creator or Platform Cosigner)
- *   4. SystemProgram.transfer Buyer -> Beneficiary (91.9%)
- *   5. SystemProgram.transfer Buyer -> Platform Treasury 98iB...qWa (8.1%)
- *   6. SystemProgram.createAccount Native Co-Signed Marker(s) (0 bytes, Memo-owned)
- *   7. Unfrozen Metaplex Core `create` (ImmutableMetadata + Attributes, 0% royalty, mintmarket.org IPFS CIDv1 URI)
- *   8. SPL Memo provenance pointer
+ * Single Mint Market Transaction (8.1% Platform Fee + Buyer Pays Network & Minting Fees):
+ *   1. Compute budget setup
+ *   2. Priority fee setup
+ *   3. Listing verification check
+ *   4. SOL transfer to creator (91.9%)
+ *   5. SOL transfer to platform treasury 98iB...qWa (8.1%)
+ *   6. Unique artwork & listing registration accounts
+ *   7. Unfrozen 1-of-1 collectible creation (0% royalty)
+ *   8. On-chain provenance record
  */
 export async function buildAtomicBuyAndMintTransaction(
   params: AtomicBuyAndMintParams & {
@@ -787,11 +787,11 @@ export async function buildAtomicBuyAndMintTransaction(
 }
 
 /**
- * Executes the complete Atomic Buy & Mint transaction lifecycle:
- * 1. Prepares compressed R2 CIDv1 URI + checks Marker locks
- * 2. Simulates + builds single atomic tx (8.1% Treasury + 91.9% Beneficiary + Markers + Unfrozen Core NFT)
- * 3. Server audits compiled instructions & attaches Native Marker co-signatures
- * 4. Prompts buyer wallet ONCE and tracks Mainnet-Beta confirmation
+ * Executes the complete single-approval Buy & Mint flow:
+ * 1. Prepares permanent artwork record and checks duplicate locks
+ * 2. Builds single transaction (8.1% Treasury + 91.9% Creator + Uniqueness locks + Unfrozen 1-of-1)
+ * 3. Server verifies instructions and co-signs
+ * 4. Prompts buyer wallet once and confirms on Solana
  */
 export async function executeAtomicBuyAndMint(
   params: AtomicBuyAndMintParams & {

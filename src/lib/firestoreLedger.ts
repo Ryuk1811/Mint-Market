@@ -6,6 +6,7 @@
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   limit,
   orderBy,
@@ -14,13 +15,27 @@ import {
   serverTimestamp,
   setDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { auth, db } from './firebaseClient';
 import { encryptVaultJson } from './e2eeCrypto';
 import { fetchServerSecurityChallenge, secureApiJson } from './secureApiClient';
-import type { AtomicEventEntry, MarketplaceEdition } from '../types/marketplace';
+import {
+  extractListingIdPrefixFromSlug,
+  getListingSlug,
+  matchesListingSlug,
+  validateCreatorSlug,
+} from './slugs';
+import type {
+  AtomicEventEntry,
+  CreatorProfile,
+  MarketplaceEdition,
+} from '../types/marketplace';
 
 const LISTINGS_COLLECTION = 'lazy_listings';
+const SELF_MINTS_COLLECTION = 'self_mints';
+const CREATOR_PROFILES_COLLECTION = 'creator_profiles';
+const CREATOR_SLUGS_COLLECTION = 'creator_slugs';
 const EVENTS_COLLECTION = 'atomic_events';
 const USERS_COLLECTION = 'users';
 
@@ -125,11 +140,9 @@ export interface PublishAuthOnlyListingResult {
 }
 
 /**
- * Mint Machine Mode 1 ("MintMarket Listing"):
- * Strictly Firebase-Auth-only (ZERO Solana wallet connection required, 0 SOL creator gas).
- * Calls POST /api/listings (`mode: 'auth-listing'`) so the server seals the canonical
- * Ed25519 Voucher via `MARKETPLACE_COSIGNER_SECRET`, runs SHA-256 & on-chain Marker checks,
- * stores compressed metadata in Cloudflare R2, and mirrors ownership to Firestore.
+ * Mint Market Listing:
+ * Account sign-in only (no Solana wallet required, 0 SOL creator fee).
+ * Saves verified listing record, checks duplicate artwork hashes, and stores metadata.
  */
 export async function publishAuthOnlyListingToBackend(
   edition: MarketplaceEdition
@@ -185,8 +198,17 @@ export async function publishAuthOnlyListingToBackend(
     throw new Error(payload.error || 'Could not publish this listing.');
   }
 
+  const listingSlug = getListingSlug(edition);
+  let activeCreatorSlug = edition.creatorSlug;
+  if (!activeCreatorSlug) {
+    const profile = await fetchCreatorProfileByUid(user.uid).catch(() => null);
+    if (profile?.slug) activeCreatorSlug = profile.slug;
+  }
+
   const sealedEdition: MarketplaceEdition = {
     ...edition,
+    slug: listingSlug,
+    creatorSlug: activeCreatorSlug,
     creatorUid: user.uid,
     creatorPubkey: payload.creatorPubkey ?? payload.voucher.creator,
     voucher: payload.voucher,
@@ -206,6 +228,7 @@ export async function publishAuthOnlyListingToBackend(
         ...sealedEdition,
         creatorUid: user.uid,
         status: 'listed',
+        updatedAtIso: new Date().toISOString(),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       })
@@ -223,7 +246,7 @@ export async function persistLazyListing(
   const idToken = await getFirebaseIdToken();
   let nextEdition = { ...edition };
 
-  // 1. Sync to Express / Cloudflare Pages /api/listings (stores compressed metadata to R2)
+  // 1. Sync listing record to backend storage
   if (edition.voucher && edition.metadataPayload && edition.creatorSignatureBase58) {
     const resp = await secureApiJson<{
       ok?: boolean;
@@ -270,6 +293,11 @@ export async function persistLazyListing(
   if (!user) return nextEdition;
 
   nextEdition.creatorUid = user.uid;
+  nextEdition.slug = nextEdition.slug || getListingSlug(nextEdition);
+  if (!nextEdition.creatorSlug) {
+    const profile = await fetchCreatorProfileByUid(user.uid).catch(() => null);
+    if (profile?.slug) nextEdition.creatorSlug = profile.slug;
+  }
 
   try {
     await setDoc(
@@ -277,6 +305,7 @@ export async function persistLazyListing(
       stripUndefinedFields({
         ...nextEdition,
         creatorUid: user.uid,
+        updatedAtIso: new Date().toISOString(),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       })
@@ -392,7 +421,7 @@ export async function commitListingSettlement(
   let permanentImageUri: string | undefined = payload.permanentImageUri;
   let verifiedGone = false;
 
-  // 1. Verify Mainnet finality + execute complete R2 object purge via /api/listings PATCH
+  // 1. Verify Solana settlement and clean up temporary listing files
   try {
     const resp = await secureApiJson<{
       purgedAtIso?: string;
@@ -645,12 +674,15 @@ export async function fetchPersistedListingsAndEvents(): Promise<{
 
   try {
     const listingsSnap = await getDocs(
-      query(collection(db, LISTINGS_COLLECTION), orderBy('createdAt', 'desc'), limit(40))
+      query(collection(db, LISTINGS_COLLECTION), orderBy('createdAt', 'desc'), limit(60))
     );
     listingsSnap.forEach((docSnap) => {
       const d = docSnap.data() as MarketplaceEdition;
       if (d?.id && d?.title && typeof d.priceSol === 'number') {
-        listings.push(d);
+        listings.push({
+          ...d,
+          slug: d.slug || getListingSlug(d),
+        });
       }
     });
   } catch {
@@ -672,4 +704,304 @@ export async function fetchPersistedListingsAndEvents(): Promise<{
   }
 
   return { listings, events };
+}
+
+export async function fetchListingBySlug(slug: string): Promise<MarketplaceEdition | null> {
+  const clean = slug.trim().toLowerCase();
+  if (!clean) return null;
+
+  try {
+    const slugSnap = await getDocs(
+      query(collection(db, LISTINGS_COLLECTION), where('slug', '==', clean), limit(1))
+    );
+    if (!slugSnap.empty) {
+      const d = slugSnap.docs[0].data() as MarketplaceEdition;
+      return { ...d, slug: d.slug || getListingSlug(d) };
+    }
+
+    const prefix = extractListingIdPrefixFromSlug(clean);
+    if (prefix && prefix.length === 36) {
+      const idSnap = await getDoc(doc(db, LISTINGS_COLLECTION, prefix));
+      if (idSnap.exists()) {
+        const d = idSnap.data() as MarketplaceEdition;
+        return { ...d, slug: d.slug || getListingSlug(d) };
+      }
+    }
+
+    const recentSnap = await getDocs(
+      query(collection(db, LISTINGS_COLLECTION), orderBy('createdAt', 'desc'), limit(60))
+    );
+    for (const docSnap of recentSnap.docs) {
+      const d = docSnap.data() as MarketplaceEdition;
+      if (d?.id && d?.title && matchesListingSlug(d, clean)) {
+        return { ...d, slug: d.slug || getListingSlug(d) };
+      }
+    }
+  } catch {
+    // Fallback gracefully
+  }
+
+  return null;
+}
+
+export async function persistCreatorSelfMint(
+  edition: MarketplaceEdition
+): Promise<MarketplaceEdition> {
+  const user = auth.currentUser;
+  if (!user) return edition;
+
+  let creatorSlug = edition.creatorSlug;
+  if (!creatorSlug) {
+    const profile = await fetchCreatorProfileByUid(user.uid).catch(() => null);
+    if (profile?.slug) creatorSlug = profile.slug;
+  }
+
+  const record: MarketplaceEdition = {
+    ...edition,
+    creatorUid: user.uid,
+    slug: edition.slug || getListingSlug(edition),
+    creatorSlug,
+    updatedAtIso: new Date().toISOString(),
+  };
+
+  try {
+    await setDoc(
+      doc(db, SELF_MINTS_COLLECTION, record.id),
+      stripUndefinedFields({
+        ...record,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  } catch (err) {
+    console.warn('Firestore self-mint showcase mirror skipped:', err);
+  }
+
+  return record;
+}
+
+export async function fetchCreatorSelfMints(uid: string): Promise<MarketplaceEdition[]> {
+  const results: MarketplaceEdition[] = [];
+  try {
+    const snap = await getDocs(
+      query(collection(db, SELF_MINTS_COLLECTION), where('creatorUid', '==', uid), limit(50))
+    );
+    snap.forEach((docSnap) => {
+      const d = docSnap.data() as MarketplaceEdition;
+      if (d?.id && d?.title) {
+        results.push({ ...d, slug: d.slug || getListingSlug(d) });
+      }
+    });
+    results.sort((a, b) => Date.parse(b.publishedAtIso) - Date.parse(a.publishedAtIso));
+  } catch {
+    // Ignore when unconfigured
+  }
+  return results;
+}
+
+export async function fetchCreatorProfileByUid(uid: string): Promise<CreatorProfile | null> {
+  try {
+    const snap = await getDoc(doc(db, CREATOR_PROFILES_COLLECTION, uid));
+    if (!snap.exists()) return null;
+    return snap.data() as CreatorProfile;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchCreatorProfileBySlug(slug: string): Promise<CreatorProfile | null> {
+  const check = validateCreatorSlug(slug);
+  if (!check.valid) return null;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, CREATOR_PROFILES_COLLECTION),
+        where('slug', '==', check.normalized),
+        where('isPublic', '==', true),
+        limit(1)
+      )
+    );
+    if (snap.empty) return null;
+    return snap.docs[0].data() as CreatorProfile;
+  } catch {
+    return null;
+  }
+}
+
+export async function checkCreatorSlugAvailability(
+  slug: string,
+  currentUid?: string
+): Promise<{ available: boolean; normalized: string; reason?: string }> {
+  const validation = validateCreatorSlug(slug);
+  if (!validation.valid) {
+    return { available: false, normalized: validation.normalized, reason: validation.reason };
+  }
+  try {
+    const slugDoc = await getDoc(doc(db, CREATOR_SLUGS_COLLECTION, validation.normalized));
+    if (!slugDoc.exists()) {
+      return { available: true, normalized: validation.normalized };
+    }
+    const ownerUid = String((slugDoc.data() as Record<string, unknown>)?.uid ?? '');
+    if (currentUid && ownerUid === currentUid) {
+      return { available: true, normalized: validation.normalized };
+    }
+    return {
+      available: false,
+      normalized: validation.normalized,
+      reason: `"/creator/${validation.normalized}" is already claimed by another creator.`,
+    };
+  } catch {
+    return {
+      available: false,
+      normalized: validation.normalized,
+      reason: 'Unable to check handle availability right now.',
+    };
+  }
+}
+
+export async function saveCreatorProfileWithSlug(input: {
+  slug: string;
+  displayName: string;
+  bio: string;
+  walletAddress?: string;
+  websiteUrl?: string;
+  twitterHandle?: string;
+  isPublic: boolean;
+}): Promise<CreatorProfile> {
+  const user = auth.currentUser;
+  const idToken = await getFirebaseIdToken();
+  if (!user || !idToken) {
+    throw new Error('Sign in before configuring your public portfolio link.');
+  }
+
+  const slugCheck = validateCreatorSlug(input.slug);
+  if (!slugCheck.valid) {
+    throw new Error(slugCheck.reason ?? 'Invalid public portfolio handle.');
+  }
+
+  const cleanName = input.displayName.trim().slice(0, 64);
+  if (!cleanName) {
+    throw new Error('Enter a display name for your public portfolio.');
+  }
+
+  const cleanBio = input.bio.trim().slice(0, 320);
+  const cleanWebsite = input.websiteUrl?.trim().slice(0, 200) ?? '';
+  if (cleanWebsite && !/^https?:\/\//i.test(cleanWebsite)) {
+    throw new Error('Website URL must start with https:// or http://');
+  }
+  const cleanTwitter = input.twitterHandle?.trim().replace(/^@+/, '').slice(0, 32) ?? '';
+  const cleanWallet = input.walletAddress?.trim().slice(0, 44) ?? '';
+  const nowIso = new Date().toISOString();
+
+  const savedProfile = await runTransaction(db, async (tx) => {
+    const profileRef = doc(db, CREATOR_PROFILES_COLLECTION, user.uid);
+    const profileSnap = await tx.get(profileRef);
+    const existing = profileSnap.exists() ? (profileSnap.data() as CreatorProfile) : null;
+    const oldSlug = existing?.slug?.toLowerCase();
+    const newSlug = slugCheck.normalized;
+
+    const newSlugRef = doc(db, CREATOR_SLUGS_COLLECTION, newSlug);
+    const newSlugSnap = await tx.get(newSlugRef);
+    if (newSlugSnap.exists()) {
+      const claimedUid = String((newSlugSnap.data() as Record<string, unknown>)?.uid ?? '');
+      if (claimedUid !== user.uid) {
+        throw new Error(`"/creator/${newSlug}" is already taken. Choose another handle.`);
+      }
+    }
+
+    if (oldSlug && oldSlug !== newSlug) {
+      const oldSlugRef = doc(db, CREATOR_SLUGS_COLLECTION, oldSlug);
+      tx.delete(oldSlugRef);
+    }
+
+    if (!newSlugSnap.exists()) {
+      tx.set(newSlugRef, {
+        slug: newSlug,
+        uid: user.uid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    const nextProfile: CreatorProfile = {
+      uid: user.uid,
+      slug: newSlug,
+      displayName: cleanName,
+      bio: cleanBio,
+      ...(cleanWallet ? { walletAddress: cleanWallet } : {}),
+      ...(cleanWebsite ? { websiteUrl: cleanWebsite } : {}),
+      ...(cleanTwitter ? { twitterHandle: cleanTwitter } : {}),
+      isPublic: input.isPublic,
+      createdAtIso: existing?.createdAtIso ?? nowIso,
+      updatedAtIso: nowIso,
+    };
+
+    tx.set(profileRef, {
+      ...stripUndefinedFields(nextProfile as unknown as Record<string, unknown>),
+      updatedAt: serverTimestamp(),
+    });
+
+    return nextProfile;
+  });
+
+  // Propagate updated creatorSlug to the creator's live/past listings and self-mints
+  try {
+    const [mineListings, mineSelfMints] = await Promise.all([
+      getDocs(query(collection(db, LISTINGS_COLLECTION), where('creatorUid', '==', user.uid), limit(50))),
+      getDocs(query(collection(db, SELF_MINTS_COLLECTION), where('creatorUid', '==', user.uid), limit(50))),
+    ]);
+    const batch = writeBatch(db);
+    let writeCount = 0;
+    mineListings.forEach((docSnap) => {
+      const data = docSnap.data() as Record<string, unknown>;
+      if (data.status !== 'minted' && data.status !== 'cancelled' && data.creatorSlug !== savedProfile.slug) {
+        batch.update(docSnap.ref, { creatorSlug: savedProfile.slug });
+        writeCount += 1;
+      }
+    });
+    mineSelfMints.forEach((docSnap) => {
+      const data = docSnap.data() as Record<string, unknown>;
+      if (data.creatorSlug !== savedProfile.slug) {
+        batch.update(docSnap.ref, { creatorSlug: savedProfile.slug });
+        writeCount += 1;
+      }
+    });
+    if (writeCount > 0) {
+      await batch.commit();
+    }
+  } catch {
+    // Non-fatal propagation
+  }
+
+  // Trigger IndexNow notification via backend webhook when profile is public
+  if (savedProfile.isPublic) {
+    void secureApiJson('/api/indexnow', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${idToken}` },
+      body: {
+        paths: [`/creator/${savedProfile.slug}`, '/sitemap-creators.xml'],
+      },
+    }).catch(() => undefined);
+  }
+
+  return savedProfile;
+}
+
+export async function fetchPublicCreatorPortfolioData(slug: string): Promise<{
+  profile: CreatorProfile | null;
+  listings: MarketplaceEdition[];
+  selfMints: MarketplaceEdition[];
+}> {
+  const profile = await fetchCreatorProfileBySlug(slug);
+  if (!profile) {
+    return { profile: null, listings: [], selfMints: [] };
+  }
+  const [listings, selfMints] = await Promise.all([
+    fetchCreatorListings(profile.uid),
+    fetchCreatorSelfMints(profile.uid),
+  ]);
+  return {
+    profile,
+    listings: listings.filter((item) => item.status !== 'cancelled'),
+    selfMints,
+  };
 }

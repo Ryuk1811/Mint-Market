@@ -31,7 +31,7 @@ export const NFT_TYPES: readonly NftTypeMetadata[] = [
     id: 'Meta',
     label: 'Meta',
     indicatorHex: '#4338CA',
-    tagline: 'Conceptual, on-chain, and protocol-native pieces',
+    tagline: 'Conceptual, internet-native, and digital art pieces',
   },
   {
     id: 'Aesthetic',
@@ -44,31 +44,31 @@ export const NFT_TYPES: readonly NftTypeMetadata[] = [
     id: 'Random',
     label: 'Random',
     indicatorHex: '#B45309',
-    tagline: 'Unclassified experiments and serendipitous drops',
+    tagline: 'Eclectic experiments and one-of-a-kind creations',
   },
   {
     id: 'Generative',
     label: 'Generative',
     indicatorHex: '#0284C7',
-    tagline: 'Algorithmic code outputs and procedural systems',
+    tagline: 'Generative patterns and algorithmic artwork',
   },
   {
     id: '3D',
     label: '3D',
     indicatorHex: '#7E22CE',
-    tagline: 'Sculptural renders, CGI forms, and spatial studies',
+    tagline: 'Sculptural renders and spatial artwork',
   },
   {
     id: 'Pixel',
     label: 'Pixel',
     indicatorHex: '#15803D',
-    tagline: 'Crisp pixel-grid sprites and retro digital craft',
+    tagline: 'Crisp pixel art and classic digital craft',
   },
   {
     id: 'Collectible',
     label: 'Collectible',
     indicatorHex: '#1F1916',
-    tagline: 'Curated one-of-one vault artifacts and memorabilia',
+    tagline: 'Curated one-of-one digital keepsakes and editions',
   },
 ] as const;
 

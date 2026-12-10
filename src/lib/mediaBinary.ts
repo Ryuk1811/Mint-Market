@@ -145,14 +145,14 @@ export function extractSvgDimensions(svgText: string): BinaryDimensionResult {
 export function detectDangerousSvgPatterns(svgText: string): string | null {
   const lower = svgText.toLowerCase();
   if (!lower.includes('<svg')) {
-    return 'File is not a valid SVG document.';
+    return 'File must be a valid SVG artwork image.';
   }
   if (
     /<(script|foreignobject|iframe|object|embed|style|animate|animatetransform|animatemotion|set|use|audio|video|canvas)\b/i.test(
       svgText
     )
   ) {
-    return 'SVG contains disallowed active scripting, styling, animation, or external reference elements.';
+    return 'SVG files cannot contain scripts, animations, or embedded media.';
   }
   if (
     /\son[a-z]+\s*=/i.test(svgText) ||
@@ -162,7 +162,7 @@ export function detectDangerousSvgPatterns(svgText: string): string | null {
     /url\s*\(\s*["']?\s*https?:/i.test(svgText) ||
     /@import\b|expression\s*\(/i.test(svgText)
   ) {
-    return 'SVG contains disallowed inline event handlers, external references, or scriptable URIs.';
+    return 'SVG files cannot contain interactive scripts or external links.';
   }
   return null;
 }

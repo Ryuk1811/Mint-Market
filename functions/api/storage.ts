@@ -40,7 +40,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ env, request }) => {
     );
     if (!authRes.verified) {
       return Response.json(
-        { ok: false, error: 'Authentication required to inspect R2 bucket storage summary.' },
+        { ok: false, error: 'Please sign in to inspect storage usage.' },
         { status: 401, headers: { 'Cache-Control': 'no-store', ...guard.corsHeaders } }
       );
     }
@@ -56,19 +56,19 @@ export const onRequestGet: PagesFunction<Env> = async ({ env, request }) => {
       });
     } catch (err) {
       return Response.json(
-        { ok: false, error: err instanceof Error ? err.message : 'Unable to read Cloudflare R2 bucket.' },
+        { ok: false, error: err instanceof Error ? err.message : 'Unable to read storage summary.' },
         { status: 502, headers: { 'Cache-Control': 'no-store', ...guard.corsHeaders } }
       );
     }
   }
 
   if (!isSafeObjectKey(key)) {
-    return Response.json({ ok: false, error: 'Invalid object key.' }, { status: 400 });
+    return Response.json({ ok: false, error: 'Invalid file reference.' }, { status: 400 });
   }
 
   const obj = await getR2Object(env, key);
   if (!obj) {
-    return Response.json({ ok: false, error: 'Object purged or not found.' }, { status: 404 });
+    return Response.json({ ok: false, error: 'File removed or not found.' }, { status: 404 });
   }
 
   const acceptEncoding = request.headers.get('Accept-Encoding') || '';

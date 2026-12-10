@@ -280,7 +280,7 @@ export async function checkMarkersAvailableOnChain(
   });
 
   if (!resp.ok) {
-    throw new Error(`Helius/Mainnet Marker verification RPC error (${resp.status}).`);
+    throw new Error(`Network verification request failed (${resp.status}).`);
   }
 
   const json = (await resp.json()) as {
@@ -288,7 +288,7 @@ export async function checkMarkersAvailableOnChain(
     error?: { message?: string };
   };
   if (json.error) {
-    throw new Error(json.error.message ?? 'Solana RPC Marker check failed.');
+    throw new Error(json.error.message ?? 'Solana uniqueness check failed.');
   }
 
   const values = json.result?.value ?? [];
@@ -316,7 +316,7 @@ export async function verifyTransactionFinalityOnChain(
   });
 
   if (!resp.ok) {
-    return { confirmed: false, err: `RPC finality check HTTP ${resp.status}` };
+    return { confirmed: false, err: `Network confirmation check failed (${resp.status}).` };
   }
 
   const json = (await resp.json()) as {
@@ -330,22 +330,22 @@ export async function verifyTransactionFinalityOnChain(
   };
 
   if (json.error) {
-    return { confirmed: false, err: json.error.message ?? 'RPC finality query failed' };
+    return { confirmed: false, err: json.error.message ?? 'Transaction confirmation check failed.' };
   }
 
   const statusEntry = json.result?.value?.[0];
   if (!statusEntry) {
-    return { confirmed: false, err: 'Transaction signature not yet indexed on Solana Mainnet.' };
+    return { confirmed: false, err: 'Transaction is not yet confirmed on Solana.' };
   }
   if (statusEntry.err) {
     return {
       confirmed: false,
-      err: `On-chain transaction failed: ${JSON.stringify(statusEntry.err)}`,
+      err: 'Transaction did not succeed on Solana.',
     };
   }
   const st = statusEntry.confirmationStatus ?? '';
   if (st !== 'confirmed' && st !== 'finalized') {
-    return { confirmed: false, err: `Transaction confirmation status is ${st || 'pending'}.` };
+    return { confirmed: false, err: `Transaction status is ${st || 'pending'}.` };
   }
   return { confirmed: true };
 }
@@ -358,8 +358,7 @@ export interface SettlementOnChainAuditExpectation {
 }
 
 /**
- * Performs a full `getTransaction` inspection on Solana Mainnet-Beta so unrelated confirmed
- * transaction signatures cannot close a listing or purge R2 storage.
+ * Verifies confirmed Solana transactions before completing sale settlement.
  */
 export async function verifyTransactionSettlementOnChain(
   rpcEndpoint: string,
@@ -390,7 +389,7 @@ export async function verifyTransactionSettlementOnChain(
   });
 
   if (!resp.ok) {
-    return { confirmed: false, err: `RPC settlement audit HTTP ${resp.status}` };
+    return { confirmed: false, err: `Transaction verification failed (${resp.status}).` };
   }
 
   const json = (await resp.json()) as {
@@ -409,15 +408,15 @@ export async function verifyTransactionSettlementOnChain(
   };
 
   if (json.error) {
-    return { confirmed: false, err: json.error.message ?? 'Solana getTransaction audit failed.' };
+    return { confirmed: false, err: json.error.message ?? 'Solana transaction check failed.' };
   }
 
   const txResult = json.result;
   if (!txResult || !txResult.meta) {
-    return { confirmed: false, err: 'Confirmed transaction payload unavailable on Mainnet RPC.' };
+    return { confirmed: false, err: 'Confirmed transaction details unavailable on Solana.' };
   }
   if (txResult.meta.err) {
-    return { confirmed: false, err: `On-chain transaction failed: ${JSON.stringify(txResult.meta.err)}` };
+    return { confirmed: false, err: 'Transaction did not succeed on Solana.' };
   }
 
   const rawKeys = txResult.transaction?.message?.accountKeys ?? [];
@@ -429,21 +428,21 @@ export async function verifyTransactionSettlementOnChain(
   if (!keySet.has(MPL_CORE_PROGRAM_ID.toBase58())) {
     return {
       confirmed: false,
-      err: 'Confirmed transaction did not invoke Metaplex Core program.',
+      err: 'Confirmed transaction did not create an artwork collectible.',
     };
   }
 
   if (expected?.expectedBuyerPubkey && accountKeys[0] !== expected.expectedBuyerPubkey) {
     return {
       confirmed: false,
-      err: 'Confirmed transaction fee payer does not match expected collector wallet.',
+      err: 'Transaction wallet does not match the buyer wallet.',
     };
   }
 
   if (expected?.expectedAssetAddress && !keySet.has(expected.expectedAssetAddress)) {
     return {
       confirmed: false,
-      err: 'Confirmed transaction does not reference expected minted Core asset.',
+      err: 'Confirmed transaction does not match the minted artwork.',
     };
   }
 
@@ -452,7 +451,7 @@ export async function verifyTransactionSettlementOnChain(
     if (!matchedMarker) {
       return {
         confirmed: false,
-        err: 'Confirmed transaction did not claim expected deterministic Mint Market Marker.',
+        err: 'Confirmed transaction does not include the required uniqueness record.',
       };
     }
   }
@@ -460,7 +459,7 @@ export async function verifyTransactionSettlementOnChain(
   if (expected?.requireTreasuryAccount && !keySet.has(PLATFORM_TREASURY_ADDRESS)) {
     return {
       confirmed: false,
-      err: 'Confirmed transaction did not route platform settlement to treasury.',
+      err: 'Confirmed transaction did not include the Mint Market fee.',
     };
   }
 
@@ -574,14 +573,14 @@ export async function inspectAndAuditAtomicTransaction(
   try {
     tx = VersionedTransaction.deserialize(input.txBytes);
   } catch {
-    return { valid: false, reason: 'Malformed VersionedTransaction payload.' };
+    return { valid: false, reason: 'Invalid transaction format.' };
   }
 
   const msg = tx.message;
   if (msg.addressTableLookups && msg.addressTableLookups.length > 0) {
     return {
       valid: false,
-      reason: 'Address Lookup Tables are disallowed in Mint Market atomic settlements.',
+      reason: 'Unsupported transaction format for Mint Market checkout.',
     };
   }
 
@@ -594,16 +593,16 @@ export async function inspectAndAuditAtomicTransaction(
   const expectedPayer =
     input.mode === 'market-buy' ? input.expectedBuyerPubkey : input.expectedCreatorPubkey;
   if (!payerKey || payerKey !== expectedPayer || !requiredSignerKeys.has(payerKey)) {
-    return { valid: false, reason: 'Transaction fee payer mismatch or missing signature requirement.' };
+    return { valid: false, reason: 'Transaction wallet mismatch or missing approval requirement.' };
   }
 
   const expectedMarkers = new Set(input.expectedMarkerPubkeys.filter(Boolean));
   if (expectedMarkers.size === 0) {
-    return { valid: false, reason: 'At least one deterministic Marker account is required.' };
+    return { valid: false, reason: 'Uniqueness record is required.' };
   }
   for (const mk of expectedMarkers) {
     if (!requiredSignerKeys.has(mk)) {
-      return { valid: false, reason: `Required Marker account (${mk}) is not marked as a transaction signer.` };
+      return { valid: false, reason: 'Missing required uniqueness verification.' };
     }
   }
 
@@ -622,7 +621,7 @@ export async function inspectAndAuditAtomicTransaction(
   for (const ix of msg.compiledInstructions) {
     const programId = accountKeys[ix.programIdIndex];
     if (!programId) {
-      return { valid: false, reason: 'Compiled instruction references unknown program.' };
+      return { valid: false, reason: 'Transaction contains an unrecognized instruction.' };
     }
     const programStr = programId.toBase58();
 
@@ -652,14 +651,13 @@ export async function inspectAndAuditAtomicTransaction(
 
     if (programStr === SystemProgram.programId.toBase58()) {
       if (ix.data.length < 4) {
-        return { valid: false, reason: 'Invalid SystemProgram instruction data.' };
+        return { valid: false, reason: 'Invalid payment instruction.' };
       }
       const sysIxType = readU32LE(ix.data, 0);
 
-      // 0 = SystemInstruction::CreateAccount { lamports: u64, space: u64, owner: Pubkey }
       if (sysIxType === 0) {
         if (ix.data.length < 4 + 8 + 8 + 32 || ix.accountKeyIndexes.length < 2) {
-          return { valid: false, reason: 'Malformed SystemProgram.createAccount instruction.' };
+          return { valid: false, reason: 'Invalid uniqueness registration instruction.' };
         }
         const newAcc = accountKeys[ix.accountKeyIndexes[1]]?.toBase58();
         const space = readU64LEBigInt(ix.data, 12);
@@ -667,29 +665,28 @@ export async function inspectAndAuditAtomicTransaction(
         if (!newAcc || !expectedMarkers.has(newAcc)) {
           return {
             valid: false,
-            reason: `Unauthorized SystemProgram.createAccount target: ${newAcc ?? 'unknown'}`,
+            reason: 'Unauthorized account creation inside transaction.',
           };
         }
         if (space !== 0n || ownerPubkey !== SOLANA_MEMO_PROGRAM_ID.toBase58()) {
           return {
             valid: false,
-            reason: 'Native Marker account must be 0 bytes owned by uncloseable Memo program.',
+            reason: 'Invalid uniqueness registration parameters.',
           };
         }
         foundMarkers.add(newAcc);
         continue;
       }
 
-      // 2 = SystemInstruction::Transfer { lamports: u64 }
       if (sysIxType === 2) {
         if (ix.data.length < 12 || ix.accountKeyIndexes.length < 2) {
-          return { valid: false, reason: 'Malformed SystemProgram.transfer instruction.' };
+          return { valid: false, reason: 'Invalid SOL transfer instruction.' };
         }
         const fromAcc = accountKeys[ix.accountKeyIndexes[0]]?.toBase58();
         const toAcc = accountKeys[ix.accountKeyIndexes[1]]?.toBase58();
         const lamports = readU64LEBigInt(ix.data, 4);
         if (fromAcc !== expectedPayer) {
-          return { valid: false, reason: 'SOL transfer source must be transaction signer.' };
+          return { valid: false, reason: 'Payment source must match connected wallet.' };
         }
         if (toAcc === PLATFORM_TREASURY_ADDRESS) {
           treasuryTransferLamports += lamports;
@@ -698,7 +695,7 @@ export async function inspectAndAuditAtomicTransaction(
         } else {
           return {
             valid: false,
-            reason: `Unexpected SOL transfer recipient inside atomic tx: ${toAcc ?? 'unknown'}`,
+            reason: 'Unexpected payment recipient in transaction.',
           };
         }
         continue;
@@ -706,19 +703,19 @@ export async function inspectAndAuditAtomicTransaction(
 
       return {
         valid: false,
-        reason: `Unsupported SystemProgram instruction (${sysIxType}) inside atomic tx.`,
+        reason: 'Unsupported payment step in transaction.',
       };
     }
 
     if (programStr === MPL_CORE_PROGRAM_ID.toBase58()) {
       if (ix.data.length < 1) {
-        return { valid: false, reason: 'Empty Metaplex Core instruction.' };
+        return { valid: false, reason: 'Invalid collectible creation step.' };
       }
       const disc = ix.data[0];
       if (disc !== 20 && disc !== 0) {
         return {
           valid: false,
-          reason: `Disallowed Metaplex Core instruction discriminator (${disc}); only asset creation is permitted.`,
+          reason: 'Only artwork collectible creation is allowed.',
         };
       }
 
@@ -739,25 +736,24 @@ export async function inspectAndAuditAtomicTransaction(
           pluginsList = isSome(parsed.plugins) ? parsed.plugins.value : [];
         }
       } catch {
-        return { valid: false, reason: 'Could not decode Metaplex Core creation instruction.' };
+        return { valid: false, reason: 'Could not verify artwork creation details.' };
       }
 
       if (!decodedName.trim()) {
-        return { valid: false, reason: 'Metaplex Core asset name cannot be empty.' };
+        return { valid: false, reason: 'Artwork title cannot be empty.' };
       }
       if (decodedUri !== input.expectedMetadataUri) {
         return {
           valid: false,
-          reason: 'Metaplex Core URI does not match server-prepared Mint Market IPFS CID URI.',
+          reason: 'Artwork metadata link does not match prepared record.',
         };
       }
 
-      // Enforce Unfrozen by default + 0% royalties
       for (const pair of pluginsList) {
         if (DISALLOWED_CORE_PLUGINS.has(pair.plugin.__kind)) {
           return {
             valid: false,
-            reason: `Disallowed Metaplex Core plugin detected (${pair.plugin.__kind}); assets must stay unfrozen and 0% royalty.`,
+            reason: 'Artwork must remain unfrozen with 0% secondary royalty.',
           };
         }
       }
@@ -767,7 +763,7 @@ export async function inspectAndAuditAtomicTransaction(
       if (!assetAcc || !requiredSignerKeys.has(assetAcc) || ownerAcc !== expectedPayer) {
         return {
           valid: false,
-          reason: 'Metaplex Core asset signer/owner does not match transaction signer.',
+          reason: 'Collectible owner must match your connected wallet.',
         };
       }
 
@@ -778,38 +774,38 @@ export async function inspectAndAuditAtomicTransaction(
 
     return {
       valid: false,
-      reason: `Unauthorized Solana program inside atomic transaction: ${programStr}`,
+      reason: 'Transaction includes an unauthorized step.',
     };
   }
 
   for (const m of expectedMarkers) {
     if (!foundMarkers.has(m)) {
-      return { valid: false, reason: `Missing required Native Marker creation for ${m}.` };
+      return { valid: false, reason: 'Missing required uniqueness verification.' };
     }
   }
   if (!hasCoreCreate) {
-    return { valid: false, reason: 'Missing Metaplex Core 1-of-1 creation instruction.' };
+    return { valid: false, reason: 'Missing 1-of-1 artwork creation step.' };
   }
   if (!hasMemo) {
-    return { valid: false, reason: 'Missing SPL Memo origin pointer instruction.' };
+    return { valid: false, reason: 'Missing provenance record step.' };
   }
 
   if (input.mode === 'market-buy') {
     if (ed25519AuditError) {
-      return { valid: false, reason: ed25519AuditError };
+      return { valid: false, reason: 'Listing verification failed.' };
     }
     const voucherCheck = await verifyCreatorVoucherSignature(
       input.voucher,
       input.creatorSignatureBase58
     );
     if (!voucherCheck.valid) {
-      return { valid: false, reason: voucherCheck.reason ?? 'Invalid listing voucher.' };
+      return { valid: false, reason: 'Invalid listing verification.' };
     }
     if (input.voucher.priceLamports < MIN_LISTING_LAMPORTS) {
-      return { valid: false, reason: 'Listing violates minimum 1.00 SOL floor.' };
+      return { valid: false, reason: 'Minimum listing price is 1.00 SOL.' };
     }
     if (!hasEd25519Verify) {
-      // Allow transactions when verified cryptographically off-chain, unless Ed25519SigVerify is tampered (caught above)
+      // Verified above
     }
 
     const split = computeAtomicPriceSplit(
@@ -824,13 +820,13 @@ export async function inspectAndAuditAtomicTransaction(
     if (!beneficiaryIsBuyer && beneficiaryTransferLamports < BigInt(split.creatorPayoutLamports)) {
       return {
         valid: false,
-        reason: `Creator payout underpaid: expected ${split.creatorPayoutLamports} lamports to ${input.voucher.beneficiary}.`,
+        reason: 'Creator payout amount does not match listing price.',
       };
     }
     if (!treasuryIsBuyer && treasuryTransferLamports < BigInt(split.marketplaceFeeLamports)) {
       return {
         valid: false,
-        reason: `Platform 8.1% treasury fee underpaid: expected ${split.marketplaceFeeLamports} lamports to ${PLATFORM_TREASURY_ADDRESS}.`,
+        reason: 'Platform fee amount does not match listing price.',
       };
     }
 
@@ -842,19 +838,18 @@ export async function inspectAndAuditAtomicTransaction(
     };
   }
 
-  // Self Mint Mode: 0.025 SOL fee allocation -> Treasury
+  // Self Mint Mode: 0.025 SOL fee -> Treasury
   const overhead = Math.round(input.expectedOverheadLamports);
   if (!Number.isFinite(overhead) || overhead <= 0 || overhead >= SELF_MINT_TOTAL_LAMPORTS) {
     return {
       valid: false,
-      reason: 'Invalid Self Mint overhead calculation.',
+      reason: 'Invalid minting fee calculation.',
     };
   }
-  // Security ceiling: overhead for 1 Core mint + 1 Marker + priority fee cannot exceed 0.015 SOL
   if (overhead > 15_000_000) {
     return {
       valid: false,
-      reason: `Reported Self Mint overhead (${overhead} lamports) exceeds safety cap; refusing zero-fee bypass.`,
+      reason: 'Estimated network fees are currently too high. Please try again.',
     };
   }
 
@@ -863,7 +858,7 @@ export async function inspectAndAuditAtomicTransaction(
   if (!treasuryIsPayer && treasuryTransferLamports < expectedNetFee) {
     return {
       valid: false,
-      reason: `Self Mint net platform fee underpaid: expected ${expectedNetFee.toString()} lamports to ${PLATFORM_TREASURY_ADDRESS}.`,
+      reason: 'Minting fee does not cover the 0.025 SOL total.',
     };
   }
 

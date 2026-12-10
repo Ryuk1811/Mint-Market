@@ -6,6 +6,8 @@ import { auth, logOut, onAuthStateChanged, type User } from './lib/firebaseClien
 import {
   cancelAndPurgeListing,
   fetchCreatorListings,
+  fetchCreatorSelfMints,
+  fetchListingBySlug,
   fetchPersistedListingsAndEvents,
   persistAtomicEvent,
 } from './lib/firestoreLedger';
@@ -13,25 +15,41 @@ import { PorscheDesignSystemProvider } from '@porsche-design-system/components-r
 import { ThemeProvider as PrimerThemeProvider } from '@primer/react';
 import './lib/materialWeb';
 import { AtomicCheckoutDialog } from './components/AtomicCheckoutDialog';
-import { SolanaWalletProvider, useSolanaSession } from './components/SolanaWalletProvider';
-import { TopNavBar } from './components/TopNavBar';
-import { HomeView } from './components/HomeView';
+import { CreatorProfileView } from './components/CreatorProfileView';
 import { DocsView } from './components/DocsView';
-import { MintMarketView } from './components/MintMarketView';
+import { HomeView } from './components/HomeView';
+import { ListingDetailView } from './components/ListingDetailView';
 import { MintMachineView } from './components/MintMachineView';
+import { MintMarketView } from './components/MintMarketView';
 import { PortfolioView } from './components/PortfolioView';
 import { QuickLookDialog } from './components/QuickLookDialog';
 import { SignInDialog } from './components/SignInDialog';
 import { SiteFooter } from './components/SiteFooter';
+import { SolanaWalletProvider, useSolanaSession } from './components/SolanaWalletProvider';
+import { TopNavBar } from './components/TopNavBar';
 import {
   INITIAL_ACTIVITY,
   INITIAL_EDITIONS,
   INITIAL_HOLDINGS,
 } from './data/marketplaceData';
-import { MIN_LISTING_PRICE_SOL } from './lib/solanaConfig';
+import {
+  getDocPath,
+  getMarketFilterPath,
+  getNavTabPath,
+  parseAppRoute,
+  routeToActiveNavTab,
+  type AppRoute,
+} from './lib/routes';
+import { resolveRouteSeoAndHtml } from './lib/seoEngine';
+import { matchesListingSlug } from './lib/slugs';
+import {
+  computeAllInclusiveBuyerPrice,
+  MIN_LISTING_PRICE_SOL,
+} from './lib/solanaConfig';
 import type {
   ActivityEntry,
   AtomicEventEntry,
+  CreatorProfile,
   MarketplaceEdition,
   MintStudioConfig,
   NavTabId,
@@ -54,11 +72,60 @@ const DEFAULT_STUDIO_CONFIG: MintStudioConfig = {
   uploadedMedia: null,
 };
 
+function upsertHeadMeta(
+  selector: string,
+  createAttr: 'name' | 'property',
+  attrValue: string,
+  content: string
+): void {
+  let el = document.head.querySelector<HTMLMetaElement>(selector);
+  if (!el) {
+    el = document.createElement('meta');
+    el.setAttribute(createAttr, attrValue);
+    document.head.appendChild(el);
+  }
+  el.content = content;
+}
+
+function upsertHeadLink(rel: string, href: string): void {
+  let el = document.head.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`);
+  if (!el) {
+    el = document.createElement('link');
+    el.rel = rel;
+    document.head.appendChild(el);
+  }
+  el.href = href;
+}
+
+function upsertJsonLdScript(data: Record<string, unknown>): void {
+  let el = document.head.querySelector<HTMLScriptElement>('#mm-jsonld');
+  if (!el) {
+    el = document.createElement('script');
+    el.id = 'mm-jsonld';
+    el.type = 'application/ld+json';
+    document.head.appendChild(el);
+  }
+  el.textContent = JSON.stringify(data);
+}
+
+function getRouteRenderKey(route: AppRoute): string {
+  if (route.kind === 'listing') return `listing:${route.slug}`;
+  if (route.kind === 'creator') return `creator:${route.slug}`;
+  if (route.kind === 'docs') return `docs:${route.docSlug ?? 'about'}`;
+  if (route.kind === 'market') {
+    return `market:${route.category ?? 'all'}:${route.creatorSlug ?? 'all'}`;
+  }
+  return route.kind;
+}
+
 function MarketplaceShell() {
   const { connected, publicKey } = useWallet();
-  const { walletModalOpen, openWalletModal, closeWalletModal } = useSolanaSession();
+  const { walletModalOpen, openWalletModal, closeWalletModal, coreAssets } =
+    useSolanaSession();
 
-  const [activeTab, setActiveTab] = useState<NavTabId>('home');
+  const [route, setRoute] = useState<AppRoute>(() =>
+    parseAppRoute(window.location.pathname, window.location.search)
+  );
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [isSignedIn, setIsSignedIn] = useState(false);
   const [userName, setUserName] = useState('collector.atelier');
@@ -66,39 +133,78 @@ function MarketplaceShell() {
 
   const [editions, setEditions] = useState<MarketplaceEdition[]>(INITIAL_EDITIONS);
   const [holdings, setHoldings] = useState<MarketplaceEdition[]>(INITIAL_HOLDINGS);
-  const [activity, setActivity] = useState<ActivityEntry[]>(INITIAL_ACTIVITY);
+  const [selfMints, setSelfMints] = useState<MarketplaceEdition[]>([]);
+  const [, setActivity] = useState<ActivityEntry[]>(INITIAL_ACTIVITY);
   const [, setAtomicEvents] = useState<AtomicEventEntry[]>([]);
   const [studioConfig, setStudioConfig] = useState<MintStudioConfig>(DEFAULT_STUDIO_CONFIG);
   const [quickLookEdition, setQuickLookEdition] = useState<MarketplaceEdition | null>(null);
   const [checkoutEdition, setCheckoutEdition] = useState<MarketplaceEdition | null>(null);
   const [pendingBuyEdition, setPendingBuyEdition] = useState<MarketplaceEdition | null>(null);
-  const [marketCategoryFilter, setMarketCategoryFilter] = useState<NftType | null>(null);
-  const [requestedDocPageId, setRequestedDocPageId] = useState<string | null>(null);
+  const [routeListing, setRouteListing] = useState<MarketplaceEdition | null>(null);
+  const [routeListingLoading, setRouteListingLoading] = useState(false);
+  const [routeCreatorData, setRouteCreatorData] = useState<{
+    slug: string;
+    profile: CreatorProfile | null;
+    listings: MarketplaceEdition[];
+    selfMints: MarketplaceEdition[];
+  } | null>(null);
 
-  const handleSelectTab = useCallback((tab: NavTabId) => {
-    setActiveTab(tab);
+  const activeTab = useMemo(() => routeToActiveNavTab(route), [route]);
+
+  const navigateUrl = useCallback((targetUrl: string) => {
+    const parsedUrl = new URL(targetUrl, window.location.origin);
+    const cleanTarget = `${parsedUrl.pathname}${parsedUrl.search}`;
+    const current = `${window.location.pathname}${window.location.search}`;
+    if (cleanTarget !== current) {
+      window.history.pushState({}, '', cleanTarget);
+    }
+    setRoute(parseAppRoute(parsedUrl.pathname, parsedUrl.search));
+    setQuickLookEdition(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  const handleOpenDoc = useCallback((pageId: string) => {
-    setRequestedDocPageId(pageId);
-    setActiveTab('docs');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+  // Sync browser back/forward history & canonicalize legacy ?page= / ?doc= links
+  useEffect(() => {
+    const initialParams = new URLSearchParams(window.location.search);
+    if (
+      window.location.pathname === '/' &&
+      (initialParams.has('page') || initialParams.has('doc'))
+    ) {
+      const normalized = parseAppRoute(window.location.pathname, window.location.search);
+      if (normalized.pathname !== '/') {
+        window.history.replaceState({}, '', normalized.pathname);
+        setRoute(normalized);
+      }
+    }
+
+    const onPopState = () => {
+      setRoute(parseAppRoute(window.location.pathname, window.location.search));
+      setQuickLookEdition(null);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  const handleConsumeRequestedDoc = useCallback(() => {
-    setRequestedDocPageId(null);
-  }, []);
+  const handleSelectTab = useCallback(
+    (tab: NavTabId) => {
+      navigateUrl(getNavTabPath(tab));
+    },
+    [navigateUrl]
+  );
 
-  const handleJumpToCategory = useCallback((nftType: NftType) => {
-    setMarketCategoryFilter(nftType);
-    setActiveTab('mint-market');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+  const handleOpenDoc = useCallback(
+    (pageId: string) => {
+      navigateUrl(getDocPath(pageId));
+    },
+    [navigateUrl]
+  );
 
-  const handleConsumeInitialCategory = useCallback(() => {
-    setMarketCategoryFilter(null);
-  }, []);
+  const handleJumpToCategory = useCallback(
+    (nftType: NftType) => {
+      navigateUrl(getMarketFilterPath({ category: nftType }));
+    },
+    [navigateUrl]
+  );
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
@@ -109,6 +215,7 @@ function MarketplaceShell() {
       } else {
         setIsSignedIn(false);
         setUserName('collector.atelier');
+        setSelfMints([]);
       }
     });
     return () => unsubscribe();
@@ -143,6 +250,10 @@ function MarketplaceShell() {
           return [...mine, ...prev.filter((item) => !seen.has(item.id))];
         });
       });
+      void fetchCreatorSelfMints(currentUser.uid).then((mints) => {
+        if (!active) return;
+        setSelfMints(mints);
+      });
     }
 
     return () => {
@@ -150,11 +261,128 @@ function MarketplaceShell() {
     };
   }, [currentUser?.uid]);
 
-  const ownedIds = useMemo(() => new Set(holdings.map((h) => h.id)), [holdings]);
+  // Resolve individual listing detail route (/market/:slug)
+  const matchedRouteEdition = useMemo(() => {
+    if (route.kind !== 'listing') return null;
+    return editions.find((item) => matchesListingSlug(item, route.slug)) ?? null;
+  }, [editions, route]);
+
+  useEffect(() => {
+    if (route.kind !== 'listing') {
+      setRouteListing(null);
+      setRouteListingLoading(false);
+      return;
+    }
+    if (matchedRouteEdition) {
+      setRouteListing(matchedRouteEdition);
+      setRouteListingLoading(false);
+      return;
+    }
+    let active = true;
+    setRouteListingLoading(true);
+    void fetchListingBySlug(route.slug).then((found) => {
+      if (!active) return;
+      setRouteListing(found);
+      setRouteListingLoading(false);
+      if (found) {
+        setEditions((prev) =>
+          prev.some((item) => item.id === found.id) ? prev : [found, ...prev]
+        );
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [route, matchedRouteEdition]);
+
+  // Clear stale creator head metadata when leaving /creator/:slug
+  useEffect(() => {
+    if (route.kind !== 'creator') {
+      setRouteCreatorData(null);
+    }
+  }, [route.kind]);
+
+  const handleCreatorDataLoaded = useCallback(
+    (data: {
+      profile: CreatorProfile | null;
+      listings: MarketplaceEdition[];
+      selfMints: MarketplaceEdition[];
+    }) => {
+      if (route.kind !== 'creator') return;
+      setRouteCreatorData({
+        slug: route.slug,
+        profile: data.profile,
+        listings: data.listings,
+        selfMints: data.selfMints,
+      });
+    },
+    [route]
+  );
+
+  // Owned asset IDs strictly from live connected Solana wallet Core assets + current-session settlements
+  const ownedIds = useMemo(() => {
+    const ids = new Set<string>(holdings.map((h) => h.id));
+    if (coreAssets.length > 0) {
+      const walletAssetAddrs = new Set(coreAssets.map((asset) => asset.id));
+      for (const item of editions) {
+        if (item.mintedAssetAddress && walletAssetAddrs.has(item.mintedAssetAddress)) {
+          ids.add(item.id);
+        }
+      }
+    }
+    return ids;
+  }, [holdings, coreAssets, editions]);
+
   const creatorListings = useMemo(() => {
     if (!currentUser) return [];
     return editions.filter((item) => isUserMarketListing(item, currentUser.uid));
   }, [editions, currentUser]);
+
+  // Client <head> & JSON-LD synchronization on route / data changes
+  useEffect(() => {
+    const seo = resolveRouteSeoAndHtml({
+      route,
+      origin: window.location.origin,
+      editions,
+      listing:
+        route.kind === 'listing' ? matchedRouteEdition ?? routeListing : null,
+      creatorProfile:
+        route.kind === 'creator' && routeCreatorData?.slug === route.slug
+          ? routeCreatorData.profile
+          : null,
+      creatorWorks:
+        route.kind === 'creator' && routeCreatorData?.slug === route.slug
+          ? routeCreatorData.listings
+          : undefined,
+      creatorSelfMints:
+        route.kind === 'creator' && routeCreatorData?.slug === route.slug
+          ? routeCreatorData.selfMints
+          : undefined,
+    });
+
+    document.title = seo.title;
+    upsertHeadMeta('meta[name="description"]', 'name', 'description', seo.description);
+    upsertHeadMeta('meta[name="robots"]', 'name', 'robots', seo.robotsContent);
+    upsertHeadLink('canonical', seo.canonicalUrl);
+    upsertHeadMeta('meta[property="og:title"]', 'property', 'og:title', seo.title);
+    upsertHeadMeta(
+      'meta[property="og:description"]',
+      'property',
+      'og:description',
+      seo.description
+    );
+    upsertHeadMeta('meta[property="og:type"]', 'property', 'og:type', seo.ogType);
+    upsertHeadMeta('meta[property="og:url"]', 'property', 'og:url', seo.canonicalUrl);
+    upsertHeadMeta('meta[property="og:image"]', 'property', 'og:image', seo.ogImage);
+    upsertHeadMeta('meta[name="twitter:title"]', 'name', 'twitter:title', seo.title);
+    upsertHeadMeta(
+      'meta[name="twitter:description"]',
+      'name',
+      'twitter:description',
+      seo.description
+    );
+    upsertJsonLdScript(seo.jsonLd);
+  }, [route, editions, matchedRouteEdition, routeListing, routeCreatorData]);
 
   // Auto-resume queued purchase intent once user finishes connecting their Solana wallet
   const pubkeyStr = publicKey ? publicKey.toBase58() : null;
@@ -214,9 +442,12 @@ function MarketplaceShell() {
 
       if (!connected || !publicKey) {
         setPendingBuyEdition(edition);
+        const inclusive = computeAllInclusiveBuyerPrice(edition.priceSol, {
+          hasArtworkSha256: Boolean(edition.sha256),
+        });
         openWalletModal({
           title: 'Connect Wallet to Collect',
-          message: `Connect your Solana wallet to collect "${edition.title}" (${edition.code}) for ${formatSol(edition.priceSol, 2)}.`,
+          message: `Connect your Solana wallet to buy "${edition.title}" (${edition.code}) for ${formatSol(inclusive.finalBuyerSol, 4)}.`,
         });
         return;
       }
@@ -244,12 +475,14 @@ function MarketplaceShell() {
         originPointerMemo?: string;
       }
     ) => {
+      const settledIso = result.purgedAtIso ?? new Date().toISOString();
       const settledEdition: MarketplaceEdition = {
         ...edition,
         listingMode: 'on-chain',
         status: 'minted',
         storageState: 'purged_sold',
-        purgedAtIso: result.purgedAtIso ?? new Date().toISOString(),
+        purgedAtIso: settledIso,
+        updatedAtIso: settledIso,
         permanentMetadataUri: result.permanentMetadataUri ?? edition.permanentMetadataUri,
         originPointerMemo: result.originPointerMemo ?? edition.originPointerMemo,
         mintTxSignature: result.txSignature,
@@ -259,6 +492,9 @@ function MarketplaceShell() {
 
       setEditions((prev) =>
         prev.map((item) => (item.id === edition.id ? settledEdition : item))
+      );
+      setRouteListing((prev) =>
+        prev && prev.id === edition.id ? settledEdition : prev
       );
       setHoldings((prev) => [
         settledEdition,
@@ -292,6 +528,7 @@ function MarketplaceShell() {
                 status: 'cancelled',
                 storageState: 'purged_cancelled',
                 purgedAtIso: res.purgedAtIso,
+                updatedAtIso: res.purgedAtIso,
               }
             : item
         )
@@ -345,6 +582,7 @@ function MarketplaceShell() {
       result: { txSignature: string; assetAddress: string }
     ) => {
       setHoldings((prev) => [newEdition, ...prev]);
+      setSelfMints((prev) => [newEdition, ...prev]);
       setActivity((prev) => [
         {
           id: `act-mint-${Date.now()}`,
@@ -362,6 +600,16 @@ function MarketplaceShell() {
     []
   );
 
+  const handleCreatorProfileUpdated = useCallback((profile: CreatorProfile) => {
+    setEditions((prev) =>
+      prev.map((item) =>
+        item.creatorUid === profile.uid
+          ? { ...item, creatorSlug: profile.slug }
+          : item
+      )
+    );
+  }, []);
+
   return (
     <PrimerThemeProvider colorMode="light" dayScheme="light">
       <SpectrumProvider
@@ -378,6 +626,7 @@ function MarketplaceShell() {
             <TopNavBar
               activeTab={activeTab}
               onSelectTab={handleSelectTab}
+              onNavigateUrl={navigateUrl}
               isSignedIn={isSignedIn}
               userName={userName}
               onAuthClick={handleAuthClick}
@@ -386,41 +635,57 @@ function MarketplaceShell() {
             <main className="flex-1">
               <AnimatePresence mode="wait">
                 <motion.div
-                  key={activeTab}
+                  key={getRouteRenderKey(route)}
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}
                   transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                 >
-                  {activeTab === 'home' && (
+                  {route.kind === 'home' && (
                     <HomeView
                       editions={editions}
                       onNavigate={handleSelectTab}
                       onJumpToCategory={handleJumpToCategory}
                       onInspectEdition={setQuickLookEdition}
+                      onNavigateUrl={navigateUrl}
                     />
                   )}
 
-                  {activeTab === 'docs' && (
+                  {route.kind === 'docs' && (
                     <DocsView
-                      requestedPageId={requestedDocPageId}
-                      onConsumeRequestedPage={handleConsumeRequestedDoc}
+                      requestedPageId={route.docSlug ?? 'about'}
+                      onNavigateUrl={navigateUrl}
                     />
                   )}
 
-                  {activeTab === 'mint-market' && (
+                  {route.kind === 'market' && (
                     <MintMarketView
                       editions={editions}
                       ownedIds={ownedIds}
-                      initialCategory={marketCategoryFilter}
-                      onConsumeInitialCategory={handleConsumeInitialCategory}
+                      initialCategory={route.category ?? null}
+                      initialCreatorSlug={route.creatorSlug ?? null}
                       onInspectEdition={setQuickLookEdition}
                       onRequestAtomicBuy={handleRequestAtomicBuy}
                       onAtomicEvent={handleAtomicEvent}
+                      onNavigateUrl={navigateUrl}
                     />
                   )}
 
-                  {activeTab === 'mint-machine' && (
+                  {route.kind === 'listing' && (
+                    <ListingDetailView
+                      edition={matchedRouteEdition ?? routeListing}
+                      loading={routeListingLoading}
+                      isOwned={
+                        (matchedRouteEdition ?? routeListing)
+                          ? ownedIds.has((matchedRouteEdition ?? routeListing)!.id)
+                          : false
+                      }
+                      onAcquire={handleRequestAtomicBuy}
+                      onNavigateUrl={navigateUrl}
+                    />
+                  )}
+
+                  {route.kind === 'mint' && (
                     <MintMachineView
                       config={studioConfig}
                       onChangeConfig={setStudioConfig}
@@ -428,27 +693,77 @@ function MarketplaceShell() {
                       onSelfMinted={handleSelfMinted}
                       nextSequenceNumber={editions.length + 1}
                       onNavigate={handleSelectTab}
+                      onNavigateUrl={navigateUrl}
                       onAtomicEvent={handleAtomicEvent}
                       isSignedIn={isSignedIn}
                       onRequireSignIn={() => setSignInModalOpen(true)}
                     />
                   )}
 
-                  {activeTab === 'portfolio' && (
+                  {route.kind === 'portfolio' && (
                     <PortfolioView
                       currentUser={currentUser}
                       creatorListings={creatorListings}
+                      selfMints={selfMints}
                       onInspectEdition={setQuickLookEdition}
                       onNavigate={handleSelectTab}
+                      onNavigateUrl={navigateUrl}
                       onCancelListing={handleCancelListing}
                       onRequireSignIn={() => setSignInModalOpen(true)}
+                      onCreatorProfileUpdated={handleCreatorProfileUpdated}
                     />
+                  )}
+
+                  {route.kind === 'creator' && (
+                    <CreatorProfileView
+                      slug={route.slug}
+                      cachedEditions={editions}
+                      ownedIds={ownedIds}
+                      onRequestAtomicBuy={handleRequestAtomicBuy}
+                      onNavigateUrl={navigateUrl}
+                      onDataLoaded={handleCreatorDataLoaded}
+                    />
+                  )}
+
+                  {route.kind === 'not-found' && (
+                    <div className="mm-page-shell pt-4 pb-16">
+                      <div className="mm-glass-card rounded-2xl p-8 sm:p-12 text-center space-y-4">
+                        <h1 className="font-heading text-2xl sm:text-3xl font-bold text-[#1F1916]">
+                          Page not found
+                        </h1>
+                        <p className="font-body text-sm text-[#4B4039] max-w-md mx-auto">
+                          The requested Mint Market route ({route.pathname}) does not exist.
+                        </p>
+                        <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                          <a
+                            href="/"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              navigateUrl('/');
+                            }}
+                            className="px-5 py-2.5 rounded-xl bg-[#1F1916] text-[#FFF9FB] font-heading text-xs font-semibold no-underline"
+                          >
+                            Mint Market Home
+                          </a>
+                          <a
+                            href="/market"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              navigateUrl('/market');
+                            }}
+                            className="px-5 py-2.5 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs font-semibold no-underline"
+                          >
+                            Browse Mint Market
+                          </a>
+                        </div>
+                      </div>
+                    </div>
                   )}
                 </motion.div>
               </AnimatePresence>
             </main>
 
-            <SiteFooter onOpenDoc={handleOpenDoc} />
+            <SiteFooter onOpenDoc={handleOpenDoc} onNavigateUrl={navigateUrl} />
           </div>
 
           <QuickLookDialog
@@ -456,6 +771,7 @@ function MarketplaceShell() {
             isOwned={quickLookEdition ? ownedIds.has(quickLookEdition.id) : false}
             onClose={() => setQuickLookEdition(null)}
             onAcquire={handleRequestAtomicBuy}
+            onNavigateUrl={navigateUrl}
           />
 
           <AtomicCheckoutDialog

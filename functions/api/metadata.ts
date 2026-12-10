@@ -48,7 +48,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const parsed = MetadataPostSchema.safeParse(bodyState.body);
   if (!parsed.success) {
     return bodyState.respondJson(
-      { ok: false, error: 'Invalid metadata payload', issues: parsed.error.issues },
+      { ok: false, error: 'Invalid artwork details.', issues: parsed.error.issues },
       400
     );
   }
@@ -80,13 +80,13 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       .first<{ status?: string; creator_pubkey?: string }>();
     if (existingRow?.status === 'minted') {
       return bodyState.respondJson(
-        { ok: false, error: 'Finalized listing metadata cannot be overwritten.' },
+        { ok: false, error: 'Sold artwork metadata cannot be edited.' },
         409
       );
     }
     if (existingRow?.creator_pubkey && actor.pubkey && existingRow.creator_pubkey !== actor.pubkey) {
       return bodyState.respondJson(
-        { ok: false, error: 'Only the listing creator may update metadata.' },
+        { ok: false, error: 'Only the listing creator may update artwork details.' },
         403
       );
     }
@@ -100,7 +100,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const existingUid = existingMeta.customMetadata['creator-uid'];
   if (existingMeta.exists && existingUid && actor.uid && existingUid !== actor.uid) {
     return bodyState.respondJson(
-      { ok: false, error: 'Forbidden: metadata record belongs to another creator account.' },
+      { ok: false, error: 'You do not have permission to update this listing.' },
       403
     );
   }

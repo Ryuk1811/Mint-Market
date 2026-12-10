@@ -38,12 +38,12 @@ export async function probeHeliusProxy(): Promise<RpcStatusInfo> {
     return {
       endpoint: clean,
       mode: isHelius ? 'helius-direct' : 'custom-mainnet',
-      label: isHelius ? 'Helius Mainnet-Beta' : 'Mainnet-Beta RPC',
+      label: isHelius ? 'Solana Fast Node' : 'Solana Network',
       heliusActive: isHelius,
     };
   }
 
-  // 2. Check Cloudflare Pages Functions /api/health endpoint
+  // 2. Check Mint Market API health endpoint
   if (typeof window !== 'undefined') {
     try {
       const resp = await fetch('/api/health', { cache: 'no-store' });
@@ -55,26 +55,26 @@ export async function probeHeliusProxy(): Promise<RpcStatusInfo> {
           return {
             endpoint: proxyEndpoint,
             mode: 'helius-proxy',
-            label: 'Helius Mainnet Proxy',
+            label: 'Solana Fast Node',
             heliusActive: true,
           };
         }
         return {
           endpoint: proxyEndpoint,
           mode: 'mainnet-fallback',
-          label: 'Pages RPC Proxy (Fallback)',
+          label: 'Solana Network',
           heliusActive: false,
         };
       }
     } catch {
-      // Running in standalone Vite dev without Pages Functions; fall through safely
+      // Fall through to public Solana endpoint
     }
   }
 
   return {
     endpoint: DEFAULT_MAINNET_RPC_URL,
     mode: 'mainnet-fallback',
-    label: 'Public Mainnet-Beta RPC',
+    label: 'Solana Network',
     heliusActive: false,
   };
 }
@@ -85,7 +85,7 @@ export function buildRpcStatusFromCustomUrl(rawUrl: string): RpcStatusInfo {
   return {
     endpoint: clean,
     mode: isHelius ? 'helius-direct' : 'custom-mainnet',
-    label: isHelius ? 'Helius Mainnet-Beta' : 'Custom Mainnet-Beta',
+    label: isHelius ? 'Solana Fast Node' : 'Custom Solana Network',
     heliusActive: isHelius,
   };
 }
@@ -230,7 +230,7 @@ export async function fetchWalletCoreAssets(
       const colGroup = item.grouping?.find((g) => g.group_key === 'collection');
       return {
         id: item.id,
-        name: item.content?.metadata?.name?.trim() || `Core Asset ${item.id.slice(0, 6)}`,
+        name: item.content?.metadata?.name?.trim() || `Solana Artwork ${item.id.slice(0, 6)}`,
         uri: item.content?.json_uri ?? '',
         imageUrl: item.content?.links?.image ?? item.content?.files?.[0]?.uri,
         collectionAddress: colGroup?.group_value,

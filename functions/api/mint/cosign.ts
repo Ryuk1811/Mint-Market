@@ -68,7 +68,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const cosignerSecret = env.MARKETPLACE_COSIGNER_SECRET?.trim();
   if (!cosignerSecret) {
     return Response.json(
-      { ok: false, error: 'MARKETPLACE_COSIGNER_SECRET is not configured on the server.' },
+      { ok: false, error: 'Minting service is temporarily unavailable. Please try again later.' },
       { status: 503, headers: { 'Cache-Control': 'no-store', ...guard.corsHeaders } }
     );
   }
@@ -110,7 +110,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return bodyState.respondJson(
       {
         ok: false,
-        error: 'Expected canonical Mint Market IPFS CID URI (https://mintmarket.org/ipfs/<cid>).',
+        error: 'Artwork metadata record link is invalid.',
       },
       400
     );
@@ -136,7 +136,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return bodyState.respondJson(
       {
         ok: false,
-        error: `Transaction aborted: Marker ${markerCheck.alreadyClaimedPubkey} is already claimed on-chain.`,
+        error: 'This 1-of-1 artwork has already been collected on Solana.',
       },
       409
     );
@@ -149,7 +149,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     data.mode === 'market-buy'
       ? await (async () => {
           if (!data.voucher || !data.creatorSignatureBase58) {
-            return { valid: false, reason: 'Voucher and signature missing for market-buy audit.' };
+            return { valid: false, reason: 'Listing verification details are missing.' };
           }
           return inspectAndAuditAtomicTransaction({
             mode: 'market-buy',
@@ -166,7 +166,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
           if (typeof data.selfMintOverheadLamports !== 'number') {
             return {
               valid: false,
-              reason: 'Missing selfMintOverheadLamports for 0.025 SOL Self Mint audit.',
+              reason: 'Minting fee details are missing.',
             };
           }
           return inspectAndAuditAtomicTransaction({
@@ -181,7 +181,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   if (!audit.valid) {
     return bodyState.respondJson(
-      { ok: false, error: audit.reason ?? 'Transaction failed protocol security audit.' },
+      { ok: false, error: audit.reason ?? 'Transaction check failed. Please try again.' },
       403
     );
   }

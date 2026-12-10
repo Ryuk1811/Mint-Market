@@ -1,5 +1,9 @@
 import { MIN_MEDIA_DIMENSION_PX } from '../lib/mediaValidation';
-import { MIN_LISTING_PRICE_SOL, isValidSolanaAddress } from '../lib/solanaConfig';
+import {
+  MIN_LISTING_PRICE_SOL,
+  computeAllInclusiveBuyerPrice,
+  isValidSolanaAddress,
+} from '../lib/solanaConfig';
 import type { MarketplaceEdition, NftType } from '../types/marketplace';
 
 export type DateRangeFilter = 'all' | '24h' | '7d' | '30d';
@@ -15,11 +19,22 @@ export interface FilterCriteria {
   statusFilter: StatusFilter;
   verifiedOnly: boolean;
   sortBy: SortOption;
+  creatorSlug?: string | null;
 }
 
 export function formatSol(amountSol: number, decimals: number = 2): string {
   if (!Number.isFinite(amountSol)) return '0.00 SOL';
   return `${amountSol.toFixed(decimals)} SOL`;
+}
+
+export function getEditionDisplayPriceSol(edition: {
+  priceSol: number;
+  sha256?: string;
+  voucher?: { sha256?: string };
+}): number {
+  return computeAllInclusiveBuyerPrice(edition.priceSol, {
+    hasArtworkSha256: Boolean(edition.sha256 || edition.voucher?.sha256),
+  }).finalBuyerSol;
 }
 
 export function truncateAddress(address: string, head: number = 4, tail: number = 4): string {
@@ -32,7 +47,7 @@ export type EditionActionKind =
   | 'owned'
   | 'sold'
   | 'creator'
-  | 'exhibition'
+  | 'unavailable'
   | 'connect_to_collect'
   | 'collect';
 
@@ -40,6 +55,7 @@ export interface EditionActionState {
   kind: EditionActionKind;
   statusLabel: string;
   ctaLabel: string;
+  finalPriceSol: number;
   isMinted: boolean;
   hasLiveVoucher: boolean;
   isCreator: boolean;
@@ -59,6 +75,7 @@ export function resolveEditionActionState(
 ): EditionActionState {
   const isMinted = edition.status === 'minted' || Boolean(edition.mintedAssetAddress);
   const hasLiveVoucher = Boolean(edition.voucher && edition.creatorSignatureBase58);
+  const finalPriceSol = getEditionDisplayPriceSol(edition);
   const isCreator = Boolean(
     params.walletAddress && edition.beneficiaryAddress === params.walletAddress
   );
@@ -67,7 +84,7 @@ export function resolveEditionActionState(
     canCollect &&
       params.connected &&
       params.solBalance !== null &&
-      params.solBalance < edition.priceSol
+      params.solBalance < finalPriceSol
   );
 
   if (params.isOwned) {
@@ -75,6 +92,7 @@ export function resolveEditionActionState(
       kind: 'owned',
       statusLabel: 'Owned',
       ctaLabel: 'Owned',
+      finalPriceSol,
       isMinted,
       hasLiveVoucher,
       isCreator,
@@ -89,6 +107,7 @@ export function resolveEditionActionState(
       kind: 'sold',
       statusLabel: 'Sold',
       ctaLabel: 'Sold',
+      finalPriceSol,
       isMinted: true,
       hasLiveVoucher,
       isCreator,
@@ -103,6 +122,7 @@ export function resolveEditionActionState(
       kind: 'creator',
       statusLabel: 'Your Listing',
       ctaLabel: 'Your Listing',
+      finalPriceSol,
       isMinted: false,
       hasLiveVoucher,
       isCreator: true,
@@ -114,9 +134,10 @@ export function resolveEditionActionState(
 
   if (!hasLiveVoucher) {
     return {
-      kind: 'exhibition',
-      statusLabel: 'Exhibition',
-      ctaLabel: 'Inspect',
+      kind: 'unavailable',
+      statusLabel: 'Unavailable',
+      ctaLabel: 'Unavailable',
+      finalPriceSol,
       isMinted: false,
       hasLiveVoucher: false,
       isCreator: false,
@@ -130,27 +151,29 @@ export function resolveEditionActionState(
     return {
       kind: 'connect_to_collect',
       statusLabel: 'Available',
-      ctaLabel: 'Connect & Collect',
+      ctaLabel: 'Buy Now',
+      finalPriceSol,
       isMinted: false,
       hasLiveVoucher: true,
       isCreator: false,
       canCollect: true,
       isLowBalance: false,
-      helperMessage: `Connect your Solana wallet to collect "${edition.title}" (${edition.code}) for ${formatSol(edition.priceSol, 2)}.`,
+      helperMessage: `Connect your Solana wallet to buy "${edition.title}" (${edition.code}) for ${formatSol(finalPriceSol, 4)}.`,
     };
   }
 
   return {
     kind: 'collect',
     statusLabel: 'Available',
-    ctaLabel: 'Collect',
+    ctaLabel: 'Buy Now',
+    finalPriceSol,
     isMinted: false,
     hasLiveVoucher: true,
     isCreator: false,
     canCollect: true,
     isLowBalance,
     helperMessage: isLowBalance
-      ? `Your SOL balance (${params.solBalance!.toFixed(4)} SOL) is lower than ${formatSol(edition.priceSol, 2)}.`
+      ? `Your SOL balance (${params.solBalance!.toFixed(4)} SOL) is lower than ${formatSol(finalPriceSol, 4)}.`
       : null,
   };
 }
@@ -286,11 +309,16 @@ export function filterAndSortListings(
           ? 30 * 24 * 60 * 60 * 1000
           : null;
 
+  const normalizedCreatorSlug = criteria.creatorSlug?.trim().toLowerCase() || '';
+
   const filtered = listings.filter((item) => {
     if (item.status === 'cancelled') {
       return false;
     }
     if (item.priceSol < MIN_LISTING_PRICE_SOL) {
+      return false;
+    }
+    if (normalizedCreatorSlug && item.creatorSlug?.toLowerCase() !== normalizedCreatorSlug) {
       return false;
     }
     if (typeSet.size > 0 && !typeSet.has(item.nftType)) {
@@ -302,10 +330,11 @@ export function filterAndSortListings(
     if (criteria.verifiedOnly && !(item.voucher && item.creatorSignatureBase58)) {
       return false;
     }
-    if (item.priceSol < safeMinPrice) {
+    const displayPrice = getEditionDisplayPriceSol(item);
+    if (displayPrice < safeMinPrice) {
       return false;
     }
-    if (criteria.maxPriceSol !== null && item.priceSol > criteria.maxPriceSol) {
+    if (criteria.maxPriceSol !== null && displayPrice > criteria.maxPriceSol) {
       return false;
     }
     if (windowMs !== null) {
@@ -329,10 +358,10 @@ export function filterAndSortListings(
   const sorted = [...filtered];
   switch (criteria.sortBy) {
     case 'price-asc':
-      sorted.sort((a, b) => a.priceSol - b.priceSol);
+      sorted.sort((a, b) => getEditionDisplayPriceSol(a) - getEditionDisplayPriceSol(b));
       break;
     case 'price-desc':
-      sorted.sort((a, b) => b.priceSol - a.priceSol);
+      sorted.sort((a, b) => getEditionDisplayPriceSol(b) - getEditionDisplayPriceSol(a));
       break;
     case 'newest':
       sorted.sort((a, b) => Date.parse(b.publishedAtIso) - Date.parse(a.publishedAtIso));

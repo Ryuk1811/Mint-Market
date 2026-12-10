@@ -26,6 +26,7 @@ export interface Env {
   FIREBASE_PROJECT_ID?: string;
   MINT_MARKET_R2?: R2Bucket;
   MINT_MARKET_DB?: D1Database;
+  INDEXNOW_KEY?: string;
 }
 
 const CANONICAL_TREASURY = '98iB5m7uiZgjnSaLSovHS4qyNpzrZdzgCdFLegTNZqWa';

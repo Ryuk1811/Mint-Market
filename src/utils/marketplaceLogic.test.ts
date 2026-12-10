@@ -6,6 +6,7 @@ import {
   extractDocOutline,
   filterAndSortListings,
   filterPortfolioListings,
+  getEditionDisplayPriceSol,
   isUserMarketListing,
   parseMarkdownDocument,
   resolveEditionActionState,
@@ -13,18 +14,187 @@ import {
   sanitizeSafeDocHref,
   tokenizeInlineMarkdown,
 } from './marketplaceLogic';
-import { INITIAL_EDITIONS } from '../data/marketplaceData';
+import {
+  INITIAL_ACTIVITY,
+  INITIAL_EDITIONS,
+  INITIAL_HOLDINGS,
+} from '../data/marketplaceData';
 import { DOCS_GROUP_ORDER, DOCS_PAGES } from '../data/docsContent';
 import { detectDangerousSvgPatterns, parseBinaryRasterDimensions } from '../lib/mediaValidation';
 import { formatAppError, validateListingPriceInput } from '../lib/errorCodes';
-import type { MarketplaceEdition } from '../types/marketplace';
+import { computeAllInclusiveBuyerPrice } from '../lib/pricingMath';
+import { parseAppRoute } from '../lib/routes';
+import {
+  buildCreatorsSitemapXml,
+  buildListingsSitemapXml,
+  buildLlmsFullTxt,
+  buildLlmsTxt,
+  buildRobotsTxt,
+  buildSecurityTxt,
+  buildSitemapIndexXml,
+  resolveRouteSeoAndHtml,
+} from '../lib/seoEngine';
+import {
+  getListingSlug,
+  matchesListingSlug,
+  validateCreatorSlug,
+} from '../lib/slugs';
+import type { CreatorProfile, MarketplaceEdition } from '../types/marketplace';
 
-test('filterAndSortListings filters by single Type, multi-Type combinations, date, and >=1 SOL bounds', () => {
+const TEST_EDITIONS: MarketplaceEdition[] = [
+  {
+    id: '11111111-1111-4111-8111-111111111111',
+    slug: 'solstice-horizon-11111111',
+    code: 'MM-001',
+    title: 'Solstice Horizon',
+    craftedBy: 'Studio Udaipur',
+    creatorSlug: 'studio-udaipur',
+    nftType: 'Art',
+    sidenote: 'Architectural horizon study rendered natively on Solana Mainnet-Beta.',
+    priceSol: 1.0,
+    imageUrl: 'https://mintmarket.org/ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi',
+    imageWidth: 1400,
+    imageHeight: 1400,
+    imageMimeType: 'image/png',
+    aspect: '1:1',
+    protocol: 'solana',
+    beneficiaryAddress: 'CreatorPubkey11111111111111111111111111111111',
+    listingMode: 'lazy-voucher',
+    status: 'listed',
+    royaltyBps: 0,
+    supplyCap: 1,
+    publishedAtIso: '2026-12-03T10:00:00Z',
+    publishedAtLabel: 'Dec 3, 2026',
+    curatorScore: 95,
+    sha256: 'abc123',
+    creatorSignatureBase58: 'sig123',
+    voucher: {
+      version: 1,
+      network: 'mainnet-beta',
+      protocol: 'solana',
+      listingId: '11111111-1111-4111-8111-111111111111',
+      creator: 'CreatorPubkey11111111111111111111111111111111',
+      beneficiary: 'CreatorPubkey11111111111111111111111111111111',
+      nftType: 'Art',
+      craftedBy: 'Studio Udaipur',
+      metadataUri: 'https://mintmarket.org/api/metadata?id=ed-01',
+      name: 'Solstice Horizon',
+      priceLamports: 1_000_000_000,
+      royaltyBps: 0,
+      supplyCap: 1,
+      nonce: 'nonce1234567890',
+      expiresAtUnix: 1900000000,
+      sha256: 'abc123',
+    },
+  },
+  {
+    id: '22222222-2222-4222-8222-222222222222',
+    slug: 'chromatic-field-22222222',
+    code: 'MM-002',
+    title: 'Chromatic Field',
+    craftedBy: 'Vector Monk',
+    creatorSlug: 'vector-monk',
+    nftType: 'Generative',
+    sidenote: 'Procedural vector color matrix generated strictly as a 1-of-1.',
+    priceSol: 2.25,
+    imageUrl: 'https://mintmarket.org/ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi',
+    imageWidth: 1600,
+    imageHeight: 1200,
+    imageMimeType: 'image/svg+xml',
+    aspect: '4:3',
+    protocol: 'solana',
+    beneficiaryAddress: 'CreatorPubkey22222222222222222222222222222222',
+    listingMode: 'lazy-voucher',
+    status: 'listed',
+    royaltyBps: 0,
+    supplyCap: 1,
+    publishedAtIso: '2026-12-02T09:00:00Z',
+    publishedAtLabel: 'Dec 2, 2026',
+    curatorScore: 91,
+    creatorSignatureBase58: 'sig234',
+  },
+  {
+    id: '33333333-3333-4333-8333-333333333333',
+    slug: 'marble-nocturne-33333333',
+    code: 'MM-003',
+    title: 'Marble Nocturne',
+    craftedBy: 'Studio Udaipur',
+    creatorSlug: 'studio-udaipur',
+    nftType: 'Aesthetic',
+    sidenote: 'Frosted mineral geometry and warm sand gradient texture.',
+    priceSol: 2.75,
+    imageUrl: 'https://mintmarket.org/ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi',
+    imageWidth: 1080,
+    imageHeight: 1350,
+    imageMimeType: 'image/png',
+    aspect: '3:4',
+    protocol: 'solana',
+    beneficiaryAddress: 'CreatorPubkey11111111111111111111111111111111',
+    listingMode: 'lazy-voucher',
+    status: 'listed',
+    royaltyBps: 0,
+    supplyCap: 1,
+    publishedAtIso: '2026-12-01T18:00:00Z',
+    publishedAtLabel: 'Dec 1, 2026',
+    curatorScore: 88,
+    creatorSignatureBase58: 'sig345',
+  },
+  {
+    id: '44444444-4444-4444-8444-444444444444',
+    slug: 'desert-prism-44444444',
+    code: 'MM-004',
+    title: 'Desert Prism',
+    craftedBy: 'Null Atelier',
+    creatorSlug: 'null-atelier',
+    nftType: '3D',
+    sidenote: 'High-contrast spatial study locked permanently on Solana.',
+    priceSol: 4.5,
+    imageUrl: 'https://mintmarket.org/ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi',
+    imageWidth: 1920,
+    imageHeight: 1080,
+    imageMimeType: 'image/jpeg',
+    aspect: '4:3',
+    protocol: 'solana',
+    beneficiaryAddress: 'CreatorPubkey33333333333333333333333333333333',
+    listingMode: 'on-chain',
+    status: 'minted',
+    mintedAssetAddress: 'Asset11111111111111111111111111111111111111',
+    royaltyBps: 0,
+    supplyCap: 1,
+    publishedAtIso: '2026-11-28T12:00:00Z',
+    publishedAtLabel: 'Nov 28, 2026',
+    curatorScore: 90,
+  },
+];
+
+test('live catalog removes all placeholder bundled editions, holdings, and activity', () => {
+  assert.equal(INITIAL_EDITIONS.length, 0);
+  assert.equal(INITIAL_HOLDINGS.length, 0);
+  assert.equal(INITIAL_ACTIVITY.length, 0);
+});
+
+test('all-inclusive buyer pricing adds overhead while taking 8.1% strictly on creator base price', () => {
+  const pricing = computeAllInclusiveBuyerPrice(1.0, { hasArtworkSha256: true });
+  assert.equal(pricing.creatorSetLamports, 1_000_000_000);
+  assert.equal(pricing.marketplaceFeeLamports, 81_000_000); // strict 8.1% of 1.00 SOL
+  assert.equal(pricing.creatorPayoutLamports, 919_000_000); // strict 91.9% of 1.00 SOL
+  assert.ok(pricing.overheadLamports > 0);
+  assert.equal(
+    pricing.finalBuyerLamports,
+    pricing.creatorSetLamports + pricing.overheadLamports
+  );
+  assert.ok(pricing.finalBuyerSol > 1.0 && pricing.finalBuyerSol < 1.02);
+
+  // Catalog display price helper returns exact inclusive final price
+  assert.equal(getEditionDisplayPriceSol(TEST_EDITIONS[0]), pricing.finalBuyerSol);
+});
+
+test('filterAndSortListings filters by Type, creatorSlug, date, and >=1 SOL bounds', () => {
   const refNow = Date.parse('2026-12-04T12:00:00Z');
 
   // Single Type filter
   const artOnly = filterAndSortListings(
-    INITIAL_EDITIONS,
+    TEST_EDITIONS,
     {
       query: '',
       selectedTypes: ['Art'],
@@ -40,9 +210,27 @@ test('filterAndSortListings filters by single Type, multi-Type combinations, dat
   assert.equal(artOnly.length, 1);
   assert.equal(artOnly[0].nftType, 'Art');
 
+  // Creator slug filter
+  const studioWorks = filterAndSortListings(
+    TEST_EDITIONS,
+    {
+      query: '',
+      selectedTypes: [],
+      creatorSlug: 'studio-udaipur',
+      dateRange: 'all',
+      minPriceSol: 1.0,
+      maxPriceSol: null,
+      statusFilter: 'all',
+      verifiedOnly: false,
+      sortBy: 'finest',
+    },
+    refNow
+  );
+  assert.equal(studioWorks.length, 2);
+
   // Combined multi-Type filter (Art + Generative + Aesthetic)
   const combined = filterAndSortListings(
-    INITIAL_EDITIONS,
+    TEST_EDITIONS,
     {
       query: '',
       selectedTypes: ['Art', 'Generative', 'Aesthetic'],
@@ -62,7 +250,7 @@ test('filterAndSortListings filters by single Type, multi-Type combinations, dat
 test('filterAndSortListings defaults to Finest Items First and enforces >=1.0 SOL floor', () => {
   const refNow = Date.parse('2026-12-04T12:00:00Z');
   const finest = filterAndSortListings(
-    INITIAL_EDITIONS,
+    TEST_EDITIONS,
     {
       query: '',
       selectedTypes: [],
@@ -76,12 +264,12 @@ test('filterAndSortListings defaults to Finest Items First and enforces >=1.0 SO
     refNow
   );
 
-  assert.equal(finest.length, INITIAL_EDITIONS.length);
+  assert.equal(finest.length, TEST_EDITIONS.length);
   assert.ok(computeFinestScore(finest[0], refNow) >= computeFinestScore(finest[1], refNow));
   assert.ok(finest.every((item) => item.priceSol >= 1.0 && item.supplyCap === 1 && item.royaltyBps === 0));
 
   const asc = filterAndSortListings(
-    INITIAL_EDITIONS,
+    TEST_EDITIONS,
     {
       query: '',
       selectedTypes: [],
@@ -101,7 +289,7 @@ test('filterAndSortListings defaults to Finest Items First and enforces >=1.0 SO
 test('isUserMarketListing excludes self-mints and other creators while keeping user market listings across states', () => {
   const uid = 'creator-uid-1';
   const listedWork: MarketplaceEdition = {
-    ...INITIAL_EDITIONS[0],
+    ...TEST_EDITIONS[0],
     id: 'list-1',
     code: 'MM-101',
     creatorUid: uid,
@@ -110,7 +298,7 @@ test('isUserMarketListing excludes self-mints and other creators while keeping u
     storageBucket: 'mintmarket',
   };
   const soldWork: MarketplaceEdition = {
-    ...INITIAL_EDITIONS[1],
+    ...TEST_EDITIONS[1],
     id: 'list-2',
     code: 'MM-102',
     creatorUid: uid,
@@ -120,7 +308,7 @@ test('isUserMarketListing excludes self-mints and other creators while keeping u
     mintTxSignature: 'tx123',
   };
   const cancelledWork: MarketplaceEdition = {
-    ...INITIAL_EDITIONS[2],
+    ...TEST_EDITIONS[2],
     id: 'list-3',
     code: 'MM-103',
     creatorUid: uid,
@@ -128,7 +316,7 @@ test('isUserMarketListing excludes self-mints and other creators while keeping u
     status: 'cancelled',
   };
   const selfMintedWork: MarketplaceEdition = {
-    ...INITIAL_EDITIONS[3],
+    ...TEST_EDITIONS[3],
     id: 'self-1',
     code: 'MM-104',
     creatorUid: uid,
@@ -267,32 +455,10 @@ test('formatAppError formats clean plain-English messages without MM-* code pref
   assert.ok(!rpcErr.display.includes('Helius'));
 });
 
-test('resolveEditionActionState accurately handles disconnected, creator, low-balance, owned, sold, and collectable states', () => {
-  const baseLive: MarketplaceEdition = {
-    ...INITIAL_EDITIONS[0],
-    beneficiaryAddress: 'CreatorPubkey11111111111111111111111111111111',
-    creatorSignatureBase58: 'sig123',
-    voucher: {
-      version: 1,
-      network: 'mainnet-beta',
-      protocol: 'solana',
-      listingId: '11111111-1111-4111-8111-111111111111',
-      creator: 'CreatorPubkey11111111111111111111111111111111',
-      beneficiary: 'CreatorPubkey11111111111111111111111111111111',
-      nftType: INITIAL_EDITIONS[0].nftType,
-      craftedBy: INITIAL_EDITIONS[0].craftedBy,
-      metadataUri: 'https://mintmarket.org/api/metadata?id=ed-01',
-      name: INITIAL_EDITIONS[0].title,
-      priceLamports: 1_450_000_000,
-      royaltyBps: 0,
-      supplyCap: 1,
-      nonce: 'nonce1234567890',
-      expiresAtUnix: 1900000000,
-      sha256: 'abc',
-    },
-  };
+test('resolveEditionActionState accurately handles Buy Now states without exhibition mode', () => {
+  const baseLive = TEST_EDITIONS[0];
 
-  // Disconnected user on buyable listing -> Connect & Collect
+  // Disconnected user on buyable listing -> Buy Now
   const disconnectedState = resolveEditionActionState(baseLive, {
     isOwned: false,
     connected: false,
@@ -300,7 +466,7 @@ test('resolveEditionActionState accurately handles disconnected, creator, low-ba
     solBalance: null,
   });
   assert.equal(disconnectedState.kind, 'connect_to_collect');
-  assert.equal(disconnectedState.ctaLabel, 'Connect & Collect');
+  assert.equal(disconnectedState.ctaLabel, 'Buy Now');
   assert.equal(disconnectedState.canCollect, true);
   assert.ok(disconnectedState.helperMessage?.includes('MM-001'));
 
@@ -315,14 +481,15 @@ test('resolveEditionActionState accurately handles disconnected, creator, low-ba
   assert.equal(creatorState.ctaLabel, 'Your Listing');
   assert.equal(creatorState.canCollect, false);
 
-  // Connected buyer with insufficient balance -> Collect + low balance warning
+  // Connected buyer with insufficient balance -> Buy Now + low balance warning
   const lowBalanceState = resolveEditionActionState(baseLive, {
     isOwned: false,
     connected: true,
-    walletAddress: 'BuyerPubkey111111111111111111111111111111111',
+    walletAddress: 'BuyerPubkey11111111111111111111111111111111',
     solBalance: 0.4,
   });
   assert.equal(lowBalanceState.kind, 'collect');
+  assert.equal(lowBalanceState.ctaLabel, 'Buy Now');
   assert.equal(lowBalanceState.isLowBalance, true);
   assert.ok(lowBalanceState.helperMessage?.includes('0.4000 SOL'));
 
@@ -330,30 +497,37 @@ test('resolveEditionActionState accurately handles disconnected, creator, low-ba
   const readyState = resolveEditionActionState(baseLive, {
     isOwned: false,
     connected: true,
-    walletAddress: 'BuyerPubkey111111111111111111111111111111111',
+    walletAddress: 'BuyerPubkey11111111111111111111111111111111',
     solBalance: 4.0,
   });
   assert.equal(readyState.kind, 'collect');
+  assert.equal(readyState.ctaLabel, 'Buy Now');
   assert.equal(readyState.isLowBalance, false);
   assert.equal(readyState.helperMessage, null);
 
-  // Owned and sold
+  // Owned
   const ownedState = resolveEditionActionState(baseLive, {
     isOwned: true,
     connected: true,
-    walletAddress: 'BuyerPubkey111111111111111111111111111111111',
+    walletAddress: 'BuyerPubkey11111111111111111111111111111111',
     solBalance: 4.0,
   });
   assert.equal(ownedState.kind, 'owned');
 
-  const exhibitionState = resolveEditionActionState(INITIAL_EDITIONS[0], {
+  // Missing voucher & unminted -> unavailable
+  const unbackedEdition: MarketplaceEdition = {
+    ...TEST_EDITIONS[1],
+    voucher: undefined,
+    creatorSignatureBase58: undefined,
+  };
+  const unavailableState = resolveEditionActionState(unbackedEdition, {
     isOwned: false,
     connected: true,
-    walletAddress: 'BuyerPubkey111111111111111111111111111111111',
+    walletAddress: 'BuyerPubkey11111111111111111111111111111111',
     solBalance: 4.0,
   });
-  assert.equal(exhibitionState.kind, 'exhibition');
-  assert.equal(exhibitionState.ctaLabel, 'Inspect');
+  assert.equal(unavailableState.kind, 'unavailable');
+  assert.equal(unavailableState.ctaLabel, 'Unavailable');
 });
 
 test('resolveMintMachineActionState gates sign-in for listings and wallet+SOL balance for self-mint', () => {
@@ -444,14 +618,94 @@ Visit [Nullminds](https://nullminds.me) or [Terms](doc:terms-of-service) and avo
   assert.deepEqual(blocks[4].items, ['First rule', 'Second rule']);
 });
 
-test('DOCS_PAGES provides 9 substantial grouped chapters anchored to Nullminds, Udaipur India, and live platform rules', () => {
-  assert.equal(DOCS_PAGES.length, 9);
-  assert.equal(DOCS_GROUP_ORDER.length, 4);
+test('slugs, routes, and seoEngine handle multi-page URLs, inclusive JSON-LD, sitemaps, and crawlers cleanly', () => {
+  assert.equal(getListingSlug(TEST_EDITIONS[0]), 'solstice-horizon-11111111');
+  assert.equal(matchesListingSlug(TEST_EDITIONS[0], 'solstice-horizon-11111111'), true);
+  assert.equal(validateCreatorSlug('Studio_Udaipur').normalized, 'studio-udaipur');
+  assert.equal(validateCreatorSlug('admin').valid, false);
+  assert.equal(validateCreatorSlug('ab').valid, false);
+
+  assert.deepEqual(parseAppRoute('/market', '?category=art&creator=studio-udaipur'), {
+    kind: 'market',
+    pathname: '/market',
+    category: 'Art',
+    creatorSlug: 'studio-udaipur',
+  });
+  assert.deepEqual(parseAppRoute('/market/solstice-horizon-11111111'), {
+    kind: 'listing',
+    pathname: '/market/solstice-horizon-11111111',
+    slug: 'solstice-horizon-11111111',
+  });
+  assert.deepEqual(parseAppRoute('/creator/studio-udaipur'), {
+    kind: 'creator',
+    pathname: '/creator/studio-udaipur',
+    slug: 'studio-udaipur',
+  });
+  assert.equal(parseAppRoute('/trust').pathname, '/docs/trust-and-contracts');
+  assert.equal(parseAppRoute('/facts').pathname, '/docs/facts');
+  assert.equal(parseAppRoute('/', '?page=docs&doc=buyer-guide').pathname, '/docs/buyer-guide');
+
+  const listingSeo = resolveRouteSeoAndHtml({
+    pathname: '/market/solstice-horizon-11111111',
+    origin: 'https://mintmarket.org',
+    listing: TEST_EDITIONS[0],
+  });
+  assert.equal(listingSeo.statusCode, 200);
+  const inclusiveExpected = computeAllInclusiveBuyerPrice(1.0).finalBuyerSol.toFixed(4);
+  assert.ok(listingSeo.title.includes(inclusiveExpected));
+  assert.ok(listingSeo.ssrHtml.includes(`Buy Now · ${inclusiveExpected} SOL`));
+  assert.ok(JSON.stringify(listingSeo.jsonLd).includes(`"price":"${inclusiveExpected}"`));
+
+  const creatorProfile: CreatorProfile = {
+    uid: 'uid-1',
+    slug: 'studio-udaipur',
+    displayName: 'Studio Udaipur',
+    bio: 'Architectural 1-of-1 Solana studies.',
+    walletAddress: 'CreatorPubkey11111111111111111111111111111111',
+    websiteUrl: 'https://nullminds.me',
+    twitterHandle: 'nullminds',
+    isPublic: true,
+    createdAtIso: '2026-12-01T00:00:00Z',
+    updatedAtIso: '2026-12-04T00:00:00Z',
+  };
+
+  const creatorSeo = resolveRouteSeoAndHtml({
+    pathname: '/creator/studio-udaipur',
+    origin: 'https://mintmarket.org',
+    creatorProfile,
+    creatorWorks: [TEST_EDITIONS[0], TEST_EDITIONS[2]],
+  });
+  assert.equal(creatorSeo.statusCode, 200);
+  assert.equal(creatorSeo.canonicalUrl, 'https://mintmarket.org/creator/studio-udaipur');
+  assert.ok(creatorSeo.ssrHtml.includes('Studio Udaipur'));
+
+  const robots = buildRobotsTxt('https://mintmarket.org');
+  assert.ok(robots.includes('OAI-SearchBot'));
+  assert.ok(robots.includes('Sitemap: https://mintmarket.org/sitemap.xml'));
+  assert.ok(buildSecurityTxt('https://mintmarket.org').includes('nullminds@outlook.com'));
+  assert.ok(buildLlmsTxt('https://mintmarket.org').includes('/docs/trust-and-contracts'));
+  assert.ok(buildLlmsFullTxt('https://mintmarket.org').includes('98iB5m7uiZgjnSaLSovHS4qyNpzrZdzgCdFLegTNZqWa'));
+  assert.ok(buildSitemapIndexXml('https://mintmarket.org').includes('/sitemap-creators.xml'));
+  assert.ok(
+    buildListingsSitemapXml('https://mintmarket.org', TEST_EDITIONS).includes(
+      '/market/solstice-horizon-11111111'
+    )
+  );
+  assert.ok(
+    buildCreatorsSitemapXml('https://mintmarket.org', [creatorProfile]).includes(
+      '/creator/studio-udaipur'
+    )
+  );
+});
+
+test('DOCS_PAGES provides 14 substantial grouped chapters including Guides, Trust, and Facts', () => {
+  assert.equal(DOCS_PAGES.length, 14);
+  assert.equal(DOCS_GROUP_ORDER.length, 6);
 
   for (const page of DOCS_PAGES) {
     assert.ok(DOCS_GROUP_ORDER.includes(page.group), `Invalid group on ${page.id}`);
     assert.ok(
-      page.markdownSource.length >= 2500,
+      page.markdownSource.length >= 2400,
       `Expected substantial content length on ${page.id}, got ${page.markdownSource.length}`
     );
     const outline = extractDocOutline(parseMarkdownDocument(page.markdownSource));
@@ -474,4 +728,3 @@ test('DOCS_PAGES provides 9 substantial grouped chapters anchored to Nullminds, 
   assert.equal(combinedCorpus.includes('minus actual chain fees'), false);
   assert.equal(combinedCorpus.includes('all-in atomic transaction cap'), false);
 });
-

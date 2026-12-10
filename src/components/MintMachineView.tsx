@@ -31,6 +31,7 @@ import {
   checkSha256DuplicateInFirestore,
   commitListingSettlement,
   getFirebaseIdToken,
+  persistCreatorSelfMint,
   publishAuthOnlyListingToBackend,
 } from '../lib/firestoreLedger';
 import { fetchServerSecurityChallenge, secureApiJson } from '../lib/secureApiClient';
@@ -40,9 +41,12 @@ import {
   validateMediaFileInBrowser,
 } from '../lib/mediaValidation';
 import { NFT_TYPES, getNftTypeMeta } from '../lib/nftTypes';
+import { getMarketListingPath } from '../lib/routes';
+import { getListingSlug } from '../lib/slugs';
 import {
   MIN_LISTING_PRICE_SOL,
   SELF_MINT_TOTAL_SOL,
+  computeAllInclusiveBuyerPrice,
   isValidSolanaAddress,
 } from '../lib/solanaConfig';
 import type {
@@ -69,6 +73,7 @@ interface MintMachineViewProps {
   ) => void;
   nextSequenceNumber: number;
   onNavigate: (tab: NavTabId) => void;
+  onNavigateUrl?: (url: string) => void;
   onAtomicEvent: (event: AtomicEventEntry) => void;
   isSignedIn: boolean;
   onRequireSignIn: () => void;
@@ -81,6 +86,7 @@ export function MintMachineView({
   onSelfMinted,
   nextSequenceNumber,
   onNavigate,
+  onNavigateUrl,
   onAtomicEvent,
   isSignedIn,
   onRequireSignIn,
@@ -118,6 +124,7 @@ export function MintMachineView({
   const [mintConfirmation, setMintConfirmation] = useState<{
     message: string;
     mode: 'mintmarket-listing' | 'self-mint';
+    listingPath?: string;
     txSignature?: string;
     assetAddress?: string;
   } | null>(null);
@@ -316,7 +323,7 @@ export function MintMachineView({
     // "Sign In to Publish" or "Connect Wallet to Mint" so actions are never dead ends.
     if (config.publishMode === 'mintmarket-listing') {
       if (!isSignedIn) {
-        setActionError('Account required: Sign in to publish gasless listings on Mint Market.');
+        setActionError('Sign in to publish your listing with zero upfront fees.');
         onRequireSignIn();
         return;
       }
@@ -495,12 +502,16 @@ export function MintMachineView({
         const persistedEdition = await publishAuthOnlyListingToBackend(draftEdition);
         pushStageEvent('committed', `Published ${persistedEdition.title} (${code}) to Mint Market.`);
         onLazyListed(persistedEdition);
+        const displaySol = computeAllInclusiveBuyerPrice(listingPriceSol, {
+          hasArtworkSha256: Boolean(media.sha256),
+        }).finalBuyerSol;
         setMintConfirmation({
           mode: 'mintmarket-listing',
-          message: `Published ${persistedEdition.title} (${code}) on Mint Market for ${formatSol(
-            listingPriceSol,
-            2
-          )}.`,
+          listingPath: getMarketListingPath(persistedEdition),
+          message: `Published ${persistedEdition.title} (${code}) on Mint Market (${formatSol(
+            displaySol,
+            4
+          )}).`,
         });
       } else {
         const minted = await executeCreatorSelfMint({
@@ -547,6 +558,7 @@ export function MintMachineView({
 
         const newEdition: MarketplaceEdition = {
           id: listingId,
+          slug: getListingSlug({ id: listingId, title: cleanName }),
           code,
           title: cleanName,
           nftType: config.nftType,
@@ -593,6 +605,10 @@ export function MintMachineView({
           selfMintOverheadLamports: minted.selfMintOverheadLamports,
           sha256: media.sha256,
         };
+
+        if (isSignedIn) {
+          void persistCreatorSelfMint(newEdition);
+        }
 
         onSelfMinted(newEdition, {
           txSignature: minted.txSignature,
@@ -1128,7 +1144,7 @@ export function MintMachineView({
                       : 'text-[#4B4039] hover:text-[#1F1916]'
                   }`}
                 >
-                  MintMarket Listing
+                  Mint Market Listing
                 </button>
                 <button
                   type="button"
@@ -1151,7 +1167,7 @@ export function MintMachineView({
               <p className="font-body text-xs text-[#2A221D] leading-relaxed">
                 {config.publishMode === 'mintmarket-listing'
                   ? 'List your 1-of-1 artwork with your account — no wallet connection or upfront fees required. An 8.1% marketplace fee applies when sold.'
-                  : 'Create your 1-of-1 artwork directly inside your connected Solana wallet for an absolute 0.025 SOL fee.'}
+                  : 'Create your 1-of-1 artwork directly inside your connected Solana wallet for a fixed 0.025 SOL fee.'}
               </p>
             </div>
 
@@ -1283,24 +1299,49 @@ export function MintMachineView({
                       rel="noreferrer"
                       className="inline-flex items-center gap-1 text-[#1F1916] font-semibold hover:underline"
                     >
-                      <span>On-Chain Asset</span>
+                      <span>View Collectible</span>
                       <ExternalLink size={12} />
                     </a>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('mint-market')}
+                  {mintConfirmation.listingPath && (
+                    <a
+                      href={mintConfirmation.listingPath}
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                        if (onNavigateUrl) {
+                          e.preventDefault();
+                          onNavigateUrl(mintConfirmation.listingPath!);
+                        }
+                      }}
+                      className="text-[#D81B80] font-semibold hover:underline"
+                    >
+                      Open Listing Page &rarr;
+                    </a>
+                  )}
+                  <a
+                    href="/market"
+                    onClick={(e) => {
+                      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                      e.preventDefault();
+                      if (onNavigateUrl) onNavigateUrl('/market');
+                      else onNavigate('mint-market');
+                    }}
                     className="text-[#D81B80] font-semibold hover:underline cursor-pointer"
                   >
                     View in Mint Market &rarr;
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('portfolio')}
+                  </a>
+                  <a
+                    href="/portfolio"
+                    onClick={(e) => {
+                      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                      e.preventDefault();
+                      if (onNavigateUrl) onNavigateUrl('/portfolio');
+                      else onNavigate('portfolio');
+                    }}
                     className="text-[#1F1916] font-semibold hover:underline cursor-pointer"
                   >
                     Open Portfolio &rarr;
-                  </button>
+                  </a>
                 </div>
               </div>
             )}

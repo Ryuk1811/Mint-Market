@@ -100,10 +100,26 @@ export interface MarketplaceEdition {
   permanentImageUri?: string;
   permanentMetadataUri?: string;
   purgedAtIso?: string;
+  slug?: string;
+  creatorSlug?: string;
+  updatedAtIso?: string;
   artworkMarkerPubkey?: string;
   listingMarkerPubkey?: string;
   netPlatformFeeLamports?: number;
   selfMintOverheadLamports?: number;
+}
+
+export interface CreatorProfile {
+  uid: string;
+  slug: string;
+  displayName: string;
+  bio: string;
+  walletAddress?: string;
+  websiteUrl?: string;
+  twitterHandle?: string;
+  isPublic: boolean;
+  createdAtIso?: string;
+  updatedAtIso?: string;
 }
 
 export type AtomicEventKind =
@@ -167,8 +183,10 @@ export interface MintStudioConfig {
 
 export type DocsGroupId =
   | 'Platform & Economics'
+  | 'Guides & Comparisons'
   | 'Core Legal Policies'
   | 'Regulatory & Compliance'
+  | 'Trust & Verification'
   | 'Security & Operations';
 
 export interface DocsSectionPage {

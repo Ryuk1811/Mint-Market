@@ -18,6 +18,8 @@ import {
   Wallet,
 } from 'lucide-react';
 import { NFT_TYPES, getNftTypeMeta } from '../lib/nftTypes';
+import { getMarketFilterPath, getNavTabPath } from '../lib/routes';
+import { computeAllInclusiveBuyerPrice } from '../lib/solanaConfig';
 import type { MarketplaceEdition, NavTabId, NftType } from '../types/marketplace';
 import {
   AUTHENTIC_NFT_IMAGES,
@@ -31,12 +33,36 @@ interface HomeViewProps {
   onNavigate: (tab: NavTabId) => void;
   onJumpToCategory: (nftType: NftType) => void;
   onInspectEdition?: (edition: MarketplaceEdition) => void;
+  onNavigateUrl?: (url: string) => void;
 }
 
 export function HomeView({
   onNavigate,
   onJumpToCategory,
+  onNavigateUrl,
 }: HomeViewProps) {
+  const handleTabAnchor = (e: React.MouseEvent<HTMLAnchorElement>, tab: NavTabId) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    if (onNavigateUrl) {
+      onNavigateUrl(getNavTabPath(tab));
+    } else {
+      onNavigate(tab);
+    }
+  };
+
+  const handleCategoryAnchor = (
+    e: React.MouseEvent<HTMLAnchorElement>,
+    nftType: NftType
+  ) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    if (onNavigateUrl) {
+      onNavigateUrl(getMarketFilterPath({ category: nftType }));
+    } else {
+      onJumpToCategory(nftType);
+    }
+  };
   const prefersReducedMotion = useReducedMotion();
   const pricing = getLandingPricingConstants();
 
@@ -93,27 +119,27 @@ export function HomeView({
           </div>
 
           <div className="flex flex-wrap items-center gap-3.5 pt-1">
-            <button
-              type="button"
-              onClick={() => onNavigate('mint-market')}
+            <a
+              href="/market"
+              onClick={(e) => handleTabAnchor(e, 'mint-market')}
               data-testid="hero-browse-market"
-              className="relative overflow-hidden inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs sm:text-[13px] font-semibold cursor-pointer shadow-lg hover:brightness-105 transition-all"
+              className="relative overflow-hidden inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs sm:text-[13px] font-semibold cursor-pointer shadow-lg hover:brightness-105 transition-all no-underline"
             >
               <md-ripple></md-ripple>
               <span>Browse Mint Market</span>
               <ArrowRight size={15} />
-            </button>
+            </a>
 
-            <button
-              type="button"
-              onClick={() => onNavigate('mint-machine')}
+            <a
+              href="/mint"
+              onClick={(e) => handleTabAnchor(e, 'mint-machine')}
               data-testid="hero-open-machine"
-              className="relative overflow-hidden inline-flex items-center gap-2 px-5 py-3 rounded-xl mm-glass-mint text-[#1F1916] border border-[#FFF8EE]/75 font-heading text-xs sm:text-[13px] font-semibold cursor-pointer hover:brightness-98 transition-all"
+              className="relative overflow-hidden inline-flex items-center gap-2 px-5 py-3 rounded-xl mm-glass-mint text-[#1F1916] border border-[#FFF8EE]/75 font-heading text-xs sm:text-[13px] font-semibold cursor-pointer hover:brightness-98 transition-all no-underline"
             >
               <md-ripple></md-ripple>
               <Plus size={15} />
               <span>Open Mint Machine</span>
-            </button>
+            </a>
           </div>
 
           {/* Core Highlights */}
@@ -163,12 +189,12 @@ export function HomeView({
           aria-label="Browse Marketplace by Category"
         >
           {NFT_TYPES.map((typeItem) => (
-            <button
+            <a
               key={typeItem.id}
-              type="button"
-              onClick={() => onJumpToCategory(typeItem.id)}
+              href={getMarketFilterPath({ category: typeItem.id })}
+              onClick={(e) => handleCategoryAnchor(e, typeItem.id)}
               data-testid={`landing-category-${typeItem.id.toLowerCase()}`}
-              className="inline-flex items-center gap-2.5 px-4 sm:px-5 py-2.5 rounded-xl mm-glass-card hover:border-[#D81B80]/70 text-[#1F1916] font-heading text-xs font-semibold cursor-pointer transition-all hover:-translate-y-0.5 shadow-xs"
+              className="inline-flex items-center gap-2.5 px-4 sm:px-5 py-2.5 rounded-xl mm-glass-card hover:border-[#D81B80]/70 text-[#1F1916] font-heading text-xs font-semibold cursor-pointer transition-all hover:-translate-y-0.5 shadow-xs no-underline"
             >
               <span
                 aria-hidden="true"
@@ -179,7 +205,7 @@ export function HomeView({
                 }}
               />
               <span>{typeItem.label}</span>
-            </button>
+            </a>
           ))}
         </div>
       </motion.section>
@@ -378,14 +404,14 @@ export function HomeView({
 
                     <div className="flex items-center justify-between pt-3 border-t border-[#1F1916]/10">
                       <span className="font-heading text-sm sm:text-base font-bold text-[#1F1916] tabular-nums">
-                        {formatSol(card.priceSol, 2)}
+                        {formatSol(computeAllInclusiveBuyerPrice(card.priceSol).finalBuyerSol, 4)}
                       </span>
                       <button
                         type="button"
                         onClick={() => onNavigate('mint-market')}
                         className="px-3.5 py-1.5 rounded-lg bg-[#D81B80] text-[#FFF9FB] font-heading text-[11px] font-semibold cursor-pointer hover:brightness-105 transition-all shadow-xs"
                       >
-                        Collect
+                        Buy Now
                       </button>
                     </div>
                   </article>
@@ -649,7 +675,7 @@ export function HomeView({
 
                     <div className="text-right shrink-0 space-y-0.5">
                       <div className="font-heading text-xs sm:text-sm font-bold text-[#1F1916] tabular-nums">
-                        {formatSol(row.priceSol, 2)}
+                        {formatSol(computeAllInclusiveBuyerPrice(row.priceSol).finalBuyerSol, 4)}
                       </div>
                       <div className={`font-heading text-[11px] font-semibold ${row.statusColor}`}>
                         {row.status}
@@ -746,13 +772,13 @@ export function HomeView({
               </ul>
             </div>
 
-            <button
-              type="button"
-              onClick={() => onNavigate('mint-machine')}
-              className="w-full py-3 px-4 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs font-semibold cursor-pointer hover:brightness-105 transition-all shadow-md"
+            <a
+              href="/mint"
+              onClick={(e) => handleTabAnchor(e, 'mint-machine')}
+              className="block text-center w-full py-3 px-4 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs font-semibold cursor-pointer hover:brightness-105 transition-all shadow-md no-underline"
             >
               Publish a Listing
-            </button>
+            </a>
           </div>
 
           {/* Column 2: Direct Self Mint */}
@@ -799,13 +825,13 @@ export function HomeView({
               </ul>
             </div>
 
-            <button
-              type="button"
-              onClick={() => onNavigate('mint-machine')}
-              className="w-full py-3 px-4 rounded-xl bg-[#1F1916] text-[#FFF9FB] font-heading text-xs font-semibold cursor-pointer hover:brightness-110 transition-all shadow-md"
+            <a
+              href="/mint"
+              onClick={(e) => handleTabAnchor(e, 'mint-machine')}
+              className="block text-center w-full py-3 px-4 rounded-xl bg-[#1F1916] text-[#FFF9FB] font-heading text-xs font-semibold cursor-pointer hover:brightness-110 transition-all shadow-md no-underline"
             >
               Start Direct Self Mint
-            </button>
+            </a>
           </div>
         </div>
 

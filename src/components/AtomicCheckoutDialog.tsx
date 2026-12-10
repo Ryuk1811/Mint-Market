@@ -19,8 +19,7 @@ import {
 import { getSolanaExplorerAddressUrl, getSolanaExplorerTxUrl } from '../lib/heliusClient';
 import { getNftTypeMeta } from '../lib/nftTypes';
 import {
-  computeAtomicPriceSplit,
-  estimateMarketBuyerOverhead,
+  computeAllInclusiveBuyerPrice,
   getClientMarketplaceFeeBps,
 } from '../lib/solanaConfig';
 import type {
@@ -98,16 +97,11 @@ export function AtomicCheckoutDialog({
 
   const hasLiveVoucher = Boolean(edition.voucher && edition.creatorSignatureBase58);
   const feeBps = getClientMarketplaceFeeBps();
-  const solSplit = computeAtomicPriceSplit(edition.priceSol, feeBps, true);
-  const solOverhead = estimateMarketBuyerOverhead(solSplit.totalLamports, {
-    markerCount: 1,
-    signerCount: 3,
+  const inclusivePricing = computeAllInclusiveBuyerPrice(edition.priceSol, {
+    feeBps,
+    hasArtworkSha256: Boolean(edition.sha256 || edition.voucher?.sha256),
   });
-
-  const creatorSolAmount = solSplit.creatorPayoutLamports / 1_000_000_000;
-  const feeSolAmount = solSplit.marketplaceFeeLamports / 1_000_000_000;
-  const overheadSolAmount = solOverhead.totalOverheadLamports / 1_000_000_000;
-  const totalBuyerSol = solOverhead.estimatedTotalBuyerLamports / 1_000_000_000;
+  const totalBuyerSol = inclusivePricing.finalBuyerSol;
 
   const typeMeta = getNftTypeMeta(edition.nftType);
   const isWalletConnected = Boolean(wallet.connected && wallet.publicKey);
@@ -122,8 +116,8 @@ export function AtomicCheckoutDialog({
   const handleCheckout = async () => {
     if (!isWalletConnected || !activeWalletAddress) {
       openWalletModal({
-        title: 'Connect Solana Wallet to Pay',
-        message: `Connect your Solana wallet to collect "${edition.title}" (${edition.code}) for ${formatSol(edition.priceSol, 2)}.`,
+        title: 'Connect Solana Wallet to Buy',
+        message: `Connect your Solana wallet to buy "${edition.title}" (${edition.code}) for ${formatSol(totalBuyerSol, 4)}.`,
       });
       return;
     }
@@ -135,7 +129,7 @@ export function AtomicCheckoutDialog({
 
     if (isInsufficientFunds && solBalance !== null) {
       setErrorMsg(
-        `Insufficient SOL: Your wallet has ${solBalance.toFixed(4)} SOL, but ~${totalBuyerSol.toFixed(4)} SOL is required.`
+        `Insufficient SOL: Your wallet has ${solBalance.toFixed(4)} SOL, but ${formatSol(totalBuyerSol, 4)} is required.`
       );
       return;
     }
@@ -254,7 +248,7 @@ export function AtomicCheckoutDialog({
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-1">
             <span className="font-heading text-xs font-bold text-[#D81B80]">
-              {edition.code} &middot; 1-of-1 Edition &middot; Solana Mainnet
+              {edition.code} &middot; 1-of-1 Edition &middot; Solana
             </span>
             <PHeading
               id="atomic-checkout-title"
@@ -306,42 +300,24 @@ export function AtomicCheckoutDialog({
             </div>
           </div>
           <div className="font-heading text-lg font-bold text-[#D81B80] tabular-nums shrink-0">
-            {formatSol(edition.priceSol, 2)}
+            {formatSol(totalBuyerSol, 4)}
           </div>
         </div>
 
-        {/* Price Breakdown */}
+        {/* Single All-Inclusive Settlement Summary */}
         <div className="rounded-xl border border-[#1F1916]/12 bg-[#E8D8C3]/45 p-4 space-y-2 font-heading text-xs">
           <div className="flex items-center justify-between">
-            <span className="text-[#4B4039]">
-              Creator Proceeds (91.9% to {truncateAddress(edition.beneficiaryAddress, 4, 4)})
-            </span>
-            <span className="text-[#1F1916] font-bold tabular-nums">
-              {formatSol(creatorSolAmount, 4)}
+            <span className="text-[#1F1916] font-bold">Total Price</span>
+            <span className="text-[#D81B80] font-bold tabular-nums text-sm">
+              {formatSol(totalBuyerSol, 4)}
             </span>
           </div>
-          <div className="flex items-center justify-between">
-            <span className="text-[#4B4039]">Platform Fee (8.1%)</span>
-            <span className="text-[#1F1916] tabular-nums">
-              {formatSol(feeSolAmount, 4)}
-            </span>
-          </div>
-          <div className="flex items-center justify-between">
-            <span className="text-[#4B4039]">Network &amp; Minting Fees</span>
-            <span className="text-[#4B4039] tabular-nums">~{formatSol(overheadSolAmount, 5)}</span>
-          </div>
-          <div className="flex items-center justify-between pt-1.5 border-t border-[#1F1916]/10">
-            <span className="text-[#1F1916] font-bold">Estimated Total</span>
-            <span className="text-[#D81B80] font-bold tabular-nums">
-              ~{formatSol(totalBuyerSol, 5)}
-            </span>
-          </div>
-          <div className="flex items-center justify-between text-[11px] text-[#4B4039]">
-            <span>Minted on Solana Mainnet</span>
+          <div className="flex items-center justify-between text-[11px] text-[#4B4039] pt-1.5 border-t border-[#1F1916]/10">
+            <span>Single wallet approval &middot; Solana</span>
             <span>
               {activeWalletAddress
                 ? `${truncateAddress(activeWalletAddress, 4, 4)}${
-                    solBalance !== null ? ` · Bal: ${solBalance.toFixed(4)} SOL` : ''
+                    solBalance !== null ? ` · Balance: ${solBalance.toFixed(4)} SOL` : ''
                   }`
                 : 'Wallet not connected'}
             </span>
@@ -359,7 +335,7 @@ export function AtomicCheckoutDialog({
           <div className="rounded-xl px-4 py-2.5 border border-[#D81B80]/35 bg-[#D81B80]/10 font-heading text-xs text-[#D81B80] flex items-center gap-2">
             <AlertCircle size={14} className="shrink-0" />
             <span>
-              Insufficient SOL: Balance is {solBalance.toFixed(4)} SOL (~{totalBuyerSol.toFixed(4)} SOL required).
+              Insufficient SOL: Balance is {solBalance.toFixed(4)} SOL ({formatSol(totalBuyerSol, 4)} required).
             </span>
           </div>
         )}
@@ -479,7 +455,7 @@ export function AtomicCheckoutDialog({
                         ? 'Insufficient SOL'
                         : busy
                           ? 'Settling on Solana...'
-                          : `Confirm & Pay · ${formatSol(edition.priceSol, 2)}`}
+                          : `Buy Now · ${formatSol(totalBuyerSol, 4)}`}
                 </span>
               </button>
             </>

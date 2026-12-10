@@ -105,7 +105,7 @@ async function getOrDeriveServerEcdhIdentity(masterSecret: string): Promise<{
     .digest();
   // Guarantee scalar is strictly within [1, n-1] for NIST P-256 (order high byte 0xFF)
   scalarSeed[0] &= 0x7f;
-  if (scalarSeed.every((b) => b === 0)) {
+  if (scalarSeed.every((b: number) => b === 0)) {
     scalarSeed[31] = 1;
   }
 

@@ -3,14 +3,15 @@ import { useWallet } from '@solana/wallet-adapter-react';
 import { PHeading, PText } from '@porsche-design-system/components-react';
 import {
   AlertCircle,
+  ArrowUpRight,
   Check,
   ExternalLink,
   ShoppingBag,
-  Wallet,
   X,
 } from 'lucide-react';
 import { getSolanaExplorerAddressUrl, getSolanaExplorerTxUrl } from '../lib/heliusClient';
 import { getNftTypeMeta } from '../lib/nftTypes';
+import { getCreatorPath, getMarketListingPath } from '../lib/routes';
 import type { MarketplaceEdition } from '../types/marketplace';
 import {
   formatSol,
@@ -25,6 +26,7 @@ interface QuickLookDialogProps {
   isOwned: boolean;
   onClose: () => void;
   onAcquire: (edition: MarketplaceEdition) => void;
+  onNavigateUrl?: (url: string) => void;
 }
 
 export function QuickLookDialog({
@@ -32,6 +34,7 @@ export function QuickLookDialog({
   isOwned,
   onClose,
   onAcquire,
+  onNavigateUrl,
 }: QuickLookDialogProps) {
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const { connected, publicKey } = useWallet();
@@ -51,14 +54,16 @@ export function QuickLookDialog({
 
   if (!edition) return null;
 
-  const formattedPrice = formatSol(edition.priceSol, 2);
   const actionState = resolveEditionActionState(edition, {
     isOwned,
     connected,
     walletAddress: publicKey?.toBase58() ?? null,
     solBalance,
   });
+  const formattedPrice = formatSol(actionState.finalPriceSol, 4);
   const typeMeta = getNftTypeMeta(edition.nftType);
+  const listingHref = getMarketListingPath(edition);
+  const creatorHref = edition.creatorSlug ? getCreatorPath(edition.creatorSlug) : null;
 
   const handleActionClick = () => {
     if (!actionState.canCollect) return;
@@ -123,7 +128,23 @@ export function QuickLookDialog({
                     {edition.title}
                   </PHeading>
                   <p className="font-heading text-xs font-semibold text-[#4B4039]">
-                    by {edition.craftedBy}
+                    by{' '}
+                    {creatorHref ? (
+                      <a
+                        href={creatorHref}
+                        onClick={(e) => {
+                          if (!onNavigateUrl) return;
+                          e.preventDefault();
+                          onClose();
+                          onNavigateUrl(creatorHref);
+                        }}
+                        className="text-[#D81B80] hover:underline"
+                      >
+                        {edition.craftedBy}
+                      </a>
+                    ) : (
+                      edition.craftedBy
+                    )}
                   </p>
                 </div>
 
@@ -147,6 +168,21 @@ export function QuickLookDialog({
                   Payout: {truncateAddress(edition.beneficiaryAddress, 6, 6)}
                 </div>
                 <div>Published: {edition.publishedAtLabel}</div>
+                <div>
+                  <a
+                    href={listingHref}
+                    onClick={(e) => {
+                      if (!onNavigateUrl) return;
+                      e.preventDefault();
+                      onClose();
+                      onNavigateUrl(listingHref);
+                    }}
+                    className="inline-flex items-center gap-1 text-[#D81B80] font-semibold hover:underline"
+                  >
+                    <span>View Artwork Page</span>
+                    <ArrowUpRight size={12} />
+                  </a>
+                </div>
               </div>
 
               {actionState.isCreator && (
@@ -183,7 +219,7 @@ export function QuickLookDialog({
                       rel="noreferrer"
                       className="inline-flex items-center gap-1 text-[#1F1916] hover:underline"
                     >
-                      <span>On-Chain Asset</span>
+                      <span>View Collectible</span>
                       <ExternalLink size={12} />
                     </a>
                   )}
@@ -209,32 +245,25 @@ export function QuickLookDialog({
                 className={`relative overflow-hidden w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-heading text-xs font-semibold transition-all ${
                   !actionState.canCollect
                     ? 'bg-[#98E2C6]/65 text-[#1F1916] border border-[#FFF8EE]/70 cursor-default'
-                    : !connected
-                      ? 'bg-[#1F1916] text-[#FFF9FB] hover:brightness-110 shadow-md cursor-pointer'
-                      : 'bg-[#D81B80] text-[#FFF9FB] hover:brightness-105 shadow-md cursor-pointer'
+                    : 'bg-[#D81B80] text-[#FFF9FB] hover:brightness-105 shadow-md cursor-pointer'
                 }`}
               >
                 <md-ripple></md-ripple>
                 {actionState.kind === 'owned' ? (
                   <>
                     <Check size={14} />
-                    <span>Owned in your collection</span>
+                    <span>Owned in your wallet</span>
                   </>
                 ) : actionState.kind === 'sold' ? (
                   <span>Sold</span>
                 ) : actionState.kind === 'creator' ? (
-                  <span>Your Listing (Creator)</span>
-                ) : actionState.kind === 'exhibition' ? (
-                  <span>Exhibition Piece</span>
-                ) : actionState.kind === 'connect_to_collect' ? (
-                  <>
-                    <Wallet size={15} />
-                    <span>Connect Wallet to Collect &middot; {formattedPrice}</span>
-                  </>
+                  <span>Your Listing</span>
+                ) : actionState.kind === 'unavailable' ? (
+                  <span>Unavailable</span>
                 ) : (
                   <>
                     <ShoppingBag size={14} />
-                    <span>Collect 1-of-1 &middot; {formattedPrice}</span>
+                    <span>Buy Now &middot; {formattedPrice}</span>
                   </>
                 )}
               </button>

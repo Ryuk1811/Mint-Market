@@ -30,7 +30,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ params, request, env })
 
   if (!cid || !isValidIpfsCid(cid)) {
     return Response.json(
-      { ok: false, error: 'Invalid IPFS CIDv1/CIDv0 identifier.' },
+      { ok: false, error: 'Invalid artwork record identifier.' },
       { status: 400 }
     );
   }
@@ -40,7 +40,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ params, request, env })
     const obj = await getR2Object(env, r2Key);
     if (!obj) {
       return Response.json(
-        { ok: false, error: 'IPFS object not found or unminted listing was purged.' },
+        { ok: false, error: 'Artwork file is unavailable or was cancelled.' },
         { status: 404 }
       );
     }
@@ -76,11 +76,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ params, request, env })
     const copy = new Uint8Array(outBytes.byteLength);
     copy.set(outBytes);
     return new Response(copy.buffer, { status: 200, headers });
-  } catch (err) {
+  } catch {
     return Response.json(
       {
         ok: false,
-        error: err instanceof Error ? err.message : 'Failed reading IPFS archive from R2.',
+        error: 'Unable to load artwork archive.',
       },
       { status: 502 }
     );

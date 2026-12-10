@@ -65,8 +65,8 @@ export function buildPurgedOriginPointerMetadata(record: OriginPointerRecord): L
     symbol: (record.symbol || 'MM1').slice(0, 10),
     description:
       record.storageState === 'purged_sold'
-        ? `Originated on Mint Market (${cleanSite}). This 1-of-1 Solana NFT settled atomically on Mainnet-Beta with compressed immutable IPFS CID metadata hosted on Mint Market R2.`
-        : `Originated on Mint Market (${cleanSite}). This 1-of-1 listing was cancelled by its creator and purged completely from Cloudflare R2 storage.`,
+        ? `Originated on Mint Market (${cleanSite}). This 1-of-1 Solana artwork settled permanently with archived provenance metadata.`
+        : `Originated on Mint Market (${cleanSite}). This 1-of-1 listing was cancelled by its creator and removed from Mint Market.`,
     image: provenanceSealUrl,
     external_url: cleanSite,
     origin_provenance: {
@@ -124,11 +124,11 @@ export function buildProvenanceSealSvg(params: {
   </defs>
   <rect width="800" height="800" fill="url(#bg)"/>
   <rect x="48" y="48" width="704" height="704" rx="36" fill="#FFF8EE" fill-opacity="0.82" stroke="#1F1916" stroke-width="3"/>
-  <text x="88" y="136" font-family="monospace" font-size="24" font-weight="bold" fill="#D81B80">MINT MARKET · ORIGINATED ON-CHAIN</text>
+  <text x="88" y="136" font-family="monospace" font-size="24" font-weight="bold" fill="#D81B80">MINT MARKET · VERIFIED 1 OF 1</text>
   <text x="88" y="230" font-family="sans-serif" font-size="44" font-weight="bold" fill="#1F1916">${esc(params.name.slice(0, 28))}</text>
   <text x="88" y="295" font-family="monospace" font-size="22" fill="#4B4039">TYPE: ${esc(params.nftType)} · 1 OF 1 · 0% ROYALTY</text>
   <text x="88" y="440" font-family="monospace" font-size="20" fill="#1F1916">SITE: ${esc(params.site.slice(0, 48))}</text>
   <text x="88" y="490" font-family="monospace" font-size="18" fill="#4B4039">ID: ${esc(params.listingId.slice(0, 40))}</text>
-  <text x="88" y="672" font-family="monospace" font-size="18" fill="#4B4039">STAGING STORAGE PURGED POST-SETTLEMENT · SOLANA MAINNET</text>
+  <text x="88" y="672" font-family="monospace" font-size="18" fill="#4B4039">PERMANENT SOLANA PROVENANCE RECORD</text>
 </svg>`;
 }

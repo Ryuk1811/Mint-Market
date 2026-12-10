@@ -139,7 +139,7 @@ export async function parseEdgeEncryptedOrJsonBody<T = unknown>(params: {
       return {
         ok: false,
         response: Response.json(
-          { ok: false, error: 'Malformed E2EE envelope.' },
+          { ok: false, error: 'Invalid secure request format.' },
           { status: 400, headers: { 'Cache-Control': 'no-store', ...params.corsHeaders } }
         ),
       };
@@ -149,7 +149,7 @@ export async function parseEdgeEncryptedOrJsonBody<T = unknown>(params: {
       return {
         ok: false,
         response: Response.json(
-          { ok: false, error: 'Server E2EE master secret is not configured.' },
+          { ok: false, error: 'Secure messaging service is temporarily unavailable.' },
           { status: 503, headers: { 'Cache-Control': 'no-store', ...params.corsHeaders } }
         ),
       };
@@ -186,7 +186,7 @@ export async function parseEdgeEncryptedOrJsonBody<T = unknown>(params: {
         response: Response.json(
           {
             ok: false,
-            error: err instanceof Error ? err.message : 'E2EE decryption failed.',
+            error: err instanceof Error ? err.message : 'Unable to process secure request.',
           },
           { status: 400, headers: { 'Cache-Control': 'no-store', ...params.corsHeaders } }
         ),
@@ -251,7 +251,7 @@ export async function verifyEdgeActorOrChallenge(params: {
   ) {
     const masterSecret = resolveEdgeMasterSecret(params.env);
     if (!masterSecret) {
-      return { authorized: false, error: 'Server challenge verification key unavailable.' };
+      return { authorized: false, error: 'Verification service is temporarily unavailable.' };
     }
     const tokenCheck = verifySignedChallengeToken({
       secret: masterSecret,
@@ -262,7 +262,7 @@ export async function verifyEdgeActorOrChallenge(params: {
       return { authorized: false, error: tokenCheck.reason };
     }
     if (!params.authMessage.includes(tokenCheck.nonce) || !params.authMessage.includes(params.expectedPubkey)) {
-      return { authorized: false, error: 'Wallet proof does not bind the issued challenge nonce and pubkey.' };
+      return { authorized: false, error: 'Wallet verification does not match this request.' };
     }
     const fresh = await consumeSingleUseReplayKey(
       `challenge:${tokenCheck.nonce}`,
@@ -270,7 +270,7 @@ export async function verifyEdgeActorOrChallenge(params: {
       params.env.MINT_MARKET_DB
     );
     if (!fresh) {
-      return { authorized: false, error: 'Challenge nonce already consumed.' };
+      return { authorized: false, error: 'This verification has already been used. Please try again.' };
     }
     const sigValid = await verifyUnifiedWalletMessageSignature(
       params.expectedPubkey,
@@ -278,13 +278,13 @@ export async function verifyEdgeActorOrChallenge(params: {
       params.authSignatureBase58
     );
     if (!sigValid) {
-      return { authorized: false, error: 'Wallet challenge signature invalid.' };
+      return { authorized: false, error: 'Wallet signature verification failed.' };
     }
     return { authorized: true, pubkey: params.expectedPubkey };
   }
 
   return {
     authorized: false,
-    error: 'Authentication required (Firebase Auth or signed wallet security challenge).',
+    error: 'Please sign in or connect your wallet to continue.',
   };
 }

@@ -87,7 +87,7 @@ export function WalletConnectModal({
               {contextTitle || 'Connect Solana Wallet'}
             </PHeading>
             <p className="font-body text-xs text-[#4B4039]">
-              Select your browser wallet to collect or mint 1-of-1 NFTs on Solana Mainnet.
+              Select your browser wallet to collect or create 1-of-1 digital art on Solana.
             </p>
           </div>
 

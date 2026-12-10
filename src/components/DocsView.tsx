@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, BookOpen } from 'lucide-react';
 import { DOCS_GROUP_ORDER, DOCS_PAGES } from '../data/docsContent';
+import { getDocPath } from '../lib/routes';
 import {
   extractDocOutline,
   parseMarkdownDocument,
@@ -11,6 +12,7 @@ import { LatexFormula } from './LatexFormula';
 interface DocsViewProps {
   requestedPageId?: string | null;
   onConsumeRequestedPage?: () => void;
+  onNavigateUrl?: (url: string) => void;
 }
 
 function InlineMarkdownText({
@@ -65,14 +67,18 @@ function InlineMarkdownText({
           if (token.href.startsWith('doc:')) {
             const targetId = token.href.slice(4);
             return (
-              <button
+              <a
                 key={idx}
-                type="button"
-                onClick={() => onSelectDoc(targetId)}
+                href={getDocPath(targetId)}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  onSelectDoc(targetId);
+                }}
                 className="font-medium text-[#D81B80] underline decoration-[#D81B80]/45 underline-offset-2 hover:decoration-[#D81B80] transition-colors cursor-pointer"
               >
                 {token.value}
-              </button>
+              </a>
             );
           }
           if (token.href.startsWith('#')) {
@@ -107,7 +113,11 @@ function InlineMarkdownText({
   );
 }
 
-export function DocsView({ requestedPageId, onConsumeRequestedPage }: DocsViewProps) {
+export function DocsView({
+  requestedPageId,
+  onConsumeRequestedPage,
+  onNavigateUrl,
+}: DocsViewProps) {
   const [activePageId, setActivePageId] = useState<string>(() => {
     if (requestedPageId && DOCS_PAGES.some((p) => p.id === requestedPageId)) {
       return requestedPageId;
@@ -157,6 +167,9 @@ export function DocsView({ requestedPageId, onConsumeRequestedPage }: DocsViewPr
     if (!DOCS_PAGES.some((p) => p.id === id)) return;
     setActivePageId(id);
     setMobileGuideOpen(false);
+    if (onNavigateUrl) {
+      onNavigateUrl(getDocPath(id));
+    }
     if (pageScrollRef.current) {
       pageScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -218,13 +231,19 @@ export function DocsView({ requestedPageId, onConsumeRequestedPage }: DocsViewPr
                     {group.pages.map((page) => {
                       const isActive = activePage.id === page.id;
                       return (
-                        <button
+                        <a
                           key={page.id}
-                          type="button"
+                          href={getDocPath(page.id)}
                           aria-current={isActive ? 'page' : undefined}
-                          onClick={() => selectPage(page.id)}
+                          onClick={(e) => {
+                            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+                              return;
+                            }
+                            e.preventDefault();
+                            selectPage(page.id);
+                          }}
                           data-testid={`docs-nav-${page.id}`}
-                          className={`relative overflow-hidden w-full text-left px-3 py-2 rounded-xl flex items-center justify-between gap-2 transition-all cursor-pointer border whitespace-nowrap ${
+                          className={`relative overflow-hidden w-full text-left px-3 py-2 rounded-xl flex items-center justify-between gap-2 transition-all cursor-pointer border whitespace-nowrap no-underline ${
                             isActive
                               ? 'border-[#FFF8EE]/75 text-[#1F1916] shadow-sm'
                               : 'border-transparent text-[#4B4039] hover:bg-[#98E2C6]/25 hover:text-[#1F1916]'
@@ -249,7 +268,7 @@ export function DocsView({ requestedPageId, onConsumeRequestedPage }: DocsViewPr
                               aria-hidden="true"
                             />
                           )}
-                        </button>
+                        </a>
                       );
                     })}
                   </div>
@@ -476,27 +495,35 @@ export function DocsView({ requestedPageId, onConsumeRequestedPage }: DocsViewPr
             {/* Isolated Section Pagination Footer */}
             <footer className="pt-5 border-t border-[#1F1916]/10 flex flex-wrap items-center justify-between gap-3">
               {prevPage ? (
-                <button
-                  type="button"
-                  onClick={() => selectPage(prevPage.id)}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#E8D8C3]/65 hover:bg-[#98E2C6]/45 border border-[#FFF8EE]/70 font-heading text-xs font-semibold text-[#1F1916] cursor-pointer whitespace-nowrap"
+                <a
+                  href={getDocPath(prevPage.id)}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    selectPage(prevPage.id);
+                  }}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#E8D8C3]/65 hover:bg-[#98E2C6]/45 border border-[#FFF8EE]/70 font-heading text-xs font-semibold text-[#1F1916] cursor-pointer whitespace-nowrap no-underline"
                 >
                   <ArrowLeft size={13} />
                   <span>{prevPage.shortLabel}</span>
-                </button>
+                </a>
               ) : (
                 <span />
               )}
 
               {nextPage && (
-                <button
-                  type="button"
-                  onClick={() => selectPage(nextPage.id)}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#98E2C6]/50 hover:bg-[#98E2C6]/80 border border-[#FFF8EE]/70 font-heading text-xs font-semibold text-[#1F1916] cursor-pointer whitespace-nowrap ml-auto"
+                <a
+                  href={getDocPath(nextPage.id)}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    selectPage(nextPage.id);
+                  }}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#98E2C6]/50 hover:bg-[#98E2C6]/80 border border-[#FFF8EE]/70 font-heading text-xs font-semibold text-[#1F1916] cursor-pointer whitespace-nowrap ml-auto no-underline"
                 >
                   <span>Next: {nextPage.shortLabel}</span>
                   <ArrowRight size={13} />
-                </button>
+                </a>
               )}
             </footer>
           </article>

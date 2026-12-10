@@ -37,7 +37,7 @@ const PrepareMintSchema = z.object({
   listingId: z.string().uuid(),
   buyerOrCreatorPubkey: z
     .string()
-    .refine(isValidSolanaAddress, 'Wallet address must be a valid Solana Mainnet Base58 key.'),
+    .refine(isValidSolanaAddress, 'Enter a valid Solana wallet address.'),
   sha256: z.string().max(128).optional(),
   mediaObjectKey: z.string().max(200).optional(),
   originSite: z.string().url().optional(),
@@ -68,7 +68,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const cosignerSecret = env.MARKETPLACE_COSIGNER_SECRET?.trim();
   if (!cosignerSecret) {
     return Response.json(
-      { ok: false, error: 'MARKETPLACE_COSIGNER_SECRET is not configured on the server.' },
+      { ok: false, error: 'Minting service is temporarily unavailable. Please try again later.' },
       { status: 503, headers: { 'Cache-Control': 'no-store', ...guard.corsHeaders } }
     );
   }
@@ -78,7 +78,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return Response.json(
       {
         ok: false,
-        error: 'Cloudflare R2 storage (`mintmarket`) is required to archive permanent IPFS CID objects.',
+        error: 'Artwork storage is temporarily unavailable. Please try again later.',
       },
       { status: 503, headers: { 'Cache-Control': 'no-store', ...guard.corsHeaders } }
     );
@@ -228,13 +228,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return bodyState.respondJson(
       {
         ok: false,
-        error: `Anti-duplication lock triggered: on-chain Marker (${markerCheck.alreadyClaimedPubkey}) already exists on Solana Mainnet-Beta.`,
+        error: 'This 1-of-1 artwork has already been collected on Solana.',
       },
       409
     );
   }
 
-  // 3. Read clean >=720p media from Cloudflare R2 & archive compressed deterministic CIDv1 bundle in R2 `ipfs/{cid}`
   const mediaKey =
     data.mediaObjectKey ||
     extractR2KeyFromUrl(data.metadata.image) ||
@@ -242,7 +241,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   if (!mediaKey) {
     return bodyState.respondJson(
-      { ok: false, error: 'Missing R2 mediaObjectKey for CIDv1 archive generation.' },
+      { ok: false, error: 'Artwork file is unavailable. Please re-upload and try again.' },
       400
     );
   }
@@ -250,7 +249,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const r2Media = await getR2Object(env, mediaKey);
   if (!r2Media) {
     return bodyState.respondJson(
-      { ok: false, error: 'Staging media object was not found in Cloudflare R2.' },
+      { ok: false, error: 'Artwork file is unavailable. Please re-upload and try again.' },
       404
     );
   }

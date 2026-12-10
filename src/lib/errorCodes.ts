@@ -241,11 +241,11 @@ export function formatAppError(
     return { code: 'MM-MED-400', message: msg, display: msg };
   }
   if (lower.includes('beneficiary') || lower.includes('on-curve') || lower.includes('payout address')) {
-    const msg = sanitizeUserErrorText(raw, 'Enter valid wallet payout addresses.');
+    const msg = sanitizeUserErrorText(raw, 'Enter a valid Solana wallet address.');
     return { code: 'MM-FRM-004', message: msg, display: msg };
   }
   if (lower.includes('simulation failed') || lower.includes('instructionerror') || lower.includes('reverted on-chain')) {
-    const msg = 'Transaction check failed. Verify your native balance and try again.';
+    const msg = 'Transaction check failed. Verify your SOL balance and try again.';
     return { code: 'MM-TX-422', message: msg, display: msg };
   }
   if (
@@ -279,7 +279,12 @@ function sanitizeUserErrorText(raw: string, fallbackMessage: string): string {
     .replace(/\bSIWS\b/gi, 'wallet verification')
     .trim();
 
-  if (!cleaned || /gzip|marker|cosign|program\b/i.test(cleaned)) {
+  if (
+    !cleaned ||
+    /gzip|marker|cosign|program\b|firestore|e2ee|hmac|app\s*check|versionedtransaction|lamport|base64|base58|on-curve|mime\b|parity|master\s*secret|\brpc\b|signer|voucher|payload|escrow|metaplex|\bipfs\b/i.test(
+      cleaned
+    )
+  ) {
     return fallbackMessage;
   }
   return cleaned;

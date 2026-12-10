@@ -57,7 +57,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   const parsed = ParityRequestSchema.safeParse(bodyState.body);
   if (!parsed.success) {
-    return bodyState.respondJson({ ok: false, error: 'Invalid parity check payload' }, 400);
+    return bodyState.respondJson({ ok: false, error: 'Invalid listing check request.' }, 400);
   }
 
   let bucketSummary: Awaited<ReturnType<typeof listR2UsageSummary>> | null = null;

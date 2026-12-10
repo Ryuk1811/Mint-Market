@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type { NavTabId } from '../types/marketplace';
+import { getNavTabPath } from '../lib/routes';
 import { formatSol, truncateAddress } from '../utils/marketplaceLogic';
 import { computeDynamicShellClearancePx } from '../utils/responsiveScale';
 import { useSolanaSession } from './SolanaWalletProvider';
@@ -21,6 +22,7 @@ import { BrandSignature } from './BrandIdentity';
 interface TopNavBarProps {
   activeTab: NavTabId;
   onSelectTab: (tab: NavTabId) => void;
+  onNavigateUrl?: (url: string) => void;
   isSignedIn: boolean;
   userName: string;
   onAuthClick: () => void;
@@ -37,6 +39,7 @@ const NAV_ITEMS: Array<{ id: NavTabId; label: string }> = [
 export function TopNavBar({
   activeTab,
   onSelectTab,
+  onNavigateUrl,
   isSignedIn,
   userName,
   onAuthClick,
@@ -95,8 +98,24 @@ export function TopNavBar({
   };
 
   const handleSelect = (id: NavTabId) => {
-    onSelectTab(id);
+    if (onNavigateUrl) {
+      onNavigateUrl(getNavTabPath(id));
+    } else {
+      onSelectTab(id);
+    }
     setMobileMenuOpen(false);
+  };
+
+  const handleNavAnchorClick = (
+    e: React.MouseEvent<HTMLAnchorElement>,
+    id: NavTabId
+  ) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+      setMobileMenuOpen(false);
+      return;
+    }
+    e.preventDefault();
+    handleSelect(id);
   };
 
   return (
@@ -106,14 +125,14 @@ export function TopNavBar({
     >
       <div className="mm-glass-nav max-w-[var(--mm-shell-max,min(94vw,86rem))] mx-auto rounded-2xl px-[clamp(0.875rem,2vw,1.5rem)] py-2 flex items-center justify-between gap-[clamp(0.5rem,1.8vw,1.5rem)] pointer-events-auto shadow-lg">
         {/* Zone 1 (Left): 1x Logo + Brand Wordmark */}
-        <button
-          type="button"
-          onClick={() => handleSelect('home')}
-          className="flex items-center shrink-0 whitespace-nowrap rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#D81B80] cursor-pointer bg-transparent border-0 p-0"
+        <a
+          href="/"
+          onClick={(e) => handleNavAnchorClick(e, 'home')}
+          className="flex items-center shrink-0 whitespace-nowrap rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#D81B80] cursor-pointer no-underline p-0"
           aria-label="Mint Market Home"
         >
           <BrandSignature />
-        </button>
+        </a>
 
         {/* Zone 2 (Center): Single-line Navigation Tabs */}
         <nav
@@ -124,13 +143,13 @@ export function TopNavBar({
           {NAV_ITEMS.map((item) => {
             const isActive = activeTab === item.id;
             return (
-              <button
+              <a
                 key={item.id}
-                type="button"
+                href={getNavTabPath(item.id)}
                 role="tab"
                 aria-selected={isActive}
-                onClick={() => handleSelect(item.id)}
-                className={`relative px-3 py-2 rounded-xl font-heading text-[13px] font-medium whitespace-nowrap shrink-0 transition-all duration-200 cursor-pointer border ${
+                onClick={(e) => handleNavAnchorClick(e, item.id)}
+                className={`relative px-3 py-2 rounded-xl font-heading text-[13px] font-medium whitespace-nowrap shrink-0 transition-all duration-200 cursor-pointer border no-underline ${
                   isActive
                     ? 'text-[#1F1916] border-[#FFF8EE]/75 shadow-sm'
                     : 'text-[#4B4039] hover:text-[#1F1916] border-transparent hover:bg-[#98E2C6]/25'
@@ -155,7 +174,7 @@ export function TopNavBar({
                     />
                   )}
                 </span>
-              </button>
+              </a>
             );
           })}
         </nav>
@@ -307,11 +326,11 @@ export function TopNavBar({
           {NAV_ITEMS.map((item) => {
             const isActive = activeTab === item.id;
             return (
-              <button
+              <a
                 key={item.id}
-                type="button"
-                onClick={() => handleSelect(item.id)}
-                className={`w-full text-left px-4 py-2.5 rounded-xl font-heading text-sm font-medium flex items-center justify-between cursor-pointer border ${
+                href={getNavTabPath(item.id)}
+                onClick={(e) => handleNavAnchorClick(e, item.id)}
+                className={`w-full text-left px-4 py-2.5 rounded-xl font-heading text-sm font-medium flex items-center justify-between cursor-pointer border no-underline ${
                   isActive
                     ? 'bg-[#98E2C6]/45 text-[#1F1916] border-[#FFF8EE]/70'
                     : 'bg-transparent text-[#4B4039] border-transparent hover:bg-[#98E2C6]/25'
@@ -321,7 +340,7 @@ export function TopNavBar({
                 {isActive && (
                   <span className="text-xs text-[#D81B80] font-semibold">Active</span>
                 )}
-              </button>
+              </a>
             );
           })}
           <div className="pt-1 border-t border-[#1F1916]/10 mt-1">

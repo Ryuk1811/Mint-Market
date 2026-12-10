@@ -5,6 +5,11 @@
 
 import { WalletAdapterNetwork } from '@solana/wallet-adapter-base';
 import { LAMPORTS_PER_SOL, PublicKey } from '@solana/web3.js';
+export {
+  computeAllInclusiveBuyerPrice,
+  formatAllInclusiveSol,
+  type AllInclusiveBuyerPrice,
+} from './pricingMath';
 
 /**
  * Mint Market operates strictly on Solana Mainnet-Beta.
@@ -68,7 +73,7 @@ export function resolveMainnetRpcUrl(configuredUrl?: string): string {
   const lower = candidate.toLowerCase();
   if (lower.includes('devnet') || lower.includes('testnet')) {
     throw new Error(
-      'Non-mainnet RPC URL rejected: Mint Market operates exclusively on Solana mainnet-beta.'
+      'Unsupported network address: Mint Market works exclusively on Solana.'
     );
   }
 
@@ -224,7 +229,7 @@ export function computeSelfMintFeeSplit(params?: {
 
   if (totalOverheadLamports >= SELF_MINT_TOTAL_LAMPORTS) {
     throw new Error(
-      `Network overhead (${(totalOverheadLamports / LAMPORTS_PER_SOL).toFixed(6)} SOL) exceeds the 0.025 SOL fee limit.`
+      `Estimated network fee (${(totalOverheadLamports / LAMPORTS_PER_SOL).toFixed(6)} SOL) exceeds the 0.025 SOL limit.`
     );
   }
 

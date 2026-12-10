@@ -23,9 +23,9 @@ const UploadRequestSchema = z.object({
     .trim()
     .min(1)
     .max(80)
-    .regex(/^[a-zA-Z0-9._-]+$/, 'Filename may only contain safe alphanumeric characters'),
-  contentType: z.string().refine((t) => ALLOWED_MIME_TYPES.has(t), 'Only PNG, JPG, SVG, or JSON allowed'),
-  byteSize: z.number().int().positive().max(MAX_MEDIA_BYTES, 'Max media size is 2 MB'),
+    .regex(/^[a-zA-Z0-9._-]+$/, 'File name may only contain letters, numbers, dots, underscores, or hyphens.'),
+  contentType: z.string().refine((t) => ALLOWED_MIME_TYPES.has(t), 'Only PNG, JPG, SVG, or artwork info files are allowed.'),
+  byteSize: z.number().int().positive().max(MAX_MEDIA_BYTES, 'Maximum file size is 2 MB.'),
   challengeToken: z.string().min(16).max(512),
   authMessage: z.string().min(16).max(512),
   authSignatureBase58: z.string().min(64).max(128),
@@ -58,7 +58,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const parsed = UploadRequestSchema.safeParse(bodyState.body);
   if (!parsed.success) {
     return bodyState.respondJson(
-      { ok: false, error: 'Validation failed', issues: parsed.error.issues },
+      { ok: false, error: 'Please check the file details and try again.', issues: parsed.error.issues },
       400
     );
   }
@@ -88,7 +88,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   if (!env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY || !env.R2_S3_ENDPOINT) {
     return bodyState.respondJson(
-      { ok: false, error: 'R2 S3 credentials are not configured in Cloudflare environment secrets.' },
+      { ok: false, error: 'File storage service is temporarily unavailable.' },
       503
     );
   }

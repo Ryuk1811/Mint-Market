@@ -15,12 +15,42 @@
       },
       "required": ["userId"]
     },
+    "CreatorProfile": {
+      "title": "Public Creator Portfolio Profile",
+      "description": "Public sharable creator showcase configuration mapped to /creator/:slug.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "slug": { "type": "string" },
+        "displayName": { "type": "string" },
+        "bio": { "type": "string" },
+        "walletAddress": { "type": "string" },
+        "websiteUrl": { "type": "string" },
+        "twitterHandle": { "type": "string" },
+        "isPublic": { "type": "boolean" },
+        "createdAtIso": { "type": "string", "format": "date-time" },
+        "updatedAtIso": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "slug", "displayName", "bio", "isPublic"]
+    },
+    "CreatorSlug": {
+      "title": "Creator Slug Lock",
+      "description": "Global uniqueness index reserving /creator/:slug for one authenticated user.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string" },
+        "uid": { "type": "string" }
+      },
+      "required": ["slug", "uid"]
+    },
     "LazyListing": {
       "title": "Lazy Mint Listing",
       "description": "1-of-1 artwork listing awaiting on-chain atomic settlement.",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
+        "slug": { "type": "string" },
+        "creatorSlug": { "type": "string" },
         "title": { "type": "string" },
         "craftedBy": { "type": "string" },
         "sidenote": { "type": "string" },
@@ -40,6 +70,22 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "title", "beneficiaryAddress", "priceSol", "creatorUid", "status"]
+    },
+    "SelfMintRecord": {
+      "title": "Direct Self Mint Record",
+      "description": "On-chain 1-of-1 Self Mint edition mirrored for creator public portfolio display.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "slug": { "type": "string" },
+        "creatorUid": { "type": "string" },
+        "creatorSlug": { "type": "string" },
+        "title": { "type": "string" },
+        "craftedBy": { "type": "string" },
+        "mintTxSignature": { "type": "string" },
+        "mintedAssetAddress": { "type": "string" }
+      },
+      "required": ["id", "creatorUid", "title", "mintTxSignature", "mintedAssetAddress"]
     },
     "AtomicEvent": {
       "title": "Atomic Protocol Event",
@@ -64,9 +110,21 @@
       "schema": "User",
       "description": "Owner-only private user profile and encrypted vault credentials."
     },
+    "/creator_profiles/{userId}": {
+      "schema": "CreatorProfile",
+      "description": "Public sharable creator portfolio metadata."
+    },
+    "/creator_slugs/{slug}": {
+      "schema": "CreatorSlug",
+      "description": "Uniqueness registry reserving creator slugs."
+    },
     "/lazy_listings/{listingId}": {
       "schema": "LazyListing",
       "description": "Public marketplace listings with strict terminal state locking."
+    },
+    "/self_mints/{mintId}": {
+      "schema": "SelfMintRecord",
+      "description": "Creator-authored direct self-mints displayed on creator showcase pages."
     },
     "/atomic_events/{eventId}": {
       "schema": "AtomicEvent",

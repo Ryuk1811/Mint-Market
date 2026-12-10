@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Check, Copy, Mail } from 'lucide-react';
+import { getDocPath } from '../lib/routes';
 import { BrandSignature } from './BrandIdentity';
 
 const SUPPORT_EMAIL = 'nullminds@outlook.com';
@@ -7,9 +8,18 @@ const NULLMINDS_URL = 'https://nullminds.me';
 
 interface SiteFooterProps {
   onOpenDoc?: (pageId: string) => void;
+  onNavigateUrl?: (url: string) => void;
 }
 
-export function SiteFooter({ onOpenDoc }: SiteFooterProps) {
+const FOOTER_DOC_LINKS = [
+  { id: 'trust-and-contracts', label: 'Trust', testId: 'footer-link-trust' },
+  { id: 'facts', label: 'Facts', testId: 'footer-link-facts' },
+  { id: 'terms-of-service', label: 'Terms', testId: 'footer-link-terms' },
+  { id: 'privacy-cookies', label: 'Privacy', testId: 'footer-link-privacy' },
+  { id: 'royalties-risk-disclosures', label: 'Risk', testId: 'footer-link-risk' },
+] as const;
+
+export function SiteFooter({ onOpenDoc, onNavigateUrl }: SiteFooterProps) {
   const [copiedEmail, setCopiedEmail] = useState(false);
 
   const handleCopySupport = async () => {
@@ -19,6 +29,23 @@ export function SiteFooter({ onOpenDoc }: SiteFooterProps) {
       window.setTimeout(() => setCopiedEmail(false), 1800);
     } catch {
       // Clipboard access denied in restricted frame
+    }
+  };
+
+  const handleDocLinkClick = (
+    e: React.MouseEvent<HTMLAnchorElement>,
+    docId: string
+  ) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+      return;
+    }
+    if (onNavigateUrl || onOpenDoc) {
+      e.preventDefault();
+      if (onNavigateUrl) {
+        onNavigateUrl(getDocPath(docId));
+      } else {
+        onOpenDoc?.(docId);
+      }
     }
   };
 
@@ -51,36 +78,21 @@ export function SiteFooter({ onOpenDoc }: SiteFooterProps) {
           </p>
         </div>
 
-        {/* Right: Legal Quick Links & Support Email */}
+        {/* Right: Trust, Facts, Legal Quick Links & Support Email */}
         <div className="flex flex-wrap items-center justify-center lg:justify-end gap-x-5 gap-y-3">
-          {onOpenDoc && (
-            <nav aria-label="Legal Documentation Links" className="flex items-center gap-4">
-              <button
-                type="button"
-                onClick={() => onOpenDoc('terms-of-service')}
-                data-testid="footer-link-terms"
+          <nav aria-label="Trust and Legal Documentation Links" className="flex flex-wrap items-center gap-4">
+            {FOOTER_DOC_LINKS.map((item) => (
+              <a
+                key={item.id}
+                href={getDocPath(item.id)}
+                onClick={(e) => handleDocLinkClick(e, item.id)}
+                data-testid={item.testId}
                 className="font-heading text-xs font-medium text-[#4B4039] hover:text-[#D81B80] hover:underline underline-offset-4 transition-colors cursor-pointer whitespace-nowrap"
               >
-                Terms
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenDoc('privacy-cookies')}
-                data-testid="footer-link-privacy"
-                className="font-heading text-xs font-medium text-[#4B4039] hover:text-[#D81B80] hover:underline underline-offset-4 transition-colors cursor-pointer whitespace-nowrap"
-              >
-                Privacy
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenDoc('royalties-risk-disclosures')}
-                data-testid="footer-link-risk"
-                className="font-heading text-xs font-medium text-[#4B4039] hover:text-[#D81B80] hover:underline underline-offset-4 transition-colors cursor-pointer whitespace-nowrap"
-              >
-                Risk
-              </button>
-            </nav>
-          )}
+                {item.label}
+              </a>
+            ))}
+          </nav>
 
           <div className="flex items-center gap-2">
             <a

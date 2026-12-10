@@ -93,7 +93,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     try {
       buffer = base64ToBytes(parsed.data.dataBase64);
     } catch {
-      return respondJson({ ok: false, error: 'Malformed base64 media payload.' }, 400);
+      return respondJson({ ok: false, error: 'Could not read uploaded image data.' }, 400);
     }
     creatorPubkey = parsed.data.creatorPubkey;
     challengeToken = parsed.data.challengeToken;
@@ -105,7 +105,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       formData = await request.formData();
     } catch {
       return respondJson(
-        { ok: false, error: 'Expected encrypted JSON or multipart/form-data upload.' },
+        { ok: false, error: 'Unsupported upload format.' },
         400
       );
     }
@@ -176,7 +176,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     const dims = parseBinaryRasterDimensions(buffer, mimeType);
     if (!dims || Math.min(dims.width, dims.height) < MIN_MEDIA_DIMENSION_PX) {
       return respondJson(
-        { ok: false, error: 'Image resolution must meet the 720p minimum baseline on the shortest side.' },
+        { ok: false, error: 'Image resolution must be at least 720px on the shortest side.' },
         400
       );
     }
@@ -192,7 +192,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     const cleanSvgRes = sanitizeAndValidateSvg(rawSvg);
     if (!cleanSvgRes.valid) {
       return respondJson(
-        { ok: false, error: 'Unsupported file format or disallowed SVG markup.' },
+        { ok: false, error: 'Only PNG, JPG, or SVG artwork files are accepted.' },
         415
       );
     }
@@ -214,8 +214,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         ok: false,
         error:
           dup.status === 'minted'
-            ? 'Duplicate 1-of-1 artwork rejected: this media has already been minted on-chain.'
-            : 'Duplicate 1-of-1 artwork rejected: this media is already active in Mint Market.',
+            ? 'This 1-of-1 artwork has already been minted on Mint Market.'
+            : 'This 1-of-1 artwork already has an active listing on Mint Market.',
       },
       409
     );
@@ -238,13 +238,13 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
           {
             ok: false,
             error:
-              'Duplicate 1-of-1 artwork rejected: an on-chain Marker already exists for this media on Solana Mainnet-Beta.',
+              'This 1-of-1 artwork has already been minted on Solana.',
           },
           409
         );
       }
     } catch {
-      // Non-fatal if fallback RPC rate-limits during upload; prepare/cosign enforces strictly
+      // Non-fatal if check is unavailable during upload; verified strictly before mint
     }
   }
 
@@ -267,7 +267,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   if (!putRes.stored) {
     return respondJson(
-      { ok: false, error: 'Cloudflare R2 is not configured for Mint Market uploads.' },
+      { ok: false, error: 'Media storage is temporarily unavailable. Please try again.' },
       503
     );
   }

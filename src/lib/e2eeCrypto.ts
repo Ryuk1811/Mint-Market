@@ -124,7 +124,7 @@ export async function generateEphemeralEcdhKeyPair(): Promise<{
     true,
     ['deriveBits']
   )) as CryptoKeyPair;
-  const publicKeyJwk = await crypto.subtle.exportKey('jwk', kp.publicKey);
+  const publicKeyJwk = (await crypto.subtle.exportKey('jwk', kp.publicKey)) as JsonWebKey;
   return {
     publicKey: kp.publicKey,
     privateKey: kp.privateKey,
@@ -155,7 +155,7 @@ export async function deriveAes256KeyViaHkdf(
   rawSecretBytes: Uint8Array,
   saltBytes: Uint8Array,
   infoText: string,
-  usages: KeyUsage[] = ['encrypt', 'decrypt']
+  usages: Array<'encrypt' | 'decrypt' | 'deriveKey' | 'deriveBits'> = ['encrypt', 'decrypt']
 ): Promise<CryptoKey> {
   const baseKey = await crypto.subtle.importKey(
     'raw',
@@ -188,7 +188,7 @@ export async function deriveEcdhSharedAes256Key(params: {
     {
       name: 'ECDH',
       public: params.peerPublicKey,
-    },
+    } as unknown as Parameters<typeof crypto.subtle.deriveBits>[0],
     params.ownPrivateKey,
     256
   );

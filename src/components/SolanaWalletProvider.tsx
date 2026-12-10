@@ -287,8 +287,7 @@ interface SolanaWalletProviderProps {
 }
 
 /**
- * Initializes live Solana Mainnet-Beta RPC (Helius Proxy / Direct) and
- * Wallet Standard auto-discovery across the application, using custom frosted UI.
+ * Initializes Solana network connectivity and wallet discovery across the application.
  */
 const STATIC_CONNECTION_CONFIG = { commitment: 'confirmed' as const };
 
@@ -296,7 +295,7 @@ export function SolanaWalletProvider({ children }: SolanaWalletProviderProps) {
   const [rpcStatus, setRpcStatus] = useState<RpcStatusInfo>({
     endpoint: DEFAULT_MAINNET_RPC_URL,
     mode: 'mainnet-fallback',
-    label: 'Public Mainnet-Beta RPC',
+    label: 'Solana Network',
     heliusActive: false,
   });
 

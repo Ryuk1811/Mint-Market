@@ -7,12 +7,14 @@ import {
 } from './security/_helpers';
 import { compressPayloadForStorage } from '../../src/lib/compression';
 import { verifyFirebaseBearerToken } from '../../src/lib/firebaseAuthServer';
+import { submitIndexNowBatch } from '../../src/lib/indexNow';
 import {
   CANONICAL_SITE_ORIGIN,
   finalizePermanentIpfsArchiveInR2,
   normalizeCanonicalSiteOrigin,
   purgeUnmintedIpfsObjectsForListing,
 } from '../../src/lib/ipfsR2Archive';
+import { getListingSlug } from '../../src/lib/slugs';
 import {
   LazyMintMetadataSchema,
   LazyMintVoucherSchema,
@@ -62,11 +64,11 @@ const AuthOnlyListingSubmitSchema = z.object({
   nftType: z.enum(NFT_TYPE_VALUES),
   beneficiaryAddress: z
     .string()
-    .refine(isValidSolanaAddress, 'Beneficiary address must be a valid on-curve Solana address.'),
+    .refine(isValidSolanaAddress, 'Enter a valid Solana wallet address.'),
   priceSol: z
     .number()
     .finite()
-    .min(MIN_LISTING_PRICE_SOL, 'Minimum listing price is strictly 1.00 SOL.'),
+    .min(MIN_LISTING_PRICE_SOL, 'Minimum listing price is 1.00 SOL.'),
   metadataUri: z.string().url().refine((u) => u.startsWith('https://')),
   metadata: LazyMintMetadataSchema,
   mediaObjectKey: z.string().max(180).optional(),
@@ -158,7 +160,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   );
 };
 
-export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+export const onRequestPost: PagesFunction<Env> = async ({
+  request,
+  env,
+  waitUntil,
+}) => {
   const guard = await runEdgeSecurityGuards({
     request,
     env,
@@ -210,7 +216,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       return bodyState.respondJson(
         {
           ok: false,
-          error: 'MARKETPLACE_COSIGNER_SECRET is required to seal walletless Mint Market listings.',
+          error: 'Listing service is temporarily unavailable. Please try again later.',
         },
         503
       );
@@ -292,7 +298,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       return bodyState.respondJson(
         {
           ok: false,
-          error: `On-chain Marker (${markerAvail.alreadyClaimedPubkey}) already claimed; refusing duplicate listing.`,
+          error: 'This 1-of-1 artwork has already been collected on Solana.',
         },
         409
       );
@@ -342,6 +348,20 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       .run();
   }
 
+  const pinnedOrigin = normalizeCanonicalSiteOrigin(
+    env.SITE_ORIGIN || CANONICAL_SITE_ORIGIN
+  );
+  const listingPath = `/market/${encodeURIComponent(
+    getListingSlug({ id: voucher.listingId, title: voucher.name })
+  )}`;
+  waitUntil(
+    submitIndexNowBatch({
+      hostOrigin: pinnedOrigin,
+      key: env.INDEXNOW_KEY,
+      urls: ['/market', listingPath, '/sitemap-listings.xml'],
+    }).catch(() => undefined)
+  );
+
   return bodyState.respondJson(
     {
       ok: true,
@@ -362,7 +382,11 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   );
 };
 
-export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
+export const onRequestPatch: PagesFunction<Env> = async ({
+  request,
+  env,
+  waitUntil,
+}) => {
   const guard = await runEdgeSecurityGuards({
     request,
     env,
@@ -446,7 +470,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
   if (status === 'minted') {
     if (!mintTxSignature) {
       return bodyState.respondJson(
-        { ok: false, error: 'mintTxSignature is required to commit finality & purge staging R2.' },
+        { ok: false, error: 'A transaction signature is required to complete this purchase.' },
         400
       );
     }
@@ -458,7 +482,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
     );
     if (!txFresh) {
       return bodyState.respondJson(
-        { ok: false, error: 'Transaction signature has already been used to settle a listing.' },
+        { ok: false, error: 'This transaction has already been used for a purchase.' },
         409
       );
     }
@@ -486,7 +510,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
       return bodyState.respondJson(
         {
           ok: false,
-          error: settlement.err ?? 'Solana Mainnet transaction settlement could not be verified.',
+          error: settlement.err ?? 'Solana transaction could not be verified yet.',
         },
         409
       );
@@ -523,8 +547,8 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
           ok: false,
           error:
             storedCreatorUid && authRes.verified
-              ? 'Forbidden: only the creator who published this listing may cancel it.'
-              : 'Authentication or signed creator wallet challenge required to cancel listing.',
+              ? 'Only the creator who published this listing may cancel it.'
+              : 'Sign in or verify your wallet to cancel this listing.',
         },
         authRes.verified ? 403 : 401
       );
@@ -599,6 +623,20 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
       .run();
   }
 
+  const updatedSlug = `/market/${encodeURIComponent(
+    getListingSlug({
+      id: listingId,
+      title: parsedMetaNameFallback(storedMetaJson) ?? listingId,
+    })
+  )}`;
+  waitUntil(
+    submitIndexNowBatch({
+      hostOrigin: pinnedSite,
+      key: env.INDEXNOW_KEY,
+      urls: ['/market', updatedSlug, '/sitemap-listings.xml'],
+    }).catch(() => undefined)
+  );
+
   return bodyState.respondJson({
     ok: true,
     listingId,
@@ -611,3 +649,13 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
     permanentMetadataUri: archived.permanentMetadataUri,
   });
 };
+
+function parsedMetaNameFallback(rawMetaJson?: string): string | undefined {
+  if (!rawMetaJson) return undefined;
+  try {
+    const obj = JSON.parse(rawMetaJson) as { name?: string };
+    return typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
