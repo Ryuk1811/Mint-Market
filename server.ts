@@ -684,128 +684,224 @@ export function createApiRouter() {
 
   router.post(
     '/upload',
-    (req: Request, res: Response, next: NextFunction) => {
-      uploadMiddleware.single('file')(req, res, (err: unknown) => {
-        if (err instanceof multer.MulterError) {
-          if (err.code === 'LIMIT_FILE_SIZE') {
+    async (req: Request, res: Response) => {
+      const contentType = (req.get('content-type') || '').toLowerCase();
+      let buffer: Uint8Array;
+      let creatorPubkey: string | undefined;
+      let challengeToken: string | undefined;
+      let authMessage: string | undefined;
+      let authSignatureBase58: string | undefined;
+      let originalFileName = 'artwork';
+      let explicitMimeType: string | undefined;
+
+      let respondJson: (data: unknown, status?: number) => Promise<void> = async (
+        data,
+        status = 200
+      ) => {
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.status(status).json(data);
+      };
+
+      if (contentType.includes('application/json') || req.get(E2EE_HEADER_NAME) === '1' || isE2eeRequestEnvelope(req.body)) {
+        const bodyState = await parseExpressEncryptedOrJsonBody<Record<string, unknown>>(
+          req,
+          res,
+          '/api/upload'
+        );
+        if (!bodyState.ok) return;
+        respondJson = bodyState.respondJson;
+
+        const parsed = EncryptedUploadBodySchema.safeParse(bodyState.body);
+        if (!parsed.success) {
+          await respondJson(
+            { ok: false, error: 'Invalid upload payload.', issues: parsed.error.issues },
+            400
+          );
+          return;
+        }
+
+        try {
+          buffer = base64ToBytes(parsed.data.dataBase64);
+        } catch {
+          await respondJson({ ok: false, error: 'Could not read uploaded image data.' }, 400);
+          return;
+        }
+
+        originalFileName = parsed.data.fileName || 'artwork';
+        explicitMimeType = parsed.data.mimeType;
+        creatorPubkey = parsed.data.creatorPubkey;
+        challengeToken = parsed.data.challengeToken;
+        authMessage = parsed.data.authMessage;
+        authSignatureBase58 = parsed.data.authSignatureBase58;
+      } else {
+        // Multipart/form-data upload
+        const multerErr = await new Promise<unknown>((resolve) => {
+          uploadMiddleware.single('file')(req, res, (err) => resolve(err));
+        });
+
+        if (multerErr instanceof multer.MulterError) {
+          if (multerErr.code === 'LIMIT_FILE_SIZE') {
             res.status(413).json({
               ok: false,
               error: 'Image file exceeds the 2.00 MB maximum upload limit.',
             });
             return;
           }
-          res.status(400).json({ ok: false, error: err.message });
+          res.status(400).json({ ok: false, error: multerErr.message });
           return;
         }
-        if (err) {
+        if (multerErr) {
           res.status(400).json({
             ok: false,
-            error: err instanceof Error ? err.message : 'File upload failed.',
+            error: multerErr instanceof Error ? multerErr.message : 'File upload failed.',
           });
           return;
         }
-        next();
+
+        const file = req.file;
+        if (!file || !file.buffer || file.buffer.length === 0) {
+          res.status(400).json({ ok: false, error: 'No image file provided.' });
+          return;
+        }
+
+        buffer = new Uint8Array(file.buffer);
+        originalFileName = file.originalname || 'artwork';
+        explicitMimeType = file.mimetype;
+        creatorPubkey = typeof req.body?.creatorPubkey === 'string' ? req.body.creatorPubkey : undefined;
+        challengeToken = typeof req.body?.challengeToken === 'string' ? req.body.challengeToken : undefined;
+        authMessage = typeof req.body?.authMessage === 'string' ? req.body.authMessage : undefined;
+        authSignatureBase58 = typeof req.body?.authSignatureBase58 === 'string' ? req.body.authSignatureBase58 : undefined;
+      }
+
+      if (buffer.byteLength <= 0) {
+        await respondJson({ ok: false, error: 'Uploaded image file is empty.' }, 400);
+        return;
+      }
+      if (buffer.byteLength > MAX_MEDIA_BYTES) {
+        await respondJson({ ok: false, error: 'Image exceeds 2.00 MB limit.' }, 413);
+        return;
+      }
+
+      const actor = await verifyExpressActorOrChallenge({
+        req,
+        purpose: 'upload',
+        expectedPubkey: creatorPubkey,
+        challengeToken,
+        authMessage,
+        authSignatureBase58,
       });
-    },
-    async (req: Request, res: Response) => {
-      const file = req.file;
-      if (!file || !file.buffer || file.buffer.length === 0) {
-        res.status(400).json({ ok: false, error: 'No image file provided.' });
+      if (!actor.authorized) {
+        await respondJson({ ok: false, error: actor.error }, actor.status);
         return;
       }
 
-      if (file.buffer.length > MAX_MEDIA_BYTES) {
-        res.status(413).json({ ok: false, error: 'Image exceeds 2.00 MB limit.' });
-        return;
-      }
+      const creatorUid = actor.uid ?? (actor.pubkey ? `wallet:${actor.pubkey}` : 'anon');
 
-      const authRes = await verifyFirebaseBearerToken(
-        req.headers.authorization,
-        process.env.FIREBASE_PROJECT_ID || 'mintmarket1'
-      );
-      const creatorUid = authRes.verified ? authRes.user.uid : '';
+      const isPng =
+        buffer.length >= 8 &&
+        buffer[0] === 0x89 &&
+        buffer[1] === 0x50 &&
+        buffer[2] === 0x4e &&
+        buffer[3] === 0x47;
+      const isJpg =
+        buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
 
-      const detected = await fileTypeFromBuffer(file.buffer);
-      let finalBuffer: Buffer;
       let mimeType: 'image/png' | 'image/jpeg' | 'image/svg+xml';
       let ext: 'png' | 'jpg' | 'svg';
       let width: number;
       let height: number;
+      let storedBytesInput: Uint8Array;
 
-      if (detected && (detected.mime === 'image/png' || detected.mime === 'image/jpeg')) {
-        mimeType = detected.mime;
-        ext = detected.mime === 'image/png' ? 'png' : 'jpg';
-        const dims = parseBinaryRasterDimensions(file.buffer, mimeType);
+      if (isPng || isJpg) {
+        mimeType = isPng ? 'image/png' : 'image/jpeg';
+        ext = isPng ? 'png' : 'jpg';
+        const dims = parseBinaryRasterDimensions(buffer, mimeType);
         if (!dims) {
-          res.status(400).json({ ok: false, error: 'Unable to read image dimensions. Please upload a valid PNG or JPG.' });
+          await respondJson(
+            { ok: false, error: 'Unable to read image dimensions. Please upload a valid PNG or JPG.' },
+            400
+          );
           return;
         }
         if (Math.min(dims.width, dims.height) < MIN_MEDIA_DIMENSION_PX) {
-          res.status(400).json({
-            ok: false,
-            error: `Image dimensions (${dims.width}x${dims.height}) must be at least 720px on the shortest side.`,
-          });
+          await respondJson(
+            {
+              ok: false,
+              error: `Image dimensions (${dims.width}x${dims.height}) must be at least 720px on the shortest side.`,
+            },
+            400
+          );
           return;
         }
         width = dims.width;
         height = dims.height;
-        finalBuffer = file.buffer;
+        storedBytesInput = buffer;
       } else {
-        const lowerName = file.originalname.toLowerCase();
-        const lowerMime = file.mimetype.toLowerCase();
+        const lowerName = originalFileName.toLowerCase();
+        const lowerExplicit = (explicitMimeType || '').toLowerCase();
         const looksSvg =
-          lowerMime === 'image/svg+xml' ||
+          lowerExplicit === 'image/svg+xml' ||
           lowerName.endsWith('.svg') ||
-          file.buffer.toString('utf8', 0, Math.min(256, file.buffer.length)).toLowerCase().includes('<svg');
+          new TextDecoder().decode(buffer.slice(0, Math.min(256, buffer.length))).toLowerCase().includes('<svg');
 
         if (!looksSvg) {
-          res.status(415).json({
-            ok: false,
-            error: 'Unsupported image format. Only PNG, JPG, and SVG files are accepted.',
-          });
+          await respondJson(
+            {
+              ok: false,
+              error: 'Unsupported image format. Only PNG, JPG, and SVG files are accepted.',
+            },
+            415
+          );
           return;
         }
 
-        const rawSvg = file.buffer.toString('utf8');
+        const rawSvg = new TextDecoder().decode(buffer);
         const danger = detectDangerousSvgPatterns(rawSvg);
         if (danger) {
-          res.status(400).json({ ok: false, error: danger });
+          await respondJson({ ok: false, error: danger }, 400);
           return;
         }
 
-        const sanitizedSvg = sanitizeSvgStrict(rawSvg);
-        if (!sanitizedSvg.toLowerCase().includes('<svg')) {
-          res.status(400).json({ ok: false, error: 'SVG file does not appear to be a valid graphic.' });
+        const sanitized = sanitizeAndValidateSvg(rawSvg);
+        if (!sanitized.valid) {
+          await respondJson({ ok: false, error: sanitized.reason }, 400);
           return;
         }
 
-        const dims = extractSvgDimensions(sanitizedSvg);
+        const dims = extractSvgDimensions(sanitized.svg);
         width = dims.width;
         height = dims.height;
         mimeType = 'image/svg+xml';
         ext = 'svg';
-        finalBuffer = Buffer.from(sanitizedSvg, 'utf8');
+        storedBytesInput = new TextEncoder().encode(sanitized.svg);
       }
 
-      const compressed = await compressPayloadForStorage(new Uint8Array(finalBuffer), mimeType);
+      const compressed = await compressPayloadForStorage(storedBytesInput, mimeType);
 
       // Early Anti-Duplication Guard: In-Memory + Firestore + On-Chain Marker
       if (inMemoryClaimedSha256.has(compressed.sha256)) {
-        res.status(409).json({
-          ok: false,
-          error: 'This 1-of-1 artwork has already been minted.',
-        });
+        await respondJson(
+          {
+            ok: false,
+            error: 'This 1-of-1 artwork has already been minted.',
+          },
+          409
+        );
         return;
       }
       for (const existingRec of inMemoryListings.values()) {
         if (existingRec.sha256 === compressed.sha256 && existingRec.status !== 'cancelled') {
-          res.status(409).json({
-            ok: false,
-            error:
-              existingRec.status === 'minted'
-                ? 'This 1-of-1 artwork has already been minted.'
-                : 'An active listing already uses this artwork.',
-          });
+          await respondJson(
+            {
+              ok: false,
+              error:
+                existingRec.status === 'minted'
+                  ? 'This 1-of-1 artwork has already been minted.'
+                  : 'An active listing already uses this artwork.',
+            },
+            409
+          );
           return;
         }
       }
@@ -815,13 +911,16 @@ export function createApiRouter() {
         compressed.sha256
       );
       if (dupFs.duplicate) {
-        res.status(409).json({
-          ok: false,
-          error:
-            dupFs.status === 'minted'
-              ? 'This 1-of-1 artwork has already been minted.'
-              : 'This artwork is already listed on Mint Market.',
-        });
+        await respondJson(
+          {
+            ok: false,
+            error:
+              dupFs.status === 'minted'
+                ? 'This 1-of-1 artwork has already been minted.'
+                : 'This artwork is already listed on Mint Market.',
+          },
+          409
+        );
         return;
       }
 
@@ -838,11 +937,13 @@ export function createApiRouter() {
             [markerKp.publicKey.toBase58()]
           );
           if (!markerCheck.available) {
-            res.status(409).json({
-              ok: false,
-              error:
-                'This 1-of-1 artwork has already been registered on Solana.',
-            });
+            await respondJson(
+              {
+                ok: false,
+                error: 'This 1-of-1 artwork has already been registered on Solana.',
+              },
+              409
+            );
             return;
           }
         } catch {
@@ -863,7 +964,7 @@ export function createApiRouter() {
           contentType: mimeType,
           codec: compressed.codec,
           customMetadata: {
-            'creator-uid': creatorUid || 'anon',
+            'creator-uid': creatorUid,
             sha256: compressed.sha256,
             'raw-bytes': String(compressed.rawBytes),
             'stored-bytes': String(compressed.storedBytes),
@@ -873,40 +974,39 @@ export function createApiRouter() {
         storedInR2 = r2Put.stored;
         storageBucket = r2Put.bucket;
       } catch {
-        res.status(502).json({
-          ok: false,
-          error: 'Unable to store your artwork file right now. Please try again.',
-        });
-        return;
+        // Fall back to local disk storage in development if R2 network call fails
       }
 
       if (!storedInR2) {
         await ensureUploadDir();
         const targetPath = path.join(UPLOAD_STORAGE_DIR, safeFileName);
-        await fs.writeFile(targetPath, finalBuffer);
+        await fs.writeFile(targetPath, Buffer.from(storedBytesInput));
       }
 
       const url = storedInR2
         ? `/api/storage?key=${encodeURIComponent(objectKey)}`
         : `/api/media/${safeFileName}`;
 
-      res.status(201).json({
-        ok: true,
-        url,
-        objectKey,
-        storageBucket: storedInR2 ? storageBucket : 'local-tmp',
-        mimeType,
-        byteSize: compressed.rawBytes,
-        rawBytes: compressed.rawBytes,
-        storedBytes: compressed.storedBytes,
-        compressionCodec: compressed.codec,
-        savingsPercent: compressed.savingsPercent,
-        sha256: compressed.sha256,
-        width,
-        height,
-        aspectRatioLabel: formatAspectRatioLabel(width, height),
-        aspectHint: deriveAspectHint(width, height),
-      });
+      await respondJson(
+        {
+          ok: true,
+          url,
+          objectKey,
+          storageBucket: storedInR2 ? storageBucket : 'local-tmp',
+          mimeType,
+          byteSize: compressed.rawBytes,
+          rawBytes: compressed.rawBytes,
+          storedBytes: compressed.storedBytes,
+          compressionCodec: compressed.codec,
+          savingsPercent: compressed.savingsPercent,
+          sha256: compressed.sha256,
+          width,
+          height,
+          aspectRatioLabel: formatAspectRatioLabel(width, height),
+          aspectHint: deriveAspectHint(width, height),
+        },
+        201
+      );
     }
   );
 

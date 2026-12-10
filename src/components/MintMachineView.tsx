@@ -135,6 +135,16 @@ export function MintMachineView({
 
   const configRef = useRef(config);
   configRef.current = config;
+
+  useEffect(() => {
+    if (Number.isFinite(config.priceSol) && config.priceSol >= MIN_LISTING_PRICE_SOL) {
+      const formatted = config.priceSol.toFixed(2);
+      setPriceInput((current) => {
+        const num = Number(current);
+        return Number.isFinite(num) && Math.abs(num - config.priceSol) < 0.0001 ? current : formatted;
+      });
+    }
+  }, [config.priceSol]);
   const autoFilledBeneficiaryRef = useRef<string | null>(null);
   useEffect(() => {
     const pubkeyStr = publicKey ? publicKey.toBase58() : null;
@@ -204,7 +214,7 @@ export function MintMachineView({
     setFieldErrors((prev) => ({ ...prev, priceSol: undefined }));
     if (typeof check.numericValue === 'number') {
       onChangeConfig({
-        ...config,
+        ...configRef.current,
         priceSol: check.numericValue,
       });
     }
@@ -298,7 +308,7 @@ export function MintMachineView({
       }
 
       onChangeConfig({
-        ...config,
+        ...configRef.current,
         uploadedMedia: {
           url: payload.url,
           objectKey: payload.objectKey,
@@ -310,8 +320,8 @@ export function MintMachineView({
           compressionCodec: payload.compressionCodec ?? 'none',
           savingsPercent: payload.savingsPercent ?? 0,
           sha256: payload.sha256,
-          width: payload.width ?? clientCheck.width ?? 1080,
-          height: payload.height ?? clientCheck.height ?? 1080,
+          width: payload.width ?? clientCheck.width ?? 0,
+          height: payload.height ?? clientCheck.height ?? 0,
           aspectRatioLabel:
             payload.aspectRatioLabel ?? clientCheck.aspectRatioLabel ?? '1:1',
           aspectHint: payload.aspectHint ?? clientCheck.aspectHint ?? '1:1',
@@ -492,7 +502,6 @@ export function MintMachineView({
             trait_type: a.trait_type,
             value: String(a.value),
           })),
-          curatorScore: 93,
           listingMode: 'lazy-voucher',
           status: 'listed',
           metadataUri,
@@ -591,7 +600,6 @@ export function MintMachineView({
             trait_type: a.trait_type,
             value: String(a.value),
           })),
-          curatorScore: 93,
           listingMode: 'on-chain',
           status: 'minted',
           creatorPubkey: actorAddress,
@@ -716,6 +724,7 @@ export function MintMachineView({
                   if (chosen) {
                     void handleSelectedFile(chosen);
                   }
+                  e.currentTarget.value = '';
                 }}
               />
 
@@ -1348,6 +1357,23 @@ export function MintMachineView({
                   >
                     Open Portfolio &rarr;
                   </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMintConfirmation(null);
+                      setActionError('');
+                      setFieldErrors({});
+                      onChangeConfig({
+                        ...configRef.current,
+                        name: '',
+                        sidenote: '',
+                        uploadedMedia: null,
+                      });
+                    }}
+                    className="inline-flex items-center gap-1 text-[#1F1916] font-semibold hover:text-[#D81B80] cursor-pointer"
+                  >
+                    <span>Start New Artwork &rarr;</span>
+                  </button>
                 </div>
               </div>
             )}

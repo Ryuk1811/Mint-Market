@@ -74,7 +74,7 @@ export interface MarketplaceEdition {
   optionalSymbol?: string;
   externalUrl?: string;
   attributes?: CustomMetadataTrait[];
-  curatorScore: number;
+  curatorScore?: number;
   listingMode: ListingMode;
   status: ListingStatus;
   featuredOnShelf?: boolean;

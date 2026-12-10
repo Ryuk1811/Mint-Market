@@ -464,179 +464,66 @@ export function PortfolioView({
         ) : profileLoading ? (
           <p className="font-heading text-xs text-[#4B4039]">Loading public portfolio settings...</p>
         ) : (
-          <form onSubmit={(e) => void handleSavePublicProfile(e)} className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="creator-slug-input"
-                  className="block font-heading text-xs font-semibold text-[#1F1916]"
-                >
-                  Portfolio Handle (URL)
-                </label>
-                <div className="flex items-center gap-2">
-                  <div className="flex-1 flex items-center rounded-xl bg-[#FFF8EE]/85 border border-[#1F1916]/18 focus-within:border-[#D81B80] overflow-hidden">
-                    <span className="pl-3 pr-1 font-heading text-[11px] text-[#6C5E54] select-none shrink-0">
-                      mintmarket.org/creator/
-                    </span>
-                    <input
-                      id="creator-slug-input"
-                      data-testid="creator-slug-input"
-                      type="text"
-                      maxLength={32}
-                      placeholder="atelier-name"
-                      value={slugInput}
-                      onChange={(e) => {
-                        setSlugInput(normalizeCreatorSlug(e.target.value));
-                        setSlugCheckState({ checking: false });
-                        setProfileMessage(null);
-                      }}
-                      className="w-full py-2 pr-3 bg-transparent border-0 font-heading text-xs font-semibold text-[#1F1916] focus:outline-none"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleCheckSlug()}
-                    disabled={slugCheckState.checking}
-                    className="px-3 py-2 rounded-xl bg-[#E8D8C3]/80 hover:bg-[#FFF8EE] border border-[#1F1916]/15 font-heading text-[11px] font-semibold text-[#1F1916] cursor-pointer shrink-0"
-                  >
-                    {slugCheckState.checking ? 'Checking...' : 'Check'}
-                  </button>
-                </div>
-                {slugCheckState.message && (
-                  <p
-                    className={`font-body text-[11px] ${
-                      slugCheckState.available ? 'text-[#16794F]' : 'text-[#D81B80]'
-                    }`}
-                  >
-                    {slugCheckState.message}
-                  </p>
-                )}
-              </div>
-
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="creator-display-name-input"
-                  className="block font-heading text-xs font-semibold text-[#1F1916]"
-                >
-                  Public Display Name
-                </label>
-                <input
-                  id="creator-display-name-input"
-                  data-testid="creator-display-name-input"
-                  type="text"
-                  maxLength={64}
-                  placeholder="Your studio or artist name"
-                  value={displayNameInput}
-                  onChange={(e) => setDisplayNameInput(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl bg-[#FFF8EE]/85 border border-[#1F1916]/18 font-heading text-xs text-[#1F1916] focus:outline-none focus:border-[#D81B80]"
-                />
-              </div>
-            </div>
-
+          <form onSubmit={(e) => void handleSavePublicProfile(e)} className="space-y-3">
             <div className="space-y-1.5">
               <label
-                htmlFor="creator-bio-input"
+                htmlFor="creator-slug-input"
                 className="block font-heading text-xs font-semibold text-[#1F1916]"
               >
-                Artist Bio (Optional)
+                Portfolio URL Slug
               </label>
-              <textarea
-                id="creator-bio-input"
-                maxLength={320}
-                rows={2}
-                placeholder="Tell collectors about your 1-of-1 medium and practice..."
-                value={bioInput}
-                onChange={(e) => setBioInput(e.target.value)}
-                className="w-full px-3.5 py-2 rounded-xl bg-[#FFF8EE]/85 border border-[#1F1916]/18 font-body text-xs text-[#1F1916] focus:outline-none focus:border-[#D81B80]"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="creator-wallet-input"
-                  className="block font-heading text-xs font-semibold text-[#1F1916]"
+              <div className="flex items-center gap-2">
+                <div className="flex-1 flex items-center rounded-xl bg-[#FFF8EE]/85 border border-[#1F1916]/18 focus-within:border-[#D81B80] overflow-hidden">
+                  <span className="pl-3 pr-1 font-heading text-[11px] text-[#6C5E54] select-none shrink-0">
+                    mintmarket.org/creator/
+                  </span>
+                  <input
+                    id="creator-slug-input"
+                    data-testid="creator-slug-input"
+                    type="text"
+                    maxLength={32}
+                    placeholder="atelier-name"
+                    value={slugInput}
+                    onChange={(e) => {
+                      const normalized = normalizeCreatorSlug(e.target.value);
+                      setSlugInput(normalized);
+                      setSlugCheckState({ checking: false });
+                      setProfileMessage(null);
+                      if (!displayNameInput || displayNameInput === slugInput) {
+                        setDisplayNameInput(normalized ? normalized.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : '');
+                      }
+                    }}
+                    className="w-full py-2 pr-3 bg-transparent border-0 font-heading text-xs font-semibold text-[#1F1916] focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={savingProfile}
+                  data-testid="save-creator-profile-btn"
+                  className="px-5 py-2.5 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs font-semibold cursor-pointer hover:brightness-105 disabled:opacity-60 shadow-sm shrink-0 whitespace-nowrap"
                 >
-                  Verified Solana Address (Optional)
-                </label>
-                <input
-                  id="creator-wallet-input"
-                  type="text"
-                  maxLength={44}
-                  placeholder="Solana wallet address"
-                  value={walletAddressInput}
-                  onChange={(e) => setWalletAddressInput(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl bg-[#FFF8EE]/85 border border-[#1F1916]/18 font-heading text-xs text-[#1F1916] focus:outline-none focus:border-[#D81B80]"
-                />
+                  {savingProfile
+                    ? 'Saving...'
+                    : savedProfile
+                      ? 'Update Slug'
+                      : 'Claim Slug'}
+                </button>
               </div>
-
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="creator-website-input"
-                  className="block font-heading text-xs font-semibold text-[#1F1916]"
+              {slugCheckState.message && (
+                <p
+                  className={`font-body text-[11px] ${
+                    slugCheckState.available ? 'text-[#16794F]' : 'text-[#D81B80]'
+                  }`}
                 >
-                  Website URL (Optional)
-                </label>
-                <input
-                  id="creator-website-input"
-                  type="url"
-                  maxLength={200}
-                  placeholder="https://..."
-                  value={websiteInput}
-                  onChange={(e) => setWebsiteInput(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl bg-[#FFF8EE]/85 border border-[#1F1916]/18 font-body text-xs text-[#1F1916] focus:outline-none focus:border-[#D81B80]"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="creator-twitter-input"
-                  className="block font-heading text-xs font-semibold text-[#1F1916]"
-                >
-                  X / Twitter Handle (Optional)
-                </label>
-                <input
-                  id="creator-twitter-input"
-                  type="text"
-                  maxLength={32}
-                  placeholder="@handle"
-                  value={twitterInput}
-                  onChange={(e) => setTwitterInput(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl bg-[#FFF8EE]/85 border border-[#1F1916]/18 font-heading text-xs text-[#1F1916] focus:outline-none focus:border-[#D81B80]"
-                />
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#1F1916]/10">
-              <label className="inline-flex items-center gap-2 cursor-pointer font-heading text-xs text-[#1F1916]">
-                <input
-                  type="checkbox"
-                  checked={isPublicToggle}
-                  onChange={(e) => setIsPublicToggle(e.target.checked)}
-                  className="accent-[#D81B80] w-4 h-4 rounded"
-                />
-                <Globe size={13} className="text-[#0E8363]" />
-                <span>Make portfolio public and visible in search</span>
-              </label>
-
-              <button
-                type="submit"
-                disabled={savingProfile}
-                data-testid="save-creator-profile-btn"
-                className="px-5 py-2 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs font-semibold cursor-pointer hover:brightness-105 disabled:opacity-60 shadow-sm"
-              >
-                {savingProfile
-                  ? 'Saving Portfolio Link...'
-                  : savedProfile
-                    ? 'Update Public Portfolio'
-                    : 'Claim Public Portfolio Link'}
-              </button>
+                  {slugCheckState.message}
+                </p>
+              )}
             </div>
 
             {profileMessage && (
               <div
                 role="status"
-                className={`rounded-xl px-4 py-2.5 font-body text-xs ${
+                className={`rounded-xl px-4 py-2 font-body text-xs ${
                   profileMessage.kind === 'ok'
                     ? 'bg-[#FFF8EE]/85 border border-[#16794F]/30 text-[#16794F]'
                     : 'bg-[#D81B80]/10 border border-[#D81B80]/30 text-[#D81B80]'

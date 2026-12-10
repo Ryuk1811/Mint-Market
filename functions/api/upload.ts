@@ -22,7 +22,7 @@ import {
   deriveDeterministicMarkerKeypair,
   resolveServerRpcEndpoint,
 } from '../../src/lib/protocolSettlement';
-import { putCompressedR2Object } from '../../src/lib/r2Storage';
+import { putCompressedR2Object, resolveR2Target } from '../../src/lib/r2Storage';
 import { buildCorsHeaders, sanitizeAndValidateSvg } from '../../src/lib/securityEdge';
 
 const EncryptedUploadBodySchema = z.object({
@@ -50,6 +50,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     rateLimitPerMin: 15,
   });
   if (!guard.ok) return guard.response;
+
+  const r2Target = resolveR2Target(env);
+  if (r2Target.mode === 'unconfigured') {
+    return Response.json(
+      { ok: false, error: 'Media storage is temporarily unavailable. Please try again.' },
+      { status: 503, headers: { 'Cache-Control': 'no-store', ...guard.corsHeaders } }
+    );
+  }
 
   const contentType = (request.headers.get('Content-Type') ?? '').toLowerCase();
 

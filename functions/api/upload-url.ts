@@ -93,7 +93,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     );
   }
 
-  const bucket = env.R2_BUCKET_NAME ?? 'mint-market-assets';
+  const bucket = env.R2_BUCKET_NAME ?? 'mintmarket';
   const safeKey = `lazy-metadata/${creatorPubkey}/${crypto.randomUUID()}-${fileName}`;
 
   const r2 = new AwsClient({
