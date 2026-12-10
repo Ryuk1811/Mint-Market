@@ -2,6 +2,7 @@ import type { Env } from '../api/health';
 import { gzipDecompressBytes } from '../../src/lib/compression';
 import { isValidIpfsCid } from '../../src/lib/ipfsR2Archive';
 import { getR2Object } from '../../src/lib/r2Storage';
+import { STRICT_SVG_CSP } from '../../src/lib/securityEdge';
 
 const SAFE_CID_CONTENT_TYPES = new Set([
   'image/png',
@@ -60,8 +61,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ params, request, env })
       headers['ETag'] = obj.etag;
     }
     if (isSvg) {
-      headers['Content-Security-Policy'] =
-        "default-src 'none'; script-src 'none'; object-src 'none'; style-src 'unsafe-inline'; sandbox";
+      headers['Content-Security-Policy'] = STRICT_SVG_CSP;
     }
 
     if (obj.contentEncoding === 'gzip' && acceptEncoding.includes('gzip')) {

@@ -4,13 +4,12 @@
  *
  * Cross-Runtime Edge & Server Security Utilities:
  *   - Strict CORS Origin Allowlisting (no blind Origin reflection)
- *   - Strict XML/Tag Allowlist SVG Sanitizer + Tightened SVG CSP (style-src 'none')
+ *   - Pure-TS Strict XML/Tag Allowlist SVG Sanitizer (Cloudflare Workers & Node safe)
+ *   - Tightened SVG CSP (style-src 'none')
  *   - Sliding-Window Rate Limiter (Workers + Node fallback)
  *   - Bounded Single-Use Anti-Replay Store (Challenges, E2EE Nonces, Consumed Tx Signatures)
  *   - Canonical Site Origin Pinning
  */
-
-import DOMPurify from 'isomorphic-dompurify';
 
 export const STRICT_SVG_CSP =
   "default-src 'none'; script-src 'none'; object-src 'none'; style-src 'none'; img-src 'self' data:; sandbox";
@@ -114,20 +113,312 @@ export function buildCorsHeaders(
   };
 }
 
-/**
- * Strict SVG sanitizer for both Express and Cloudflare Edge Functions:
- * rejects <style>, animation tags, <use>, external URI references, scripts,
- * <foreignObject>, and inline event handlers, then passes through DOMPurify.
- */
-export function sanitizeAndValidateSvg(rawSvg: string): { valid: true; svg: string } | { valid: false; reason: string } {
-  const lower = rawSvg.toLowerCase();
-  if (!lower.includes('<svg')) {
-    return { valid: false, reason: 'File is not a valid SVG document.' };
+const ALLOWED_SVG_TAGS = new Map<string, string>([
+  ['svg', 'svg'],
+  ['g', 'g'],
+  ['defs', 'defs'],
+  ['symbol', 'symbol'],
+  ['title', 'title'],
+  ['desc', 'desc'],
+  ['metadata', 'metadata'],
+  ['path', 'path'],
+  ['rect', 'rect'],
+  ['circle', 'circle'],
+  ['ellipse', 'ellipse'],
+  ['line', 'line'],
+  ['polyline', 'polyline'],
+  ['polygon', 'polygon'],
+  ['text', 'text'],
+  ['tspan', 'tspan'],
+  ['lineargradient', 'linearGradient'],
+  ['radialgradient', 'radialGradient'],
+  ['stop', 'stop'],
+  ['pattern', 'pattern'],
+  ['clippath', 'clipPath'],
+  ['mask', 'mask'],
+  ['marker', 'marker'],
+  ['filter', 'filter'],
+  ['feblend', 'feBlend'],
+  ['fecolormatrix', 'feColorMatrix'],
+  ['fecomponenttransfer', 'feComponentTransfer'],
+  ['fecomposite', 'feComposite'],
+  ['feconvolvematrix', 'feConvolveMatrix'],
+  ['fediffuselighting', 'feDiffuseLighting'],
+  ['fedisplacementmap', 'feDisplacementMap'],
+  ['fedistantlight', 'feDistantLight'],
+  ['fedropshadow', 'feDropShadow'],
+  ['feflood', 'feFlood'],
+  ['fefunca', 'feFuncA'],
+  ['fefuncb', 'feFuncB'],
+  ['fefuncg', 'feFuncG'],
+  ['fefuncr', 'feFuncR'],
+  ['fegaussianblur', 'feGaussianBlur'],
+  ['femerge', 'feMerge'],
+  ['femergenode', 'feMergeNode'],
+  ['femorphology', 'feMorphology'],
+  ['feoffset', 'feOffset'],
+  ['fepointlight', 'fePointLight'],
+  ['fespecularlighting', 'feSpecularLighting'],
+  ['fespotlight', 'feSpotLight'],
+  ['fetile', 'feTile'],
+  ['feturbulence', 'feTurbulence'],
+  ['switch', 'switch'],
+  ['view', 'view'],
+]);
+
+const ALLOWED_SVG_ATTRS = new Set<string>([
+  'xmlns',
+  'xmlns:xlink',
+  'version',
+  'baseprofile',
+  'id',
+  'class',
+  'lang',
+  'tabindex',
+  'width',
+  'height',
+  'x',
+  'y',
+  'x1',
+  'y1',
+  'x2',
+  'y2',
+  'cx',
+  'cy',
+  'r',
+  'rx',
+  'ry',
+  'fx',
+  'fy',
+  'fr',
+  'viewbox',
+  'preserveaspectratio',
+  'transform',
+  'gradientunits',
+  'gradienttransform',
+  'spreadmethod',
+  'patternunits',
+  'patterncontentunits',
+  'patterntransform',
+  'clippathunits',
+  'maskunits',
+  'maskcontentunits',
+  'filterunits',
+  'primitiveunits',
+  'markerunits',
+  'markerwidth',
+  'markerheight',
+  'refx',
+  'refy',
+  'orient',
+  'd',
+  'points',
+  'pathlength',
+  'dx',
+  'dy',
+  'rotate',
+  'textlength',
+  'lengthadjust',
+  'fill',
+  'fill-opacity',
+  'fill-rule',
+  'stroke',
+  'stroke-width',
+  'stroke-opacity',
+  'stroke-linecap',
+  'stroke-linejoin',
+  'stroke-miterlimit',
+  'stroke-dasharray',
+  'stroke-dashoffset',
+  'opacity',
+  'color',
+  'stop-color',
+  'stop-opacity',
+  'flood-color',
+  'flood-opacity',
+  'lighting-color',
+  'font-family',
+  'font-size',
+  'font-weight',
+  'font-style',
+  'text-anchor',
+  'dominant-baseline',
+  'alignment-baseline',
+  'letter-spacing',
+  'word-spacing',
+  'clip-path',
+  'clip-rule',
+  'mask',
+  'filter',
+  'marker-start',
+  'marker-mid',
+  'marker-end',
+  'display',
+  'visibility',
+  'overflow',
+  'shape-rendering',
+  'image-rendering',
+  'text-rendering',
+  'color-interpolation',
+  'color-interpolation-filters',
+  'offset',
+  'in',
+  'in2',
+  'result',
+  'mode',
+  'type',
+  'values',
+  'stddeviation',
+  'k1',
+  'k2',
+  'k3',
+  'k4',
+  'operator',
+  'radius',
+  'scale',
+  'xchannelselector',
+  'ychannelselector',
+  'basefrequency',
+  'numoctaves',
+  'seed',
+  'stitchtiles',
+  'order',
+  'kernelmatrix',
+  'divisor',
+  'bias',
+  'targetx',
+  'targety',
+  'edgemode',
+  'kernelunitlength',
+  'preservealpha',
+  'surfacescale',
+  'specularconstant',
+  'specularexponent',
+  'diffuseconstant',
+  'azimuth',
+  'elevation',
+  'pointsatx',
+  'pointsaty',
+  'pointsatz',
+  'limitingconeangle',
+  'vector-effect',
+  'paint-order',
+  'mix-blend-mode',
+  'isolation',
+  'xml:space',
+]);
+
+const FORBIDDEN_SVG_ATTRS = new Set<string>([
+  'style',
+  'href',
+  'xlink:href',
+  'src',
+  'action',
+  'formaction',
+  'poster',
+  'background',
+  'ping',
+  'srcdoc',
+  'srcset',
+]);
+
+function decodeBasicXmlEntities(value: string): string {
+  return value
+    .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#(\d+);?/g, (_, dec) => {
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&colon;/gi, ':')
+    .replace(/&tab;|&newline;/gi, '');
+}
+
+function isSafeSvgAttrValue(attrLower: string, rawValue: string): boolean {
+  const normalized = decodeBasicXmlEntities(rawValue).replace(/[\u0000-\u0020]+/g, ' ').trim();
+  const compact = normalized.replace(/\s+/g, '').toLowerCase();
+
+  if (attrLower === 'xmlns') {
+    return normalized === 'http://www.w3.org/2000/svg';
+  }
+  if (attrLower === 'xmlns:xlink') {
+    return normalized === 'http://www.w3.org/1999/xlink';
   }
 
   if (
-    /<(script|foreignobject|iframe|object|embed|style|animate|animatetransform|animatemotion|set|use|audio|video|canvas)\b/i.test(
-      rawSvg
+    compact.includes('javascript:') ||
+    compact.includes('vbscript:') ||
+    compact.includes('data:') ||
+    compact.includes('expression(') ||
+    compact.includes('@import') ||
+    /https?:|\/\//i.test(compact)
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+function escapeXmlAttr(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function sanitizeSvgAttributes(rawAttrs: string): string {
+  const kept: string[] = [];
+  const attrPattern = /([a-zA-Z_:][a-zA-Z0-9:._-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  let match: RegExpExecArray | null;
+
+  while ((match = attrPattern.exec(rawAttrs)) !== null) {
+    const rawName = match[1];
+    const lowerName = rawName.toLowerCase();
+    if (lowerName.startsWith('on') || FORBIDDEN_SVG_ATTRS.has(lowerName)) {
+      continue;
+    }
+    const isAllowed = ALLOWED_SVG_ATTRS.has(lowerName) || /^aria-[a-z0-9_-]+$/.test(lowerName);
+    if (!isAllowed) {
+      continue;
+    }
+
+    const rawVal = match[2] ?? match[3] ?? match[4] ?? '';
+    if (!isSafeSvgAttrValue(lowerName, rawVal)) {
+      continue;
+    }
+
+    kept.push(`${rawName}="${escapeXmlAttr(rawVal)}"`);
+  }
+
+  return kept.length > 0 ? ` ${kept.join(' ')}` : '';
+}
+
+/**
+ * Strict pure-TypeScript SVG sanitizer for both Express and Cloudflare Edge Functions:
+ * strips XML comments, rejects DTD/entity declarations, <style>, animation tags, <use>,
+ * external URI references, scripts, <foreignObject>, and inline event handlers,
+ * then enforces a strict tag and attribute allowlist with zero DOM/jsdom dependency.
+ */
+export function sanitizeAndValidateSvg(rawSvg: string): { valid: true; svg: string } | { valid: false; reason: string } {
+  const withoutComments = rawSvg
+    .replace(/^\uFEFF/, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<\?xml(?!-stylesheet)\b[^?]*\?>/gi, '')
+    .trim();
+
+  if (!withoutComments.toLowerCase().includes('<svg')) {
+    return { valid: false, reason: 'File is not a valid SVG document.' };
+  }
+
+  if (/<!(?:doctype|entity|element|attlist|notation)\b|<!\[cdata\[|<\?xml-stylesheet\b/i.test(withoutComments)) {
+    return {
+      valid: false,
+      reason: 'SVG contains disallowed DTD, entity, CDATA, or external stylesheet declarations.',
+    };
+  }
+
+  if (
+    /<\/?\s*(?:[a-z0-9_-]+:)?(script|foreignobject|iframe|frame|frameset|object|embed|applet|style|link|meta|base|animate|animatetransform|animatemotion|animatecolor|set|mpath|use|audio|video|canvas|handler|listener)\b/i.test(
+      withoutComments
     )
   ) {
     return {
@@ -136,13 +427,14 @@ export function sanitizeAndValidateSvg(rawSvg: string): { valid: true; svg: stri
     };
   }
 
+  const decodedForScan = decodeBasicXmlEntities(withoutComments);
   if (
-    /\son[a-z]+\s*=/i.test(rawSvg) ||
-    /javascript\s*:/i.test(rawSvg) ||
-    /data\s*:\s*text\/html/i.test(rawSvg) ||
-    /(?:xlink:)?href\s*=\s*["']\s*https?:/i.test(rawSvg) ||
-    /url\s*\(\s*["']?\s*https?:/i.test(rawSvg) ||
-    /@import\b|expression\s*\(/i.test(rawSvg)
+    /\son[a-z0-9_-]*\s*=/i.test(decodedForScan) ||
+    /(?:javascript|vbscript)\s*:/i.test(decodedForScan) ||
+    /data\s*:\s*(?:text\/html|application\/|image\/svg\+xml)/i.test(decodedForScan) ||
+    /(?:xlink:)?href\s*=\s*["']\s*(?:https?:|\/\/|data:|javascript:|vbscript:)/i.test(decodedForScan) ||
+    /url\s*\(\s*["']?\s*(?:https?:|\/\/|data:|javascript:)/i.test(decodedForScan) ||
+    /@import\b|expression\s*\(/i.test(decodedForScan)
   ) {
     return {
       valid: false,
@@ -150,35 +442,27 @@ export function sanitizeAndValidateSvg(rawSvg: string): { valid: true; svg: stri
     };
   }
 
-  const sanitized = DOMPurify.sanitize(rawSvg, {
-    USE_PROFILES: { svg: true, svgFilters: true },
-    FORBID_TAGS: [
-      'script',
-      'foreignObject',
-      'iframe',
-      'object',
-      'embed',
-      'style',
-      'animate',
-      'animateTransform',
-      'animateMotion',
-      'set',
-      'use',
-    ],
-    FORBID_ATTR: [
-      'onload',
-      'onerror',
-      'onclick',
-      'onmouseover',
-      'onfocus',
-      'onblur',
-      'style',
-      'href',
-      'xlink:href',
-    ],
-  });
+  const sanitized = withoutComments.replace(
+    /<(\/?)\s*([a-zA-Z][a-zA-Z0-9:_-]*)([^>]*?)(\/?)>/g,
+    (_full, slash: string, rawTagName: string, rawAttrs: string, selfClose: string) => {
+      const localName = rawTagName.includes(':')
+        ? rawTagName.toLowerCase().startsWith('svg:')
+          ? rawTagName.slice(4)
+          : ''
+        : rawTagName;
+      const canonicalTag = ALLOWED_SVG_TAGS.get(localName.toLowerCase());
+      if (!canonicalTag) {
+        return '';
+      }
+      if (slash) {
+        return `</${canonicalTag}>`;
+      }
+      const cleanAttrs = sanitizeSvgAttributes(rawAttrs);
+      return `<${canonicalTag}${cleanAttrs}${selfClose ? '/' : ''}>`;
+    }
+  );
 
-  if (!sanitized.toLowerCase().includes('<svg')) {
+  if (!/<svg\b/i.test(sanitized)) {
     return { valid: false, reason: 'Sanitized SVG did not retain valid vector markup.' };
   }
   return { valid: true, svg: sanitized };

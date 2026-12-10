@@ -8,8 +8,15 @@
 
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 
-const APP_CHECK_JWKS_URL = new URL('https://firebaseappcheck.googleapis.com/v1/jwks');
-const remoteAppCheckJwks = createRemoteJWKSet(APP_CHECK_JWKS_URL);
+const APP_CHECK_JWKS_URL = 'https://firebaseappcheck.googleapis.com/v1/jwks';
+let cachedRemoteAppCheckJwks: ReturnType<typeof createRemoteJWKSet> | null = null;
+
+function getRemoteAppCheckJwks() {
+  if (!cachedRemoteAppCheckJwks) {
+    cachedRemoteAppCheckJwks = createRemoteJWKSet(new URL(APP_CHECK_JWKS_URL));
+  }
+  return cachedRemoteAppCheckJwks;
+}
 
 export interface AppCheckVerificationResult {
   verified: boolean;
@@ -42,7 +49,7 @@ export async function verifyFirebaseAppCheckToken(params: {
   const expectedAudience = `projects/${projectNumber}`;
 
   try {
-    const { payload } = await jwtVerify(token, remoteAppCheckJwks, {
+    const { payload } = await jwtVerify(token, getRemoteAppCheckJwks(), {
       issuer: expectedIssuer,
       audience: expectedAudience,
       algorithms: ['RS256'],
