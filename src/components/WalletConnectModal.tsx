@@ -1,22 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import { WalletReadyState } from '@solana/wallet-adapter-base';
 import { useWallet } from '@solana/wallet-adapter-react';
-import { PHeading } from '@porsche-design-system/components-react';
 import { CheckCircle2, ExternalLink, Wallet, X } from 'lucide-react';
 import { formatAppError } from '../lib/errorCodes';
+import { BrandSignature } from './BrandIdentity';
 
 interface WalletConnectModalProps {
   open: boolean;
   onClose: () => void;
   contextTitle?: string;
-  contextMessage?: string;
 }
 
 export function WalletConnectModal({
   open,
   onClose,
   contextTitle,
-  contextMessage,
 }: WalletConnectModalProps) {
   const { wallets, wallet: activeWallet, select, connect, disconnect, connecting, connected } =
     useWallet();
@@ -67,7 +65,7 @@ export function WalletConnectModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-[#1F1916]/25 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-[#1F1916]/35 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="wallet-modal-title"
@@ -77,17 +75,16 @@ export function WalletConnectModal({
     >
       <div className="mm-glass-card relative w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl p-[clamp(1.15rem,2.5vw,1.75rem)] space-y-5">
         <div className="flex items-start justify-between gap-4">
-          <div className="space-y-1">
-            <PHeading
+          <div className="space-y-1.5">
+            <BrandSignature logoSizeClassName="w-7 h-7" wordmarkSizeClassName="text-sm" />
+            <h2
               id="wallet-modal-title"
-              size="large"
-              tag="h2"
               className="font-heading text-xl font-bold text-[#1F1916]"
             >
               {contextTitle || 'Connect Solana Wallet'}
-            </PHeading>
+            </h2>
             <p className="font-body text-xs text-[#4B4039]">
-              Select your browser wallet to collect or create 1-of-1 digital art on Solana.
+              Choose a Solana browser wallet to connect to Mint Market.
             </p>
           </div>
 
@@ -100,13 +97,6 @@ export function WalletConnectModal({
             <X size={16} />
           </button>
         </div>
-
-        {contextMessage && (
-          <div className="rounded-xl px-4 py-2.5 border border-[#98E2C6]/80 bg-[#98E2C6]/25 font-heading text-xs text-[#1F1916] flex items-center gap-2.5">
-            <Wallet size={15} className="text-[#D81B80] shrink-0" />
-            <span>{contextMessage}</span>
-          </div>
-        )}
 
         {connectError && (
           <div
@@ -122,7 +112,7 @@ export function WalletConnectModal({
             <div className="mm-glass-well rounded-xl p-4 space-y-2.5">
               <p className="font-body text-xs text-[#2A221D] leading-relaxed">
                 No Solana wallet extension was found in this browser. Install Phantom, Solflare, or
-                Backpack to collect or mint on Solana.
+                Backpack to use Mint Market on Solana.
               </p>
               <div className="flex flex-wrap gap-2">
                 <a
@@ -164,7 +154,7 @@ export function WalletConnectModal({
                     type="button"
                     disabled={connecting}
                     onClick={() => void handleWalletPick(w.adapter.name)}
-                    className={`w-full px-4 py-3 rounded-xl flex items-center justify-between gap-3 border transition-all cursor-pointer ${
+                    className={`w-full px-4 py-3 rounded-xl flex items-center justify-between gap-3 border transition-colors cursor-pointer ${
                       isSelected
                         ? 'bg-[#98E2C6]/65 border-[#FFF8EE]/80 text-[#1F1916] shadow-xs'
                         : 'bg-[#E8D8C3]/55 hover:bg-[#98E2C6]/35 border-[#FFF8EE]/60 text-[#1F1916]'

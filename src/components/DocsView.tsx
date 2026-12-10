@@ -135,7 +135,9 @@ export function DocsView({
       if (pageScrollRef.current) {
         pageScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' });
       }
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (window.innerWidth < 1024) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
     }
     onConsumeRequestedPage?.();
   }, [requestedPageId, onConsumeRequestedPage]);
@@ -173,7 +175,9 @@ export function DocsView({
     if (pageScrollRef.current) {
       pageScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' });
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (window.innerWidth < 1024) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   };
 
   const jumpToSection = (headingId: string) => {
@@ -183,19 +187,16 @@ export function DocsView({
   };
 
   return (
-    <div
-      className="mm-page-shell pt-2 pb-5 lg:h-[calc(100dvh-var(--mm-nav-clearance,4.5rem)-0.75rem)]"
-    >
-      <div className="flex flex-col lg:flex-row items-start gap-[clamp(1rem,2vw,1.5rem)] h-full">
-        {/* Permanently Locked Grouped Guide Sidebar on Desktop; Clean Collapsible Index on Mobile */}
+    <div className="mm-page-shell pt-3 pb-5 lg:h-[calc(100dvh-var(--mm-nav-clearance,4.5rem)-0.5rem)]">
+      <div className="flex flex-col lg:flex-row items-stretch gap-[clamp(1rem,2vw,1.5rem)] lg:h-full">
+        {/* Rounded Guide Window with Internal Scrolling */}
         <aside
           aria-label="Guide Contents"
           data-testid="docs-locked-guide"
-          style={{ top: 'var(--mm-nav-clearance, 4.5rem)' }}
-          className="w-full lg:w-[clamp(15.25rem,19.5vw,18rem)] shrink-0 lg:sticky lg:self-start lg:max-h-[calc(100dvh-var(--mm-nav-clearance,4.5rem)-1.75rem)] lg:overflow-y-auto mm-shelf-scroll z-20"
+          className="w-full lg:w-[clamp(15.5rem,20vw,18.25rem)] shrink-0 lg:h-full z-20"
         >
-          <div className="mm-glass-nav rounded-2xl p-4 shadow-lg flex flex-col gap-3">
-            <div className="flex items-center justify-between gap-2 lg:pb-2.5 lg:border-b lg:border-[#1F1916]/10">
+          <div className="mm-glass-nav rounded-2xl overflow-hidden shadow-lg flex flex-col lg:h-full">
+            <div className="px-4 py-3.5 border-b border-[#1F1916]/10 flex items-center justify-between gap-2 shrink-0">
               <span className="font-heading text-xs font-bold text-[#1F1916] inline-flex items-center gap-2">
                 <BookOpen size={14} />
                 <span>Guide &amp; Legal</span>
@@ -219,7 +220,9 @@ export function DocsView({
 
             <nav
               id="docs-guide-nav"
-              className={`${mobileGuideOpen ? 'flex' : 'hidden'} lg:flex flex-col gap-3 pt-2 border-t border-[#1F1916]/10 lg:pt-0 lg:border-t-0`}
+              className={`${
+                mobileGuideOpen ? 'flex' : 'hidden'
+              } lg:flex flex-col gap-3.5 px-3 py-3.5 lg:flex-1 lg:overflow-y-auto mm-shelf-scroll`}
               aria-label="Guide Sections"
             >
               {groupedPages.map((group) => (
@@ -236,14 +239,20 @@ export function DocsView({
                           href={getDocPath(page.id)}
                           aria-current={isActive ? 'page' : undefined}
                           onClick={(e) => {
-                            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+                            if (
+                              e.metaKey ||
+                              e.ctrlKey ||
+                              e.shiftKey ||
+                              e.altKey ||
+                              e.button !== 0
+                            ) {
                               return;
                             }
                             e.preventDefault();
                             selectPage(page.id);
                           }}
                           data-testid={`docs-nav-${page.id}`}
-                          className={`relative overflow-hidden w-full text-left px-3 py-2 rounded-xl flex items-center justify-between gap-2 transition-all cursor-pointer border whitespace-nowrap no-underline ${
+                          className={`w-full text-left px-3 py-2 rounded-xl flex items-center justify-between gap-2 transition-colors cursor-pointer border whitespace-nowrap no-underline ${
                             isActive
                               ? 'border-[#FFF8EE]/75 text-[#1F1916] shadow-sm'
                               : 'border-transparent text-[#4B4039] hover:bg-[#98E2C6]/25 hover:text-[#1F1916]'
@@ -257,7 +266,6 @@ export function DocsView({
                               : undefined
                           }
                         >
-                          <md-ripple></md-ripple>
                           <span className="font-heading text-xs font-medium truncate">
                             <span className="text-[#D81B80] mr-1.5 tabular-nums">{page.number}</span>
                             {page.shortLabel}
@@ -278,256 +286,276 @@ export function DocsView({
           </div>
         </aside>
 
-        {/* Independent Scrolling Page Canvas (Isolated Section Only) */}
-        <div
-          ref={pageScrollRef}
-          data-testid="docs-page-scroller"
-          className="flex-1 w-full min-w-0 lg:h-full lg:overflow-y-auto lg:pr-1 mm-shelf-scroll"
-        >
+        {/* Rounded Page Window with Internal Scrolling & Centered Prose */}
+        <section className="flex-1 w-full min-w-0 lg:h-full">
           <article
             key={activePage.id}
             id={activePage.id}
             data-testid={`docs-page-${activePage.id}`}
-            className="mm-glass-card rounded-2xl p-6 sm:p-10 min-h-full flex flex-col justify-between gap-8"
+            className="mm-glass-card rounded-2xl overflow-hidden flex flex-col lg:h-full shadow-lg"
           >
-            <div className="space-y-6 w-full max-w-4xl">
-              <header className="pb-5 border-b border-[#1F1916]/10">
-                <div className="space-y-2.5">
-                  <div className="flex flex-wrap items-center gap-2 font-heading text-xs text-[#6C5E54] tabular-nums">
-                    <span className="font-bold text-[#D81B80]">{activePage.number}</span>
-                    <span aria-hidden="true">&middot;</span>
-                    <span>{activePage.group}</span>
-                    <span aria-hidden="true">&middot;</span>
-                    <span>{activePage.updatedLabel}</span>
-                    <span aria-hidden="true">&middot;</span>
-                    <span>{activePage.readTimeLabel}</span>
-                  </div>
-                  <h1 className="font-heading text-2xl sm:text-[30px] font-bold text-[#1F1916] leading-snug text-balance">
-                    {activePage.title}
-                  </h1>
-                  <p className="font-body text-[15px] text-[#4B4039] leading-relaxed max-w-[70ch]">
-                    {activePage.subtitle}
-                  </p>
-                </div>
-              </header>
-
-              {/* Top Jump Outline */}
-              {outlineItems.length > 1 && (
-                <nav
-                  aria-label="On this page"
-                  data-testid="docs-top-outline"
-                  className="rounded-xl border border-[#1F1916]/10 bg-[#FFF8EE]/45 px-4 py-3.5"
-                >
-                  <p className="font-heading text-xs font-semibold text-[#4B4039] mb-2">
-                    On this page
-                  </p>
-                  <div className="flex flex-wrap gap-x-5 gap-y-1.5">
-                    {outlineItems.map((item, idx) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => jumpToSection(item.id)}
-                        className="text-left font-body text-[13px] text-[#2A221D] hover:text-[#D81B80] hover:underline underline-offset-2 transition-colors cursor-pointer"
-                      >
-                        <span className="font-heading text-[11px] text-[#D81B80] mr-1.5 tabular-nums">
-                          {String(idx + 1).padStart(2, '0')}
-                        </span>
-                        {item.title}
-                      </button>
-                    ))}
-                  </div>
-                </nav>
-              )}
-
-              <div className="space-y-5 font-body text-[15.5px] leading-[1.75] text-[#1F1916]">
-                {blocks.map((block, bIdx) => {
-                  if (block.type === 'divider') {
-                    return <hr key={bIdx} className="border-t border-[#1F1916]/10 my-3" />;
-                  }
-                  if (block.type === 'h2') {
-                    return (
-                      <h2
-                        key={bIdx}
-                        id={block.id ? `doc-sec-${block.id}` : undefined}
-                        className="scroll-mt-6 font-heading text-lg sm:text-xl font-bold text-[#1F1916] pt-2 text-balance max-w-[72ch]"
-                      >
-                        {block.content}
-                      </h2>
-                    );
-                  }
-                  if (block.type === 'h3') {
-                    return (
-                      <h3
-                        key={bIdx}
-                        id={block.id ? `doc-sec-${block.id}` : undefined}
-                        className="scroll-mt-6 font-heading text-base font-bold text-[#D81B80] pt-1 max-w-[72ch]"
-                      >
-                        {block.content}
-                      </h3>
-                    );
-                  }
-                  if (block.type === 'display-math') {
-                    return (
-                      <div key={bIdx} className="my-2">
-                        <LatexFormula expression={block.content} displayMode={true} />
+            <div
+              ref={pageScrollRef}
+              data-testid="docs-page-scroller"
+              className="flex-1 lg:overflow-y-auto mm-shelf-scroll px-6 sm:px-10 lg:px-14 py-7 sm:py-9"
+            >
+              <div className="w-full max-w-[74ch] mx-auto min-h-full flex flex-col justify-between gap-8">
+                <div className="space-y-6">
+                  <header className="pb-5 border-b border-[#1F1916]/10">
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-center gap-2 font-heading text-xs text-[#6C5E54] tabular-nums">
+                        <span className="font-bold text-[#D81B80]">{activePage.number}</span>
+                        <span aria-hidden="true">&middot;</span>
+                        <span>{activePage.group}</span>
+                        <span aria-hidden="true">&middot;</span>
+                        <span>{activePage.updatedLabel}</span>
+                        <span aria-hidden="true">&middot;</span>
+                        <span>{activePage.readTimeLabel}</span>
                       </div>
-                    );
-                  }
-                  if (block.type === 'callout') {
-                    return (
-                      <div
-                        key={bIdx}
-                        className="mm-glass-mint rounded-xl px-5 py-4 text-[14.5px] text-[#1F1916]"
-                      >
-                        <InlineMarkdownText
-                          text={block.content}
-                          onSelectDoc={selectPage}
-                          onJumpSection={jumpToSection}
-                        />
+                      <h1 className="font-heading text-2xl sm:text-[30px] font-bold text-[#1F1916] leading-snug text-balance">
+                        {activePage.title}
+                      </h1>
+                      <p className="font-body text-[15px] text-[#4B4039] leading-relaxed">
+                        {activePage.subtitle}
+                      </p>
+                    </div>
+                  </header>
+
+                  {/* Top Jump Outline */}
+                  {outlineItems.length > 1 && (
+                    <nav
+                      aria-label="On this page"
+                      data-testid="docs-top-outline"
+                      className="rounded-xl border border-[#1F1916]/10 bg-[#FFF8EE]/45 px-4 py-3.5"
+                    >
+                      <p className="font-heading text-xs font-semibold text-[#4B4039] mb-2">
+                        On this page
+                      </p>
+                      <div className="flex flex-wrap gap-x-5 gap-y-1.5">
+                        {outlineItems.map((item, idx) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => jumpToSection(item.id)}
+                            className="text-left font-body text-[13px] text-[#2A221D] hover:text-[#D81B80] hover:underline underline-offset-2 transition-colors cursor-pointer"
+                          >
+                            <span className="font-heading text-[11px] text-[#D81B80] mr-1.5 tabular-nums">
+                              {String(idx + 1).padStart(2, '0')}
+                            </span>
+                            {item.title}
+                          </button>
+                        ))}
                       </div>
-                    );
-                  }
-                  if (block.type === 'table' && block.headers && block.rows) {
-                    return (
-                      <div
-                        key={bIdx}
-                        className="my-2 overflow-x-auto rounded-xl border border-[#1F1916]/12 bg-[#FFF8EE]/50"
-                      >
-                        <table className="w-full text-left border-collapse text-[13px] leading-snug">
-                          <thead>
-                            <tr className="border-b border-[#1F1916]/12 bg-[#E8D8C3]/45">
-                              {block.headers.map((header, hIdx) => (
-                                <th
-                                  key={hIdx}
-                                  className="px-3 py-2.5 font-heading text-[11.5px] font-semibold text-[#1F1916]"
-                                >
+                    </nav>
+                  )}
+
+                  <div className="space-y-5 font-body text-[15.5px] leading-[1.75] text-[#1F1916]">
+                    {blocks.map((block, bIdx) => {
+                      if (block.type === 'divider') {
+                        return <hr key={bIdx} className="border-t border-[#1F1916]/10 my-3" />;
+                      }
+                      if (block.type === 'h2') {
+                        return (
+                          <h2
+                            key={bIdx}
+                            id={block.id ? `doc-sec-${block.id}` : undefined}
+                            className="scroll-mt-6 font-heading text-lg sm:text-xl font-bold text-[#1F1916] pt-2 text-balance"
+                          >
+                            {block.content}
+                          </h2>
+                        );
+                      }
+                      if (block.type === 'h3') {
+                        return (
+                          <h3
+                            key={bIdx}
+                            id={block.id ? `doc-sec-${block.id}` : undefined}
+                            className="scroll-mt-6 font-heading text-base font-bold text-[#D81B80] pt-1"
+                          >
+                            {block.content}
+                          </h3>
+                        );
+                      }
+                      if (block.type === 'display-math') {
+                        return (
+                          <div key={bIdx} className="my-2">
+                            <LatexFormula expression={block.content} displayMode={true} />
+                          </div>
+                        );
+                      }
+                      if (block.type === 'callout') {
+                        return (
+                          <div
+                            key={bIdx}
+                            className="mm-glass-mint rounded-xl px-5 py-4 text-[14.5px] text-[#1F1916]"
+                          >
+                            <InlineMarkdownText
+                              text={block.content}
+                              onSelectDoc={selectPage}
+                              onJumpSection={jumpToSection}
+                            />
+                          </div>
+                        );
+                      }
+                      if (block.type === 'table' && block.headers && block.rows) {
+                        return (
+                          <div
+                            key={bIdx}
+                            className="my-2 overflow-x-auto rounded-xl border border-[#1F1916]/12 bg-[#FFF8EE]/50"
+                          >
+                            <table className="w-full text-left border-collapse text-[13px] leading-snug">
+                              <thead>
+                                <tr className="border-b border-[#1F1916]/12 bg-[#E8D8C3]/45">
+                                  {block.headers.map((header, hIdx) => (
+                                    <th
+                                      key={hIdx}
+                                      className="px-3 py-2.5 font-heading text-[11.5px] font-semibold text-[#1F1916]"
+                                    >
+                                      <InlineMarkdownText
+                                        text={header}
+                                        onSelectDoc={selectPage}
+                                        onJumpSection={jumpToSection}
+                                      />
+                                    </th>
+                                  ))}
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-[#1F1916]/8 tabular-nums">
+                                {block.rows.map((row, rIdx) => (
+                                  <tr key={rIdx} className="align-top">
+                                    {row.map((cell, cIdx) => (
+                                      <td key={cIdx} className="px-3 py-2.5 text-[#2A221D]">
+                                        <InlineMarkdownText
+                                          text={cell}
+                                          onSelectDoc={selectPage}
+                                          onJumpSection={jumpToSection}
+                                        />
+                                      </td>
+                                    ))}
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        );
+                      }
+                      if (block.type === 'list' && block.items) {
+                        return (
+                          <ul key={bIdx} className="space-y-2.5 pl-1">
+                            {block.items.map((item, itemIdx) => (
+                              <li
+                                key={itemIdx}
+                                className="flex items-start gap-3 text-[#2A221D]"
+                              >
+                                <span
+                                  className="mt-2.5 w-1.5 h-1.5 rounded-[2px] bg-[#D81B80] shrink-0"
+                                  aria-hidden="true"
+                                />
+                                <span>
                                   <InlineMarkdownText
-                                    text={header}
+                                    text={item}
                                     onSelectDoc={selectPage}
                                     onJumpSection={jumpToSection}
                                   />
-                                </th>
-                              ))}
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-[#1F1916]/8 tabular-nums">
-                            {block.rows.map((row, rIdx) => (
-                              <tr key={rIdx} className="align-top">
-                                {row.map((cell, cIdx) => (
-                                  <td key={cIdx} className="px-3 py-2.5 text-[#2A221D]">
-                                    <InlineMarkdownText
-                                      text={cell}
-                                      onSelectDoc={selectPage}
-                                      onJumpSection={jumpToSection}
-                                    />
-                                  </td>
-                                ))}
-                              </tr>
+                                </span>
+                              </li>
                             ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    );
-                  }
-                  if (block.type === 'list' && block.items) {
-                    return (
-                      <ul key={bIdx} className="space-y-2.5 pl-1 max-w-[74ch]">
-                        {block.items.map((item, itemIdx) => (
-                          <li
-                            key={itemIdx}
-                            className="flex items-start gap-3 text-[#2A221D]"
-                          >
-                            <span
-                              className="mt-2.5 w-1.5 h-1.5 rounded-[2px] bg-[#D81B80] shrink-0"
-                              aria-hidden="true"
-                            />
-                            <span>
-                              <InlineMarkdownText
-                                text={item}
-                                onSelectDoc={selectPage}
-                                onJumpSection={jumpToSection}
-                              />
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    );
-                  }
-                  if (block.type === 'ordered-list' && block.items) {
-                    return (
-                      <ol key={bIdx} className="space-y-2.5 pl-1 max-w-[74ch]">
-                        {block.items.map((item, itemIdx) => (
-                          <li
-                            key={itemIdx}
-                            className="flex items-start gap-3 text-[#2A221D]"
-                          >
-                            <span
-                              className="font-heading text-xs font-bold text-[#D81B80] mt-1.5 min-w-[1.25rem] tabular-nums shrink-0"
-                              aria-hidden="true"
-                            >
-                              {itemIdx + 1}.
-                            </span>
-                            <span>
-                              <InlineMarkdownText
-                                text={item}
-                                onSelectDoc={selectPage}
-                                onJumpSection={jumpToSection}
-                              />
-                            </span>
-                          </li>
-                        ))}
-                      </ol>
-                    );
-                  }
-                  return (
-                    <p key={bIdx} className="text-[#2A221D] max-w-[74ch]">
-                      <InlineMarkdownText
-                        text={block.content}
-                        onSelectDoc={selectPage}
-                        onJumpSection={jumpToSection}
-                      />
-                    </p>
-                  );
-                })}
+                          </ul>
+                        );
+                      }
+                      if (block.type === 'ordered-list' && block.items) {
+                        return (
+                          <ol key={bIdx} className="space-y-2.5 pl-1">
+                            {block.items.map((item, itemIdx) => (
+                              <li
+                                key={itemIdx}
+                                className="flex items-start gap-3 text-[#2A221D]"
+                              >
+                                <span
+                                  className="font-heading text-xs font-bold text-[#D81B80] mt-1.5 min-w-[1.25rem] tabular-nums shrink-0"
+                                  aria-hidden="true"
+                                >
+                                  {itemIdx + 1}.
+                                </span>
+                                <span>
+                                  <InlineMarkdownText
+                                    text={item}
+                                    onSelectDoc={selectPage}
+                                    onJumpSection={jumpToSection}
+                                  />
+                                </span>
+                              </li>
+                            ))}
+                          </ol>
+                        );
+                      }
+                      return (
+                        <p key={bIdx} className="text-[#2A221D]">
+                          <InlineMarkdownText
+                            text={block.content}
+                            onSelectDoc={selectPage}
+                            onJumpSection={jumpToSection}
+                          />
+                        </p>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Isolated Section Pagination Footer */}
+                <footer className="pt-5 border-t border-[#1F1916]/10 flex flex-wrap items-center justify-between gap-3">
+                  {prevPage ? (
+                    <a
+                      href={getDocPath(prevPage.id)}
+                      onClick={(e) => {
+                        if (
+                          e.metaKey ||
+                          e.ctrlKey ||
+                          e.shiftKey ||
+                          e.altKey ||
+                          e.button !== 0
+                        ) {
+                          return;
+                        }
+                        e.preventDefault();
+                        selectPage(prevPage.id);
+                      }}
+                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#E8D8C3]/65 hover:bg-[#98E2C6]/45 border border-[#FFF8EE]/70 font-heading text-xs font-semibold text-[#1F1916] cursor-pointer whitespace-nowrap no-underline"
+                    >
+                      <ArrowLeft size={13} />
+                      <span>{prevPage.shortLabel}</span>
+                    </a>
+                  ) : (
+                    <span />
+                  )}
+
+                  {nextPage && (
+                    <a
+                      href={getDocPath(nextPage.id)}
+                      onClick={(e) => {
+                        if (
+                          e.metaKey ||
+                          e.ctrlKey ||
+                          e.shiftKey ||
+                          e.altKey ||
+                          e.button !== 0
+                        ) {
+                          return;
+                        }
+                        e.preventDefault();
+                        selectPage(nextPage.id);
+                      }}
+                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#98E2C6]/50 hover:bg-[#98E2C6]/80 border border-[#FFF8EE]/70 font-heading text-xs font-semibold text-[#1F1916] cursor-pointer whitespace-nowrap ml-auto no-underline"
+                    >
+                      <span>Next: {nextPage.shortLabel}</span>
+                      <ArrowRight size={13} />
+                    </a>
+                  )}
+                </footer>
               </div>
             </div>
-
-            {/* Isolated Section Pagination Footer */}
-            <footer className="pt-5 border-t border-[#1F1916]/10 flex flex-wrap items-center justify-between gap-3">
-              {prevPage ? (
-                <a
-                  href={getDocPath(prevPage.id)}
-                  onClick={(e) => {
-                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-                    e.preventDefault();
-                    selectPage(prevPage.id);
-                  }}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#E8D8C3]/65 hover:bg-[#98E2C6]/45 border border-[#FFF8EE]/70 font-heading text-xs font-semibold text-[#1F1916] cursor-pointer whitespace-nowrap no-underline"
-                >
-                  <ArrowLeft size={13} />
-                  <span>{prevPage.shortLabel}</span>
-                </a>
-              ) : (
-                <span />
-              )}
-
-              {nextPage && (
-                <a
-                  href={getDocPath(nextPage.id)}
-                  onClick={(e) => {
-                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-                    e.preventDefault();
-                    selectPage(nextPage.id);
-                  }}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#98E2C6]/50 hover:bg-[#98E2C6]/80 border border-[#FFF8EE]/70 font-heading text-xs font-semibold text-[#1F1916] cursor-pointer whitespace-nowrap ml-auto no-underline"
-                >
-                  <span>Next: {nextPage.shortLabel}</span>
-                  <ArrowRight size={13} />
-                </a>
-              )}
-            </footer>
           </article>
-        </div>
+        </section>
       </div>
     </div>
   );

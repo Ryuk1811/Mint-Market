@@ -25,6 +25,10 @@ import {
 import { buildSiwsStatement, verifyWalletMessageSignature } from '../lib/lazyMintVoucher';
 import { DEFAULT_MAINNET_RPC_URL } from '../lib/solanaConfig';
 import type { AtomicEventEntry, WalletCoreAsset } from '../types/marketplace';
+import {
+  MINT_MARKET_PLATFORM_NAME,
+  MINT_MARKET_PUBLIC_LOGO_URL,
+} from './BrandIdentity';
 import { WalletConnectModal } from './WalletConnectModal';
 
 interface SolanaSessionContextValue {
@@ -38,8 +42,8 @@ interface SolanaSessionContextValue {
   siwsVerifying: boolean;
   walletModalOpen: boolean;
   setWalletModalOpen: (open: boolean) => void;
-  walletPromptContext: { title?: string; message?: string } | null;
-  openWalletModal: (context?: { title?: string; message?: string }) => void;
+  walletPromptContext: { title?: string } | null;
+  openWalletModal: (context?: { title?: string }) => void;
   closeWalletModal: () => void;
   setCustomHeliusRpc: (url: string) => void;
   resetHeliusRpc: () => Promise<void>;
@@ -85,10 +89,9 @@ function SolanaSessionBridge({
   const [walletModalOpen, setWalletModalOpen] = useState(false);
   const [walletPromptContext, setWalletPromptContext] = useState<{
     title?: string;
-    message?: string;
   } | null>(null);
 
-  const openWalletModal = useCallback((context?: { title?: string; message?: string }) => {
+  const openWalletModal = useCallback((context?: { title?: string }) => {
     setWalletPromptContext(context || null);
     setWalletModalOpen(true);
   }, []);
@@ -150,6 +153,8 @@ function SolanaSessionBridge({
           id: eventId,
           kind: 'SIWS_VERIFY',
           stage,
+          platformName: MINT_MARKET_PLATFORM_NAME,
+          platformLogoUrl: MINT_MARKET_PUBLIC_LOGO_URL,
           editionTitle: 'Wallet Ownership',
           editionCode: 'VERIFY',
           amountSol: 0,
@@ -190,7 +195,7 @@ function SolanaSessionBridge({
           const out = await adapterWithFeatures.signIn({
             domain,
             address,
-            statement: 'Verify wallet ownership on Mint Market.',
+            statement: 'Mint Market: Sign in to verify your Solana wallet ownership.',
             uri: typeof window !== 'undefined' ? window.location.origin : 'https://mintmarket.org',
             version: '1',
             chainId: 'mainnet',
@@ -276,7 +281,7 @@ function SolanaSessionBridge({
       <WalletConnectModal
         open={walletModalOpen}
         onClose={closeWalletModal}
-        contextMessage={walletPromptContext?.message}
+        contextTitle={walletPromptContext?.title}
       />
     </SolanaSessionContext.Provider>
   );

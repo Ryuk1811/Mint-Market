@@ -76,7 +76,7 @@ export function HomeView({
       };
 
   return (
-    <div className="mm-page-shell pt-[85px] sm:pt-[85px] pb-[clamp(3rem,6vw,4.5rem)] space-y-[clamp(2.5rem,5vw,5rem)]">
+    <div className="mm-page-shell pt-4 sm:pt-6 pb-[clamp(3rem,6vw,4.5rem)] space-y-[clamp(2.5rem,5vw,5rem)]">
       {/* ── SECTION 1: HERO (Free-Floating Illustration Left + Text Right) ── */}
       <section
         aria-label="Hero Showcase"
@@ -91,29 +91,29 @@ export function HomeView({
         <motion.div
           initial={prefersReducedMotion ? false : { opacity: 0, x: 18 }}
           animate={{ opacity: 1, x: 0 }}
-          transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+          transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
           className="lg:col-span-6 order-1 lg:order-2 space-y-6 lg:pl-4"
         >
           <div className="space-y-4">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-[#98E2C6]/40 border border-[#FFF8EE]/70 font-heading text-xs font-semibold text-[#1F1916]">
               <Frame size={13} className="text-[#D81B80]" />
-              <span>Curated 1-of-1 Digital Art on Solana</span>
+              <span>1-of-1 Digital Art on Solana</span>
             </div>
 
             <h1 className="font-heading text-[clamp(1.75rem,2.6vw+0.85rem,3rem)] leading-[1.12] font-bold text-[#1F1916] [text-wrap:balance]">
-              One-of-one digital art,{' '}
-              <span className="text-[#D81B80]">collected</span> without noise.
+              1-of-1 digital art on{' '}
+              <span className="text-[#D81B80]">Solana</span>.
             </h1>
 
             <div className="space-y-3 font-body text-[14px] sm:text-[15px] text-[#2A221D] max-w-xl leading-relaxed">
               <p>
-                Discover original digital artworks created by independent artists and collectors
-                on Solana. Every piece is strictly limited to one unique edition—never duplicated,
-                never reprinted, and free from endless marketplace hype.
+                Browse and buy original digital artworks created by independent artists on Solana.
+                Every work is strictly a single 1-of-1 edition with 0% resale royalties and single-approval
+                delivery to your wallet.
               </p>
               <p className="text-[#4B4039] text-xs sm:text-sm">
-                View every artwork in its original proportions, collect directly with your
-                Solana wallet in seconds, or list your own creations for sale with zero upfront fee.
+                View artworks in their original proportions, purchase with all-inclusive Buy Now pricing,
+                or publish listings in Mint Machine with zero upfront fees.
               </p>
             </div>
           </div>
@@ -125,7 +125,6 @@ export function HomeView({
               data-testid="hero-browse-market"
               className="relative overflow-hidden inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs sm:text-[13px] font-semibold cursor-pointer shadow-lg hover:brightness-105 transition-all no-underline"
             >
-              <md-ripple></md-ripple>
               <span>Browse Mint Market</span>
               <ArrowRight size={15} />
             </a>
@@ -136,7 +135,6 @@ export function HomeView({
               data-testid="hero-open-machine"
               className="relative overflow-hidden inline-flex items-center gap-2 px-5 py-3 rounded-xl mm-glass-mint text-[#1F1916] border border-[#FFF8EE]/75 font-heading text-xs sm:text-[13px] font-semibold cursor-pointer hover:brightness-98 transition-all no-underline"
             >
-              <md-ripple></md-ripple>
               <Plus size={15} />
               <span>Open Mint Machine</span>
             </a>
@@ -224,7 +222,7 @@ export function HomeView({
             id="protocol-pillars-heading"
             className="font-heading text-2xl sm:text-3xl font-bold text-[#1F1916] [text-wrap:balance]"
           >
-            Built for genuine collecting, not noise.
+            Clear rules for artists and collectors.
           </h2>
           <p className="font-body text-sm text-[#4B4039]">
             Three clear promises designed for independent artists and collectors.
@@ -290,7 +288,7 @@ export function HomeView({
                 01 &middot; Mint Market
               </p>
               <h3 className="font-heading text-2xl sm:text-3xl font-bold text-[#1F1916] leading-tight [text-wrap:balance]">
-                Curated discovery and effortless Solana checkout.
+                Browse live artworks with all-inclusive Buy Now prices.
               </h3>
             </div>
 
@@ -372,7 +370,7 @@ export function HomeView({
 
                       <div
                         style={{ aspectRatio: `${card.width} / ${card.height}` }}
-                        className="mm-glass-well rounded-xl p-2.5 border border-[#FFF8EE]/80 bg-[#FFF8EE]/50 backdrop-blur-md flex items-center justify-center w-full"
+                        className="mm-glass-well rounded-xl p-2.5 border border-[#FFF8EE]/80 bg-[#FFF8EE]/75 flex items-center justify-center w-full"
                       >
                         <img
                           src={card.imageUrl}
@@ -440,7 +438,7 @@ export function HomeView({
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-6 sm:gap-8 items-center">
                 <div
                   style={{ aspectRatio: '714 / 970' }}
-                  className="sm:col-span-5 mm-glass-well rounded-xl p-2.5 border border-[#FFF8EE]/80 bg-[#FFF8EE]/50 backdrop-blur-md flex items-center justify-center w-full"
+                  className="sm:col-span-5 mm-glass-well rounded-xl p-2.5 border border-[#FFF8EE]/80 bg-[#FFF8EE]/75 flex items-center justify-center w-full"
                 >
                   <img
                     src={AUTHENTIC_NFT_IMAGES.tigerFloral}
@@ -551,7 +549,7 @@ export function HomeView({
                 03 &middot; Portfolio
               </p>
               <h3 className="font-heading text-2xl sm:text-3xl font-bold text-[#1F1916] leading-tight [text-wrap:balance]">
-                A calm control room for every work you manage.
+                Manage listings and share your portfolio.
               </h3>
             </div>
 
@@ -588,7 +586,7 @@ export function HomeView({
                 onClick={() => onNavigate('portfolio')}
                 className="inline-flex items-center gap-2 font-heading text-xs sm:text-[13px] font-bold text-[#D81B80] hover:underline cursor-pointer bg-transparent border-0 p-0"
               >
-                <span>Open Portfolio Control Center</span>
+                <span>Open Portfolio</span>
                 <ArrowRight size={14} />
               </button>
             </div>
@@ -649,7 +647,7 @@ export function HomeView({
                     <div className="flex items-center gap-3.5 min-w-0">
                       <div
                         style={{ aspectRatio: `${row.width} / ${row.height}` }}
-                        className="h-14 rounded-lg overflow-hidden border border-[#FFF8EE]/80 bg-[#FFF8EE]/55 backdrop-blur-md p-1.5 flex items-center justify-center shrink-0"
+                        className="h-14 rounded-lg overflow-hidden border border-[#FFF8EE]/80 bg-[#FFF8EE]/75 p-1.5 flex items-center justify-center shrink-0"
                       >
                         <img
                           src={row.imageUrl}
@@ -1009,9 +1007,8 @@ export function HomeView({
               <span>Can an artist cancel an unsold listing?</span>
             </h3>
             <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
-              Yes, anytime. Open your Portfolio control center and cancel any active listing with a
-              quick two-step confirmation. It is completely free and takes effect across the gallery
-              right away.
+              Yes, anytime. Open your Portfolio and cancel any active listing with a
+              quick two-step confirmation. It is completely free and takes effect right away.
             </p>
           </div>
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { MotionConfig } from 'motion/react';
 import { Provider as SpectrumProvider, lightTheme } from '@adobe/react-spectrum';
 import { useWallet } from '@solana/wallet-adapter-react';
 import { auth, logOut, onAuthStateChanged, type User } from './lib/firebaseClient';
@@ -11,9 +11,11 @@ import {
   fetchPersistedListingsAndEvents,
   persistAtomicEvent,
 } from './lib/firestoreLedger';
-import { PorscheDesignSystemProvider } from '@porsche-design-system/components-react';
 import { ThemeProvider as PrimerThemeProvider } from '@primer/react';
-import './lib/materialWeb';
+import {
+  MINT_MARKET_PLATFORM_NAME,
+  MINT_MARKET_PUBLIC_LOGO_URL,
+} from './components/BrandIdentity';
 import { AtomicCheckoutDialog } from './components/AtomicCheckoutDialog';
 import { CreatorProfileView } from './components/CreatorProfileView';
 import { DocsView } from './components/DocsView';
@@ -42,10 +44,7 @@ import {
 } from './lib/routes';
 import { resolveRouteSeoAndHtml } from './lib/seoEngine';
 import { matchesListingSlug } from './lib/slugs';
-import {
-  computeAllInclusiveBuyerPrice,
-  MIN_LISTING_PRICE_SOL,
-} from './lib/solanaConfig';
+import { MIN_LISTING_PRICE_SOL } from './lib/solanaConfig';
 import type {
   ActivityEntry,
   AtomicEventEntry,
@@ -55,7 +54,7 @@ import type {
   NavTabId,
   NftType,
 } from './types/marketplace';
-import { formatSol, isUserMarketListing } from './utils/marketplaceLogic';
+import { isUserMarketListing } from './utils/marketplaceLogic';
 
 const DEFAULT_STUDIO_CONFIG: MintStudioConfig = {
   name: '',
@@ -105,17 +104,10 @@ function upsertJsonLdScript(data: Record<string, unknown>): void {
     el.type = 'application/ld+json';
     document.head.appendChild(el);
   }
-  el.textContent = JSON.stringify(data);
-}
-
-function getRouteRenderKey(route: AppRoute): string {
-  if (route.kind === 'listing') return `listing:${route.slug}`;
-  if (route.kind === 'creator') return `creator:${route.slug}`;
-  if (route.kind === 'docs') return `docs:${route.docSlug ?? 'about'}`;
-  if (route.kind === 'market') {
-    return `market:${route.category ?? 'all'}:${route.creatorSlug ?? 'all'}`;
+  const nextJson = JSON.stringify(data);
+  if (el.textContent !== nextJson) {
+    el.textContent = nextJson;
   }
-  return route.kind;
 }
 
 function MarketplaceShell() {
@@ -226,7 +218,7 @@ function MarketplaceShell() {
     void fetchPersistedListingsAndEvents().then(({ listings, events }) => {
       if (!active) return;
       if (listings.length > 0) {
-        const validListings = listings.filter((item) => item.priceSol >= MIN_LISTING_PRICE_SOL);
+        const validListings = listings.filter((item) => item.priceSol >= 1);
         if (validListings.length > 0) {
           setEditions((prev) => {
             const seen = new Set(validListings.map((l) => l.id));
@@ -242,19 +234,26 @@ function MarketplaceShell() {
       }
     });
 
-    if (currentUser?.uid) {
-      void fetchCreatorListings(currentUser.uid).then((mine) => {
-        if (!active || mine.length === 0) return;
-        setEditions((prev) => {
-          const seen = new Set(mine.map((l) => l.id));
-          return [...mine, ...prev.filter((item) => !seen.has(item.id))];
-        });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!currentUser?.uid) return;
+    let active = true;
+
+    void fetchCreatorListings(currentUser.uid).then((mine) => {
+      if (!active || mine.length === 0) return;
+      setEditions((prev) => {
+        const seen = new Set(mine.map((l) => l.id));
+        return [...mine, ...prev.filter((item) => !seen.has(item.id))];
       });
-      void fetchCreatorSelfMints(currentUser.uid).then((mints) => {
-        if (!active) return;
-        setSelfMints(mints);
-      });
-    }
+    });
+    void fetchCreatorSelfMints(currentUser.uid).then((mints) => {
+      if (!active) return;
+      setSelfMints(mints);
+    });
 
     return () => {
       active = false;
@@ -442,12 +441,8 @@ function MarketplaceShell() {
 
       if (!connected || !publicKey) {
         setPendingBuyEdition(edition);
-        const inclusive = computeAllInclusiveBuyerPrice(edition.priceSol, {
-          hasArtworkSha256: Boolean(edition.sha256),
-        });
         openWalletModal({
-          title: 'Connect Wallet to Collect',
-          message: `Connect your Solana wallet to buy "${edition.title}" (${edition.code}) for ${formatSol(inclusive.finalBuyerSol, 4)}.`,
+          title: 'Connect Solana Wallet',
         });
         return;
       }
@@ -548,6 +543,8 @@ function MarketplaceShell() {
         id: `ev-cancel-${Date.now()}`,
         kind: 'CANCEL_LISTING',
         stage: 'committed',
+        platformName: MINT_MARKET_PLATFORM_NAME,
+        platformLogoUrl: MINT_MARKET_PUBLIC_LOGO_URL,
         editionTitle: edition.title,
         editionCode: edition.code,
         amountSol: edition.priceSol,
@@ -633,15 +630,7 @@ function MarketplaceShell() {
             />
 
             <main className="flex-1">
-              <AnimatePresence mode="wait">
-                <motion.div
-                  key={getRouteRenderKey(route)}
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                >
-                  {route.kind === 'home' && (
+              {route.kind === 'home' && (
                     <HomeView
                       editions={editions}
                       onNavigate={handleSelectTab}
@@ -758,9 +747,7 @@ function MarketplaceShell() {
                         </div>
                       </div>
                     </div>
-                  )}
-                </motion.div>
-              </AnimatePresence>
+              )}
             </main>
 
             <SiteFooter onOpenDoc={handleOpenDoc} onNavigateUrl={navigateUrl} />
@@ -795,11 +782,9 @@ function MarketplaceShell() {
 export default function App() {
   return (
     <MotionConfig reducedMotion="user">
-      <PorscheDesignSystemProvider>
-        <SolanaWalletProvider>
-          <MarketplaceShell />
-        </SolanaWalletProvider>
-      </PorscheDesignSystemProvider>
+      <SolanaWalletProvider>
+        <MarketplaceShell />
+      </SolanaWalletProvider>
     </MotionConfig>
   );
 }

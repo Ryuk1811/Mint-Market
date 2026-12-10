@@ -151,6 +151,8 @@ export interface AtomicEventEntry {
   detail: string;
   txSignature?: string;
   assetAddress?: string;
+  platformName?: 'Mint Market';
+  platformLogoUrl?: string;
   timestampIso: string;
   timestampLabel: string;
 }

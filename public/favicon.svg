@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <radialGradient id="coin-field" cx="38%" cy="30%" r="72%">
+      <stop offset="0%" stop-color="#D7F5EA" />
+      <stop offset="55%" stop-color="#98E2C6" />
+      <stop offset="100%" stop-color="#5EB897" />
+    </radialGradient>
+    <linearGradient id="coin-rim" x1="16" y1="16" x2="112" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#B9EEDD" />
+      <stop offset="50%" stop-color="#6FC5A4" />
+      <stop offset="100%" stop-color="#489C7D" />
+    </linearGradient>
+    <linearGradient id="leaf-fill" x1="64" y1="30" x2="64" y2="98" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#EC3898" />
+      <stop offset="55%" stop-color="#D81B80" />
+      <stop offset="100%" stop-color="#A61161" />
+    </linearGradient>
+  </defs>
+  <circle cx="64" cy="64" r="60" fill="url(#coin-rim)" stroke="#3D876C" stroke-width="2" />
+  <circle cx="64" cy="64" r="52" fill="url(#coin-field)" stroke="#EFFBF6" stroke-opacity="0.65" stroke-width="1.5" />
+  <circle cx="64" cy="64" r="45" fill="none" stroke="#3D876C" stroke-opacity="0.35" stroke-width="1.5" />
+  <path
+    d="M64 26C52 38 42 53 42 70c0 12 8.5 21.5 19.2 23.4V102h5.6v-8.6C77.5 91.5 86 82 86 70c0-17-10-32-22-44Z"
+    fill="url(#leaf-fill)"
+    stroke="#7C0A46"
+    stroke-width="2"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M64 36v57M64 52l-11-9M64 63l12-10M64 73l-13-10M64 82l12-9"
+    stroke="#FFD8EC"
+    stroke-opacity="0.82"
+    stroke-width="2.4"
+    stroke-linecap="round"
+  />
+</svg>

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { LogIn, X } from 'lucide-react';
 import { formatAppError } from '../lib/errorCodes';
 import {
@@ -7,6 +7,7 @@ import {
   signUpWithEmail,
   type User,
 } from '../lib/firebaseClient';
+import { BrandSignature } from './BrandIdentity';
 
 interface SignInDialogProps {
   open: boolean;
@@ -21,6 +22,15 @@ export function SignInDialog({ open, onClose, onSuccess }: SignInDialogProps) {
   const [displayName, setDisplayName] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !loading) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, loading, onClose]);
 
   if (!open) return null;
 
@@ -69,7 +79,7 @@ export function SignInDialog({ open, onClose, onSuccess }: SignInDialogProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1F1916]/30 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1F1916]/35 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="signin-dialog-title"
@@ -79,11 +89,12 @@ export function SignInDialog({ open, onClose, onSuccess }: SignInDialogProps) {
     >
       <div className="mm-glass-card w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl p-[clamp(1.15rem,2.5vw,1.75rem)] shadow-2xl">
         <div className="flex items-start justify-between gap-4 mb-5">
-          <div>
+          <div className="space-y-1">
+            <BrandSignature logoSizeClassName="w-7 h-7" wordmarkSizeClassName="text-sm" className="mb-1" />
             <h2 id="signin-dialog-title" className="font-heading text-xl font-bold text-[#1F1916]">
               {mode === 'signin' ? 'Sign in to Mint Market' : 'Create Account'}
             </h2>
-            <p className="font-body text-xs text-[#4B4039] mt-1">
+            <p className="font-body text-xs text-[#4B4039]">
               Sign in with Google or your email and password.
             </p>
           </div>

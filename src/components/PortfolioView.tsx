@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useWallet } from '@solana/wallet-adapter-react';
-import { PHeading } from '@porsche-design-system/components-react';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -29,7 +28,6 @@ import type { User } from '../lib/firebaseClient';
 import {
   checkCreatorSlugAvailability,
   fetchCreatorProfileByUid,
-  fetchCreatorSelfMints,
   saveCreatorProfileWithSlug,
   verifyListingsParity,
   type ListingParityItemCheck,
@@ -118,22 +116,15 @@ export function PortfolioView({
   );
   const [copiedShareLink, setCopiedShareLink] = useState(false);
 
-  // Persisted self-mints for this signed-in creator
-  const [loadedSelfMints, setLoadedSelfMints] = useState<MarketplaceEdition[]>([]);
-
   useEffect(() => {
     if (!currentUser?.uid) {
       setSavedProfile(null);
-      setLoadedSelfMints([]);
       return;
     }
 
     let active = true;
     setProfileLoading(true);
-    void Promise.all([
-      fetchCreatorProfileByUid(currentUser.uid),
-      fetchCreatorSelfMints(currentUser.uid),
-    ]).then(([prof, fetchedSelfMints]) => {
+    void fetchCreatorProfileByUid(currentUser.uid).then((prof) => {
       if (!active) return;
       if (prof) {
         setSavedProfile(prof);
@@ -150,7 +141,6 @@ export function PortfolioView({
         );
         setWalletAddressInput(publicKey?.toBase58() ?? '');
       }
-      setLoadedSelfMints(fetchedSelfMints);
       setProfileLoading(false);
     });
 
@@ -166,13 +156,10 @@ export function PortfolioView({
   }, [publicKey, walletAddressInput]);
 
   const combinedSelfMints = useMemo(() => {
-    const map = new Map<string, MarketplaceEdition>();
-    for (const item of loadedSelfMints) map.set(item.id, item);
-    for (const item of externalSelfMints) map.set(item.id, item);
-    return Array.from(map.values()).sort(
+    return [...externalSelfMints].sort(
       (a, b) => Date.parse(b.publishedAtIso) - Date.parse(a.publishedAtIso)
     );
-  }, [loadedSelfMints, externalSelfMints]);
+  }, [externalSelfMints]);
 
   const creatorListingsFingerprint = useMemo(
     () => creatorListings.map((l) => `${l.id}:${l.status}`).join(','),
@@ -372,18 +359,14 @@ export function PortfolioView({
 
   return (
     <div className="mm-page-shell pt-2 pb-[clamp(2.5rem,6vw,4rem)] space-y-6">
-      {/* Control Center Header */}
+      {/* Portfolio Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
-          <PHeading
-            size="x-large"
-            tag="h1"
-            className="font-heading text-2xl sm:text-3xl font-bold text-[#1F1916]"
-          >
+          <h1 className="font-heading text-2xl sm:text-3xl font-bold text-[#1F1916]">
             Portfolio
-          </PHeading>
+          </h1>
           <p className="font-body text-xs sm:text-sm text-[#4B4039]">
-            Control center for your works listed on Mint Market and your sharable public showcase link.
+            Manage your listed artworks, connected wallet holdings, and public portfolio link.
           </p>
         </div>
 
@@ -407,7 +390,6 @@ export function PortfolioView({
             data-testid="portfolio-new-listing-btn"
             className="relative overflow-hidden inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs font-semibold cursor-pointer shadow-md whitespace-nowrap shrink-0 hover:brightness-105 transition-all"
           >
-            <md-ripple></md-ripple>
             <Plus size={14} />
             <span>New Listing</span>
           </button>
@@ -667,9 +649,9 @@ export function PortfolioView({
         )}
       </section>
 
-      {/* Main Listings Control Center */}
+      {/* Main Portfolio Listings */}
       <section
-        aria-label="Market Listings Control Center"
+        aria-label="Portfolio Listings"
         data-testid="portfolio-creator-listings"
         className="mm-glass-card rounded-2xl p-5 sm:p-6 space-y-6"
       >
@@ -906,7 +888,7 @@ export function PortfolioView({
                               src={item.imageUrl}
                               alt={item.title}
                               referrerPolicy="no-referrer"
-                              className="w-10 h-10 rounded-lg object-contain p-1 border border-[#FFF8EE]/80 shrink-0 bg-[#FFF8EE]/60 backdrop-blur-sm"
+                              className="w-10 h-10 rounded-lg object-contain p-1 border border-[#FFF8EE]/80 shrink-0 bg-[#FFF8EE]/80"
                             />
                           ) : (
                             <div className="w-10 h-10 rounded-lg bg-[#E8D8C3]/70 border border-[#FFF8EE]/70 flex items-center justify-center font-heading text-[10px] font-bold text-[#6C5E54] shrink-0">

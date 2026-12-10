@@ -94,13 +94,13 @@ export async function syncUserProfile(user: User): Promise<void> {
 
 export async function signInWithGoogle(): Promise<User> {
   const result = await signInWithPopup(auth, googleProvider);
-  await syncUserProfile(result.user);
+  void syncUserProfile(result.user);
   return result.user;
 }
 
 export async function signInWithEmail(email: string, password: string): Promise<User> {
   const result = await signInWithEmailAndPassword(auth, email.trim(), password);
-  await syncUserProfile(result.user);
+  void syncUserProfile(result.user);
   return result.user;
 }
 
@@ -113,7 +113,7 @@ export async function signUpWithEmail(
   if (displayName?.trim()) {
     await updateProfile(result.user, { displayName: displayName.trim() });
   }
-  await syncUserProfile(result.user);
+  void syncUserProfile(result.user);
   return result.user;
 }
 

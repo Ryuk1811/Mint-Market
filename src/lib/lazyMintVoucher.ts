@@ -236,7 +236,7 @@ export function buildSiwsStatement(input: SiwsChallengeInput): string {
     `${input.domain} wants you to sign in with your Solana account:`,
     input.address,
     '',
-    'Authenticate as a Mint Market creator/collector on Solana Mainnet-Beta.',
+    'Mint Market: Verify your Solana wallet on Mainnet-Beta.',
     '',
     `URI: https://${input.domain}`,
     'Version: 1',

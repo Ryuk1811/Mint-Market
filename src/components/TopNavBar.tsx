@@ -3,11 +3,13 @@ import { useWallet } from '@solana/wallet-adapter-react';
 import {
   ArrowUpRight,
   Check,
+  ChevronDown,
   Copy,
   LogIn,
   LogOut,
   Menu,
   RefreshCw,
+  UserCheck,
   Wallet,
   X,
 } from 'lucide-react';
@@ -51,8 +53,11 @@ export function TopNavBar({
     refreshWalletData,
   } = useSolanaSession();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [walletMenuOpen, setWalletMenuOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const headerRef = useRef<HTMLElement | null>(null);
+  const rightControlsRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const headerNode = headerRef.current;
@@ -79,7 +84,43 @@ export function TopNavBar({
       window.removeEventListener('resize', updateClearance);
       observer.disconnect();
     };
-  }, [mobileMenuOpen, connected]);
+  }, []);
+
+  useEffect(() => {
+    if (!walletMenuOpen && !accountMenuOpen) return;
+
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        rightControlsRef.current &&
+        !rightControlsRef.current.contains(event.target as Node)
+      ) {
+        setWalletMenuOpen(false);
+        setAccountMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setWalletMenuOpen(false);
+        setAccountMenuOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [walletMenuOpen, accountMenuOpen]);
+
+  useEffect(() => {
+    if (!connected) setWalletMenuOpen(false);
+  }, [connected]);
+
+  useEffect(() => {
+    if (!isSignedIn) setAccountMenuOpen(false);
+  }, [isSignedIn]);
 
   const address = connected && publicKey ? publicKey.toBase58() : '';
   const balanceText =
@@ -87,6 +128,7 @@ export function TopNavBar({
   const activeWalletLabel = connected ? wallet?.adapter.name : undefined;
 
   const handleDisconnect = () => {
+    setWalletMenuOpen(false);
     void disconnect();
   };
 
@@ -98,6 +140,8 @@ export function TopNavBar({
   };
 
   const handleSelect = (id: NavTabId) => {
+    setWalletMenuOpen(false);
+    setAccountMenuOpen(false);
     if (onNavigateUrl) {
       onNavigateUrl(getNavTabPath(id));
     } else {
@@ -123,20 +167,20 @@ export function TopNavBar({
       ref={headerRef}
       className="fixed top-0 left-0 right-0 z-50 px-[clamp(0.75rem,2.4vw,2rem)] pt-3 pb-1.5 bg-transparent pointer-events-none"
     >
-      <div className="mm-glass-nav max-w-[var(--mm-shell-max,min(94vw,86rem))] mx-auto rounded-2xl px-[clamp(0.875rem,2vw,1.5rem)] py-2 flex items-center justify-between gap-[clamp(0.5rem,1.8vw,1.5rem)] pointer-events-auto shadow-lg">
-        {/* Zone 1 (Left): 1x Logo + Brand Wordmark */}
+      <div className="mm-glass-nav max-w-[var(--mm-shell-max,min(94vw,86rem))] mx-auto rounded-2xl px-[clamp(0.875rem,2vw,1.5rem)] py-2 flex items-center justify-between lg:grid lg:grid-cols-[1fr_auto_1fr] lg:gap-4 pointer-events-auto shadow-lg">
+        {/* Zone 1 (Left): Logo + Brand Wordmark */}
         <a
           href="/"
           onClick={(e) => handleNavAnchorClick(e, 'home')}
-          className="flex items-center shrink-0 whitespace-nowrap rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#D81B80] cursor-pointer no-underline p-0"
+          className="flex items-center shrink-0 whitespace-nowrap lg:justify-self-start rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#D81B80] cursor-pointer no-underline p-0"
           aria-label="Mint Market Home"
         >
           <BrandSignature />
         </a>
 
-        {/* Zone 2 (Center): Single-line Navigation Tabs */}
+        {/* Zone 2 (Center): Single-line Navigation Tabs (never shifts layout) */}
         <nav
-          className="hidden lg:flex items-center justify-center gap-1.5 xl:gap-3"
+          className="hidden lg:flex items-center justify-center lg:justify-self-center gap-1.5 xl:gap-3"
           aria-label="Primary Views"
           role="tablist"
         >
@@ -149,7 +193,7 @@ export function TopNavBar({
                 role="tab"
                 aria-selected={isActive}
                 onClick={(e) => handleNavAnchorClick(e, item.id)}
-                className={`relative px-3 py-2 rounded-xl font-heading text-[13px] font-medium whitespace-nowrap shrink-0 transition-all duration-200 cursor-pointer border no-underline ${
+                className={`relative px-3 py-2 rounded-xl font-heading text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer border no-underline ${
                   isActive
                     ? 'text-[#1F1916] border-[#FFF8EE]/75 shadow-sm'
                     : 'text-[#4B4039] hover:text-[#1F1916] border-transparent hover:bg-[#98E2C6]/25'
@@ -163,13 +207,12 @@ export function TopNavBar({
                     : undefined
                 }
               >
-                <md-ripple></md-ripple>
                 <span className="relative inline-block">
                   <span>{item.label}</span>
                   {isActive && (
                     <span
                       data-testid={`nav-underline-${item.id}`}
-                      className="absolute left-0 right-0 -bottom-1 h-[2px] rounded-xs bg-[#D81B80] transition-all duration-200"
+                      className="absolute left-0 right-0 -bottom-1 h-[2px] rounded-xs bg-[#D81B80]"
                       aria-hidden="true"
                     />
                   )}
@@ -179,104 +222,175 @@ export function TopNavBar({
           })}
         </nav>
 
-        {/* Zone 3 (Extreme Right): Wallet Connection & Auth Actions */}
-        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+        {/* Zone 3 (Right): Fixed-footprint Wallet & Account Status Buttons */}
+        <div
+          ref={rightControlsRef}
+          className="relative flex items-center justify-end lg:justify-self-end gap-2 sm:gap-2.5 shrink-0"
+        >
           {/* Wallet Button */}
           {connected && address ? (
-            <div className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#E8D8C3]/70 border border-[#FFF8EE]/65 font-heading text-xs text-[#1F1916]">
+            <div className="relative hidden sm:block">
               <button
                 type="button"
-                onClick={() => setWalletModalOpen(true)}
-                className="font-bold text-[#D81B80] tabular-nums cursor-pointer bg-transparent border-0 p-0"
-                title="Manage wallets"
+                onClick={() => {
+                  setAccountMenuOpen(false);
+                  setWalletMenuOpen((prev) => !prev);
+                }}
+                data-testid="navbar-wallet-connected"
+                aria-expanded={walletMenuOpen}
+                aria-haspopup="menu"
+                className="inline-flex items-center justify-center gap-1.5 w-[138px] h-9 px-3 rounded-xl bg-[#98E2C6]/60 hover:bg-[#98E2C6]/85 border border-[#FFF8EE]/75 font-heading text-xs font-semibold text-[#1F1916] cursor-pointer whitespace-nowrap shadow-xs transition-colors"
               >
-                {balanceText}
+                <Check size={13} className="text-[#D81B80] shrink-0" />
+                <span>Connected</span>
+                <ChevronDown size={12} className="text-[#4B4039] shrink-0" />
               </button>
-              <span className="text-[#6C5E54]" aria-hidden="true">&middot;</span>
-              <button
-                type="button"
-                onClick={() => setWalletModalOpen(true)}
-                className="font-medium truncate max-w-[90px] cursor-pointer bg-transparent border-0 p-0 text-[#1F1916]"
-                title="Switch or manage wallets"
-              >
-                {activeWalletLabel ? `${activeWalletLabel}: ` : ''}
-                {truncateAddress(address, 3, 3)}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleCopy()}
-                aria-label="Copy wallet address"
-                className="p-1 hover:text-[#D81B80] cursor-pointer"
-              >
-                {copied ? <Check size={12} /> : <Copy size={12} />}
-              </button>
-              <button
-                type="button"
-                onClick={() => void refreshWalletData()}
-                aria-label="Refresh balance"
-                className="p-1 hover:text-[#D81B80] cursor-pointer"
-              >
-                <RefreshCw size={12} />
-              </button>
-              <button
-                type="button"
-                onClick={handleDisconnect}
-                aria-label="Disconnect wallet"
-                className="p-1 hover:text-[#D81B80] cursor-pointer text-[#D81B80]"
-              >
-                <X size={12} />
-              </button>
+
+              {walletMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Connected wallet details"
+                  className="absolute right-0 top-[calc(100%+0.5rem)] w-64 rounded-2xl mm-glass-card p-3.5 shadow-xl border border-[#FFF8EE]/80 space-y-3 z-50"
+                >
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#1F1916]/10">
+                    <span className="font-heading text-xs font-bold text-[#1F1916] truncate">
+                      {activeWalletLabel || 'Solana Wallet'}
+                    </span>
+                    <span className="font-heading text-xs font-bold text-[#D81B80] tabular-nums">
+                      {balanceText}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-[#E8D8C3]/55 border border-[#1F1916]/10">
+                    <span className="font-heading text-[11px] font-medium text-[#1F1916] tabular-nums">
+                      {truncateAddress(address, 6, 6)}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopy()}
+                        aria-label="Copy wallet address"
+                        className="p-1 text-[#4B4039] hover:text-[#D81B80] cursor-pointer"
+                      >
+                        {copied ? <Check size={13} /> : <Copy size={13} />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void refreshWalletData()}
+                        aria-label="Refresh balance"
+                        className="p-1 text-[#4B4039] hover:text-[#D81B80] cursor-pointer"
+                      >
+                        <RefreshCw size={13} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWalletMenuOpen(false);
+                        setWalletModalOpen(true);
+                      }}
+                      className="flex-1 px-3 py-1.5 rounded-xl bg-[#E8D8C3]/75 hover:bg-[#98E2C6]/45 font-heading text-xs font-semibold text-[#1F1916] cursor-pointer"
+                    >
+                      Switch Wallet
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDisconnect}
+                      className="px-3 py-1.5 rounded-xl bg-[#D81B80]/12 hover:bg-[#D81B80]/22 font-heading text-xs font-semibold text-[#D81B80] cursor-pointer"
+                    >
+                      Disconnect
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <button
               type="button"
               onClick={() => setWalletModalOpen(true)}
               data-testid="navbar-connect-wallet"
-              className="hidden sm:inline-flex relative overflow-hidden items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#98E2C6]/65 hover:bg-[#98E2C6]/90 border border-[#FFF8EE]/70 font-heading text-xs font-semibold text-[#1F1916] cursor-pointer whitespace-nowrap shadow-xs transition-all"
+              className="hidden sm:inline-flex items-center justify-center gap-1.5 w-[138px] h-9 px-3 rounded-xl bg-[#98E2C6]/65 hover:bg-[#98E2C6]/90 border border-[#FFF8EE]/70 font-heading text-xs font-semibold text-[#1F1916] cursor-pointer whitespace-nowrap shadow-xs transition-colors"
             >
-              <md-ripple></md-ripple>
-              <Wallet size={13} />
+              <Wallet size={13} className="shrink-0" />
               <span>Connect Wallet</span>
             </button>
           )}
 
-          {/* Sign In / Out Button */}
-          <button
-            type="button"
-            onClick={onAuthClick}
-            className="relative overflow-hidden inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-xl font-heading text-xs sm:text-[13px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-transform duration-150 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D81B80]"
-            style={
-              isSignedIn
-                ? {
-                    background:
-                      'linear-gradient(135deg, rgba(152, 226, 198, 0.65) 0%, rgba(232, 216, 195, 0.72) 100%)',
-                    color: '#1F1916',
-                    border: '1px solid rgba(31, 25, 22, 0.16)',
-                  }
-                : {
-                    background: '#1F1916',
-                    color: '#FFF9FB',
-                    border: '1px solid rgba(255, 248, 238, 0.25)',
-                    boxShadow: '0 6px 16px -4px rgba(31, 25, 22, 0.35)',
-                  }
-            }
-          >
-            <md-ripple></md-ripple>
-            {isSignedIn ? (
-              <>
-                <span className="hidden md:inline text-[#1F1916]">{userName}</span>
-                <span className="text-[#D81B80]">Sign out</span>
-                <LogOut size={13} />
-              </>
-            ) : (
-              <>
-                <span>Sign in</span>
-                <span className="text-[#98E2C6]" aria-hidden="true">
-                  <ArrowUpRight size={13} />
-                </span>
-              </>
-            )}
-          </button>
+          {/* Account Status Button */}
+          {isSignedIn ? (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setWalletMenuOpen(false);
+                  setAccountMenuOpen((prev) => !prev);
+                }}
+                data-testid="navbar-account-signed-in"
+                aria-expanded={accountMenuOpen}
+                aria-haspopup="menu"
+                className="inline-flex items-center justify-center gap-1.5 w-[112px] h-9 px-3 rounded-xl font-heading text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                style={{
+                  background:
+                    'linear-gradient(135deg, rgba(152, 226, 198, 0.65) 0%, rgba(232, 216, 195, 0.72) 100%)',
+                  color: '#1F1916',
+                  border: '1px solid rgba(31, 25, 22, 0.16)',
+                }}
+              >
+                <UserCheck size={13} className="text-[#D81B80] shrink-0" />
+                <span>Signed In</span>
+                <ChevronDown size={12} className="text-[#4B4039] shrink-0" />
+              </button>
+
+              {accountMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Account menu"
+                  className="absolute right-0 top-[calc(100%+0.5rem)] w-56 rounded-2xl mm-glass-card p-3.5 shadow-xl border border-[#FFF8EE]/80 space-y-3 z-50"
+                >
+                  <div className="pb-2 border-b border-[#1F1916]/10">
+                    <span className="block font-heading text-[10px] uppercase tracking-wider text-[#6C5E54]">
+                      Signed in as
+                    </span>
+                    <span className="block font-heading text-xs font-bold text-[#1F1916] truncate mt-0.5">
+                      {userName}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      onAuthClick();
+                    }}
+                    className="w-full px-3 py-2 rounded-xl bg-[#D81B80]/12 hover:bg-[#D81B80]/22 font-heading text-xs font-semibold text-[#D81B80] flex items-center justify-between cursor-pointer"
+                  >
+                    <span>Sign out</span>
+                    <LogOut size={13} />
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={onAuthClick}
+              data-testid="navbar-account-signin"
+              className="inline-flex items-center justify-center gap-1.5 w-[112px] h-9 px-3 rounded-xl font-heading text-xs sm:text-[13px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-transform duration-150 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D81B80]"
+              style={{
+                background: '#1F1916',
+                color: '#FFF9FB',
+                border: '1px solid rgba(255, 248, 238, 0.25)',
+                boxShadow: '0 6px 16px -4px rgba(31, 25, 22, 0.35)',
+              }}
+            >
+              <span>Sign in</span>
+              <span className="text-[#98E2C6]" aria-hidden="true">
+                <ArrowUpRight size={13} />
+              </span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -298,10 +412,9 @@ export function TopNavBar({
         >
           {connected && address ? (
             <div className="px-3 py-2.5 rounded-xl bg-[#E8D8C3]/70 border border-[#FFF8EE]/70 flex items-center justify-between gap-2 font-heading text-xs">
-              <span className="font-bold text-[#D81B80]">
-                {balanceText}
-              </span>
-              <span className="text-[#1F1916] truncate">{truncateAddress(address, 4, 4)}</span>
+              <span className="font-bold text-[#1F1916]">Connected</span>
+              <span className="font-semibold text-[#D81B80] tabular-nums">{balanceText}</span>
+              <span className="text-[#4B4039] truncate">{truncateAddress(address, 4, 4)}</span>
               <button
                 type="button"
                 onClick={handleDisconnect}
@@ -352,7 +465,7 @@ export function TopNavBar({
               }}
               className="w-full px-4 py-2.5 rounded-xl font-heading text-sm font-semibold text-[#D81B80] flex items-center justify-between cursor-pointer hover:bg-[#98E2C6]/25"
             >
-              <span>{isSignedIn ? `Sign out (${userName})` : 'Sign in to Mint Market'}</span>
+              <span>{isSignedIn ? `Signed In (${userName}) · Sign out` : 'Sign in to Mint Market'}</span>
               {isSignedIn ? <LogOut size={16} /> : <LogIn size={16} />}
             </button>
           </div>

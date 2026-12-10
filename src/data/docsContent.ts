@@ -228,8 +228,155 @@ In accordance with Indian Information Technology intermediary rules and the Digi
 > **Independence Notice:** Mint Market is independent and is not affiliated with Solana Labs, the Solana Foundation, Metaplex Foundation, Phantom, Google Firebase, or Cloudflare. Third-party wallet and infrastructure providers operate under their own separate terms.`,
   },
   {
-    id: 'terms-of-service',
+    id: 'buyer-guide',
     number: '04',
+    group: 'Guides & Comparisons',
+    title: 'Guide to 1-of-1 Collecting & Pricing',
+    shortLabel: 'Collector Guide',
+    subtitle:
+      'Step-by-step guide to evaluating 1-of-1 digital art on Solana, understanding all-inclusive Buy Now prices, verifying creator pages, and collecting in one wallet approval.',
+    updatedLabel: 'Updated December 2026',
+    readTimeLabel: '6 min read',
+    markdownSource: `## Answer First: How Collecting Works on Mint Market
+
+Collecting an original **1-of-1 digital artwork** on **Mint Market** takes a funded Solana wallet (such as Phantom or Solflare), one visit to the artwork's dedicated page (\`/market/:slug\`), and a **single wallet approval**. Every Buy Now price shown across the marketplace is already **all-inclusive**—combining the artwork purchase plus Solana creation and network costs into one clear number with zero surprise fees at checkout.
+
+---
+
+## What Makes a Mint Market 1-of-1 Edition Distinct
+
+Unlike open-edition drops, profile-picture collections, or multi-copy prints, every piece on Mint Market carries strict guarantees:
+
+1. **Strict Single-Edition Cap (\`1 of 1\`):** No second copy can ever be created from the same listing.
+2. **Automatic Duplicate Protection:** Before any artwork goes live, Mint Market checks the image file's unique digital fingerprint against active listings and permanent Solana uniqueness records so the same file cannot be minted twice.
+3. **Permanent Provenance in Your Wallet:** Every purchased work arrives straight in your wallet as an unfrozen **1-of-1 Solana collectible** with locked artwork details, creator attribution, permanent media links, and \`0%\` resale royalty restrictions.
+4. **True Native Proportions:** Every artwork renders in its original dimensions—tall portrait, square, landscape, or wide panorama—without being forced into cropped uniform boxes.
+
+---
+
+## Understanding All-Inclusive Buy Now Pricing
+
+Mint Market keeps checkout simple by displaying **one single all-inclusive price** everywhere an artwork appears:
+
+- **What You See Is What You Pay:** When you see \`1.0062 SOL\` on a listing card or artwork page, that single figure covers the creator's \`1.00 SOL\` price plus Solana collectible storage rent and network confirmation fees.
+- **How Creators Get Paid Inside That Same Approval:** Inside that single Solana transaction, Mint Market routes **\`91.9%\`** of the creator's set price directly to the creator's payout wallet and **\`8.1%\`** to the platform treasury—never taking \`8.1%\` on top of network fees.
+- **Zero Pre-Deposits Required:** You never deposit SOL into a marketplace balance before buying. Funds stay in your wallet until the moment your 1-of-1 collectible arrives.
+
+| Step | Action Required | Custody | Finality |
+| --- | --- | --- | --- |
+| **1. Explore** | Open \`/market/:slug\` or a creator page \`/creator/:slug\` | Free public browsing; no sign-in needed | Reversible browsing |
+| **2. Connect** | Connect Phantom, Solflare, or another Solana wallet | You keep 100% control of your wallet | Session only |
+| **3. Buy Now** | Click **Buy Now** and approve one single total in your wallet | Brief single-buyer checkout lock active | Confirms in seconds |
+| **4. Own & Move** | Receive your unfrozen 1-of-1 collectible in your wallet | Full personal ownership (\`0%\` resale fee) | Permanent on Solana |
+
+---
+
+## Pre-Purchase Verification Checklist for Collectors
+
+Before clicking **Buy Now** on any 1-of-1 work:
+
+- **Inspect Full Artwork Details:** Open the piece's \`/market/:slug\` page to inspect the artwork at full clarity, check its category and dimensions, and read the creator's edition notes.
+- **Visit the Creator's Public Portfolio:** Click through to \`/creator/:slug\` when available to see the creator's bio, website, X profile, and previously sold or self-minted 1-of-1 pieces.
+- **Review Creator Payout Address:** Every listing displays the creator's verified Solana payout address alongside category tags and origin verification.
+- **Confirm Wallet Balance:** Make sure your connected wallet holds slightly more than the displayed all-inclusive SOL price for a smooth confirmation. For full program and treasury verification addresses, read [Trust & On-Chain Verification](doc:trust-and-contracts).`,
+  },
+  {
+    id: 'mint-market-vs-alternatives',
+    number: '05',
+    group: 'Guides & Comparisons',
+    title: 'Mint Market vs. Other NFT Marketplaces',
+    shortLabel: 'Platform Comparison',
+    subtitle:
+      'Side-by-side comparison showing how Mint Market differs from multi-chain aggregators, floor-trading order books, and contract-escrow marketplaces.',
+    updatedLabel: 'Updated December 2026',
+    readTimeLabel: '7 min read',
+    markdownSource: `## Answer First: How Mint Market Compares
+
+**Mint Market** is purpose-built exclusively for **non-custodial, fixed-price 1-of-1 digital art on Solana**, whereas **Magic Eden**, **Tensor**, **Exchange.art**, and **OpenSea** operate mostly as broad multi-collection marketplaces, active trading order books, or auction venues that require creators to mint upfront or lock assets into escrow. Artists on Mint Market pay **\`0 SOL\`** to publish listings, pay **\`0.025 SOL\`** for Direct Self Mints, settle sales in one wallet approval with a **\`91.9%\` / \`8.1%\`** split on creator set price, and give collectors **\`0%\` resale royalty freedom**.
+
+---
+
+## Direct Marketplace Comparison Matrix (2026)
+
+| Feature | Mint Market | Exchange.art | Magic Eden | Tensor | OpenSea |
+| --- | --- | --- | --- | --- | --- |
+| **Primary Focus** | Strictly \`1-of-1\` fine digital art | Solana 1-of-1 & editions | Multi-chain collections & drops | Pro floor trading | Multi-chain collectibles |
+| **Network & Standard** | Solana (**Metaplex Core**) | Solana legacy / Core | Solana, BTC, EVM, etc. | Solana trading pools | Ethereum, Base, Solana, etc. |
+| **Listing Cost for Artists** | **\`0.000 SOL\`** (buyer covers creation rent at sale) | Gas + minting/listing fees | Creator mint + collection setup | Pool setup fees | Gas or contract deployment |
+| **Direct Self Mint Fee** | **\`0.025 SOL\`** flat fee | Custom mint flow | Launchpad application / gas | N/A | Contract deployment gas |
+| **Primary Fee Split** | **\`91.9%\`** creator / **\`8.1%\`** platform | Variable platform fee | Marketplace + launchpad fees | Trading fee / taker rebates | Variable marketplace cut |
+| **Buyer Price Display** | **Single all-inclusive SOL price** (no surprise extras) | Sticker + separate fees | Sticker + gas/protocol fees | Spread + protocol fees | Sticker + gas fees |
+| **Custody During Listing** | **100% escrowless — mints directly to buyer at sale** | Escrow / auction contract | Escrow / liquidity pools | Shared liquidity pools | Smart contract approvals |
+| **Duplicate Artwork Guard** | **Automatic file fingerprint check** on Solana | Manual review | None on individual files | Collection-level only | Basic heuristics |
+| **Secondary Resale Royalty** | **\`0%\` unfrozen** forever | Creator-configured | Collection dependent | Royalty toggle rules | Optional / variable |
+
+---
+
+## Key Differences That Matter
+
+### 1. Zero Upfront Cost vs. Paying Before You Sell
+On many traditional NFT marketplaces, independent artists have to pay fees to deploy collections and mint works **before** knowing if a collector will buy. On Mint Market, signed-in creators publish verified \`1-of-1\` listings for **\`0.000 SOL\`**, with strict image quality checks (\`>= 720px\`), vector safety, and duplicate protection built in at no cost.
+
+### 2. No Escrow Vaults vs. Locked Inventory
+Auction and order-book platforms often lock pre-minted tokens inside marketplace holding contracts until a trade completes. Mint Market **never holds artworks or buyer SOL**. Nothing is created until a collector approves one single transaction that sends **\`91.9%\`** to the creator and **\`8.1%\`** to Mint Market while delivering the 1-of-1 piece straight into the buyer's wallet.
+
+### 3. One Honest Price vs. Stacked Checkout Fees
+Many platforms display a clean headline price on category cards and then add extra service fees and network costs during multi-step checkout screens. Mint Market includes Solana creation overhead upfront in every displayed **Buy Now** price from browsing all the way to wallet approval.
+
+### 4. Built for Original Art Instead of Speculative Floor Trading
+Tensor and Magic Eden are built around fast collection floor trading, bidding pools, and points campaigns. Mint Market removes bidding bots, wash-trading rewards, and floor-sweeping clutter so artists and collectors can experience original 1-of-1 works in true native aspect ratios under clear rules governed by [Nullminds & Indian Law](doc:nullminds-jurisdiction).`,
+  },
+  {
+    id: 'escrowless-and-zero-royalties',
+    number: '06',
+    group: 'Guides & Comparisons',
+    title: 'Direct Delivery & 0% Resale Royalties',
+    shortLabel: 'Escrowless & 0% Royalty',
+    subtitle:
+      'Why Mint Market uses single-approval direct delivery instead of marketplace holding contracts, and why 0% resale royalties protect full collector ownership.',
+    updatedLabel: 'Updated December 2026',
+    readTimeLabel: '6 min read',
+    markdownSource: `## Answer First: Why Direct Delivery & 0% Royalties Matter
+
+**Direct single-approval settlement** means neither artworks nor buyer funds ever sit inside an intermediary holding vault waiting to be released: in one Solana transaction, payment splits between creator and platform at the exact moment the **1-of-1 collectible** is created directly inside the buyer's wallet. Combined with **0% enforced resale royalties**, collectors receive an unfrozen digital artwork they truly control and can freely hold, transfer, or sell anywhere without extra transfer fees or lockouts.
+
+---
+
+## How Direct Delivery Eliminates Middleman Risk
+
+Traditional digital art venues typically rely on one of two middleman models:
+- **Platform Balances:** Users deposit funds into an internal marketplace account, creating withdrawal delays or platform solvency risks.
+- **Smart-Contract Holding Vaults:** Creators transfer pre-minted artworks into shared marketplace escrow contracts while waiting for a buyer.
+
+Mint Market avoids both risks completely through **one-step direct execution**:
+
+1. **Pre-Sale Listing State:** When an artist publishes on Mint Market, their signed listing locks the payout wallet, fixed price (\`>= 1.00 SOL\`), \`1 of 1\` edition cap, and unique image fingerprint—no collectible is sitting in any holding vault.
+2. **Brief Checkout Availability Lock:** Clicking **Buy Now** briefly reserves the listing so two buyers cannot pay for the same 1-of-1 artwork at once.
+3. **Verified Single-Approval Transaction:** Mint Market verifies the \`91.9%\` creator transfer, \`8.1%\` treasury transfer, collectible creation, and duplicate-prevention lock, then hands one complete transaction to your Solana wallet.
+4. **All-or-Nothing Completion:** Either Solana completes every transfer and delivers the artwork in one step, or nothing is spent and the listing remains available.
+
+---
+
+## Why Mint Market Sets 0% Secondary Royalties
+
+Disagreements over enforced resale royalties across marketplaces led to frozen transfers, conflicting blocklists, and tokens trapped inside specific venues. Mint Market chooses a clear **creator-first primary model**:
+
+- **Creators Keep More Upfront (\`91.9%\`):** Instead of waiting years hoping for unpredictable resale royalties, artists keep **\`91.9%\`** of their full primary sale immediately upon purchase.
+- **Collectors Receive Unfrozen Property:** Every Mint Market 1-of-1 edition has locked metadata, zero freeze delegates, zero transfer blockers, and **\`0%\` resale royalty enforcement**.
+- **Works Everywhere on Solana:** Once collected, your 1-of-1 piece moves smoothly across cold-storage wallets (Ledger via Phantom/Solflare), personal collections, gallery frames, and external Solana marketplaces with zero transfer interference.
+
+| Property | Traditional Escrow Marketplace | Mint Market Direct Architecture |
+| --- | --- | --- |
+| **Artwork Custody While Listed** | Locked in marketplace vault | **Zero escrow** — created straight into buyer wallet at sale |
+| **Cancelling an Unsold Work** | Requires a paid blockchain unlisting transaction | **Instant free cancellation** from Portfolio |
+| **Buyer Confidence** | Depends on platform escrow release | **One transaction** guarantees simultaneous payment & delivery |
+| **Portability After Purchase** | Often limited by transfer rules | **100% unfrozen**, \`0%\` enforced resale lock |
+
+Verify our public treasury and Solana program addresses in [Trust & On-Chain Verification](doc:trust-and-contracts) and review full license terms in [Royalties & Risk Disclosures](doc:royalties-risk-disclosures).`,
+  },
+  {
+    id: 'terms-of-service',
+    number: '07',
     group: 'Core Legal Policies',
     title: 'Terms of Service',
     shortLabel: 'Terms of Service',
@@ -347,7 +494,7 @@ Nullminds may remove listings, suspend accounts, or restrict access where needed
   },
   {
     id: 'privacy-cookies',
-    number: '05',
+    number: '08',
     group: 'Core Legal Policies',
     title: 'Privacy & Cookie Policy',
     shortLabel: 'Privacy & Cookies',
@@ -441,7 +588,7 @@ To submit a privacy request, email **[nullminds@outlook.com](mailto:nullminds@ou
   },
   {
     id: 'content-ip-policy',
-    number: '06',
+    number: '09',
     group: 'Core Legal Policies',
     title: 'Content, IP & DMCA Policy',
     shortLabel: 'Content & IP',
@@ -504,7 +651,7 @@ If your unminted listing was removed after a takedown notice and you believe the
   },
   {
     id: 'royalties-risk-disclosures',
-    number: '07',
+    number: '10',
     group: 'Core Legal Policies',
     title: 'Royalties & Risk Disclosures',
     shortLabel: 'Royalties & Risk',
@@ -554,7 +701,7 @@ Artworks published on Mint Market are finished \`1-of-1\` visual pieces. Nullmin
   },
   {
     id: 'regulatory-compliance',
-    number: '08',
+    number: '11',
     group: 'Regulatory & Compliance',
     title: 'Regulatory & Tax Posture',
     shortLabel: 'Regulatory & Tax',
@@ -611,212 +758,10 @@ Because parent studio **[Nullminds](https://nullminds.me)** operates under the l
 - **EU Digital Services Act (DSA) Alignment:** Direct notice channels at **[nullminds@outlook.com](mailto:nullminds@outlook.com)** allow rights-holders and users globally to report unlawful content or copyright infringement for prompt review.`,
   },
   {
-    id: 'security-governance',
-    number: '09',
-    group: 'Security & Operations',
-    title: 'Security, Integrity & Governance',
-    shortLabel: 'Security & Ops',
-    subtitle:
-      'Clear overview of the transaction checks, duplicate-artwork protections, file safety filtering, checkout locks, and security reporting policies protecting Mint Market.',
-    updatedLabel: 'Effective December 2026',
-    readTimeLabel: '6 min read',
-    markdownSource: `## End-to-End Platform Safeguards
-
-Because digital art marketplaces bring together uploaded image files, listing records, and permanent Solana transactions, Mint Market runs strict verification checks at every step before your wallet is ever asked to approve a transaction.
-
----
-
-## 1. Transaction & Payout Verification
-
-- **Tamper-Resistant Listing Records:** Every marketplace listing binds the artwork title, unique listing reference, \`1.00 SOL+\` fixed price, creator payout wallet address, file fingerprint, \`0%\` resale royalty setting, and 30-day validity window before checkout begins.
-- **Automated Checkout Audits:** Before completing transaction preparation, Mint Market verifies every step inside the Solana transaction—confirming the exact \`91.9%\` creator transfer, exact \`8.1%\` treasury transfer to \`98iB5m7uiZgjnSaLSovHS4qyNpzrZdzgCdFLegTNZqWa\`, 1-of-1 collectible creation, and permanent provenance link before prompting your wallet.
-- **Single-Approval Pre-Check:** Every purchase checks wallet readiness and balance beforehand so insufficient SOL or outdated states stop cleanly before asking you to approve.
-
----
-
-## 2. Duplicate Prevention & Checkout Exclusivity
-
-- **Artwork Fingerprinting:** Every uploaded artwork produces a unique digital fingerprint checked against active listings, historical sales, and permanent **Solana uniqueness records**. Once an artwork is listed or minted, trying to upload or mint the exact same image file again is blocked automatically.
-- **Checkout Reservation Locks:** When a collector starts checkout on an available 1-of-1 piece, Mint Market places a short availability lock so two buyers cannot submit conflicting transactions at the same time. If a buyer closes or cancels the wallet prompt, the listing opens back up cleanly.
-
----
-
-## 3. Artwork File & Vector Safety Checks
-
-Uploaded artworks pass strict automated checks in your browser and on our servers before going live:
-
-1. **Genuine Image Format Checks:** Uploaded raster files are checked at the raw file header level—never trusting file extensions alone—confirming genuine \`PNG\` or \`JPG/JPEG\` artwork measuring at least \`720px\` on the shortest edge and under \`2.00 MB\`.
-2. **Vector SVG Sanitization:** Uploaded \`SVG\` artwork is automatically stripped of scripts, external frames, embedded plugins, and interactive event handlers so every vector renders safely as pure static visual art.
-
----
-
-## 4. Storage Lifecycle & Clean Removal
-
-- **Clean Pre-Sale Hosting:** Unsold listing artwork and details are stored efficiently while listed so previews load rapidly without losing visual detail.
-- **Permanent Archival & Automatic Cleanup:** Once a marketplace purchase or Direct Self Mint confirms on Solana, the artwork's permanent link is anchored to the collectible forever, while temporary pre-sale files are automatically cleaned up once a listing sells or is cancelled.
-
----
-
-## 5. Security Reporting & Operational Governance
-
-Security researchers, artists, and collectors who spot a bug, impersonated listing, or safety issue are encouraged to report it directly to **[Nullminds](https://nullminds.me)**:
-
-- **Security Contact:** **[nullminds@outlook.com](mailto:nullminds@outlook.com)** (Subject: \`Security Disclosure — Mint Market\`)
-- **Responsible Disclosure Policy:** We investigate genuine security reports quickly, prioritize fixes before public disclosure, and will not pursue legal action against researchers who test responsibly strictly using their own personal accounts without disrupting live users, accessing others' data, or overloading services.
-- **Governance Contact:** All operational, safety, and legal oversight is managed directly by Nullminds under the laws of the **Republic of India**, seated at **Udaipur, Rajasthan**.`,
-  },
-  {
-    id: 'buyer-guide',
-    number: '10',
-    group: 'Guides & Comparisons',
-    title: 'Collector’s Guide to 1-of-1 Digital Art & All-Inclusive Pricing',
-    shortLabel: 'Collector Guide',
-    subtitle:
-      'Step-by-step guide to evaluating 1-of-1 digital art on Solana, understanding all-inclusive Buy Now prices, verifying creator pages, and collecting in one wallet approval.',
-    updatedLabel: 'Updated December 2026',
-    readTimeLabel: '6 min read',
-    markdownSource: `## Answer First: How Collecting Works on Mint Market
-
-Collecting an original **1-of-1 digital artwork** on **Mint Market** takes a funded Solana wallet (such as Phantom or Solflare), one visit to the artwork's dedicated page (\`/market/:slug\`), and a **single wallet approval**. Every Buy Now price shown across the marketplace is already **all-inclusive**—combining the artwork purchase plus Solana creation and network costs into one clear number with zero surprise fees at checkout.
-
----
-
-## What Makes a Mint Market 1-of-1 Edition Distinct
-
-Unlike open-edition drops, profile-picture collections, or multi-copy prints, every piece on Mint Market carries strict guarantees:
-
-1. **Strict Single-Edition Cap (\`1 of 1\`):** No second copy can ever be created from the same listing.
-2. **Automatic Duplicate Protection:** Before any artwork goes live, Mint Market checks the image file's unique digital fingerprint against active listings and permanent Solana uniqueness records so the same file cannot be minted twice.
-3. **Permanent Provenance in Your Wallet:** Every purchased work arrives straight in your wallet as an unfrozen **1-of-1 Solana collectible** with locked artwork details, creator attribution, permanent media links, and \`0%\` resale royalty restrictions.
-4. **True Native Proportions:** Every artwork renders in its original dimensions—tall portrait, square, landscape, or wide panorama—without being forced into cropped uniform boxes.
-
----
-
-## Understanding All-Inclusive Buy Now Pricing
-
-Mint Market keeps checkout simple by displaying **one single all-inclusive price** everywhere an artwork appears:
-
-- **What You See Is What You Pay:** When you see \`1.0062 SOL\` on a listing card or artwork page, that single figure covers the creator's \`1.00 SOL\` price plus Solana collectible storage rent and network confirmation fees.
-- **How Creators Get Paid Inside That Same Approval:** Inside that single Solana transaction, Mint Market routes **\`91.9%\`** of the creator's set price directly to the creator's payout wallet and **\`8.1%\`** to the platform treasury—never taking \`8.1%\` on top of network fees.
-- **Zero Pre-Deposits Required:** You never deposit SOL into a marketplace balance before buying. Funds stay in your wallet until the moment your 1-of-1 collectible arrives.
-
-| Step | Action Required | Custody | Finality |
-| --- | --- | --- | --- |
-| **1. Explore** | Open \`/market/:slug\` or a creator page \`/creator/:slug\` | Free public browsing; no sign-in needed | Reversible browsing |
-| **2. Connect** | Connect Phantom, Solflare, or another Solana wallet | You keep 100% control of your wallet | Session only |
-| **3. Buy Now** | Click **Buy Now** and approve one single total in your wallet | Brief single-buyer checkout lock active | Confirms in seconds |
-| **4. Own & Move** | Receive your unfrozen 1-of-1 collectible in your wallet | Full personal ownership (\`0%\` resale fee) | Permanent on Solana |
-
----
-
-## Pre-Purchase Verification Checklist for Collectors
-
-Before clicking **Buy Now** on any 1-of-1 work:
-
-- **Inspect Full Artwork Details:** Open the piece's \`/market/:slug\` page to inspect the artwork at full clarity, check its category and dimensions, and read the creator's edition notes.
-- **Visit the Creator's Public Portfolio:** Click through to \`/creator/:slug\` when available to see the creator's bio, website, X profile, and previously sold or self-minted 1-of-1 pieces.
-- **Review Creator Payout Address:** Every listing displays the creator's verified Solana payout address alongside category tags and origin verification.
-- **Confirm Wallet Balance:** Make sure your connected wallet holds slightly more than the displayed all-inclusive SOL price for a smooth confirmation. For full program and treasury verification addresses, read [Trust & On-Chain Verification](doc:trust-and-contracts).`,
-  },
-  {
-    id: 'mint-market-vs-alternatives',
-    number: '11',
-    group: 'Guides & Comparisons',
-    title: 'Mint Market vs. Magic Eden, Tensor, Exchange.art & OpenSea',
-    shortLabel: 'Platform Comparison',
-    subtitle:
-      'Side-by-side comparison showing how Mint Market differs from multi-chain aggregators, floor-trading order books, and contract-escrow marketplaces.',
-    updatedLabel: 'Updated December 2026',
-    readTimeLabel: '7 min read',
-    markdownSource: `## Answer First: How Mint Market Compares
-
-**Mint Market** is purpose-built exclusively for **non-custodial, fixed-price 1-of-1 digital art on Solana**, whereas **Magic Eden**, **Tensor**, **Exchange.art**, and **OpenSea** operate mostly as broad multi-collection marketplaces, active trading order books, or auction venues that require creators to mint upfront or lock assets into escrow. Artists on Mint Market pay **\`0 SOL\`** to publish listings, pay **\`0.025 SOL\`** for Direct Self Mints, settle sales in one wallet approval with a **\`91.9%\` / \`8.1%\`** split on creator set price, and give collectors **\`0%\` resale royalty freedom**.
-
----
-
-## Direct Marketplace Comparison Matrix (2026)
-
-| Feature | Mint Market | Exchange.art | Magic Eden | Tensor | OpenSea |
-| --- | --- | --- | --- | --- | --- |
-| **Primary Focus** | Strictly \`1-of-1\` fine digital art | Solana 1-of-1 & editions | Multi-chain collections & drops | Pro floor trading | Multi-chain collectibles |
-| **Network & Standard** | Solana (**Metaplex Core**) | Solana legacy / Core | Solana, BTC, EVM, etc. | Solana trading pools | Ethereum, Base, Solana, etc. |
-| **Listing Cost for Artists** | **\`0.000 SOL\`** (buyer covers creation rent at sale) | Gas + minting/listing fees | Creator mint + collection setup | Pool setup fees | Gas or contract deployment |
-| **Direct Self Mint Fee** | **\`0.025 SOL\`** flat fee | Custom mint flow | Launchpad application / gas | N/A | Contract deployment gas |
-| **Primary Fee Split** | **\`91.9%\`** creator / **\`8.1%\`** platform | Variable platform fee | Marketplace + launchpad fees | Trading fee / taker rebates | Variable marketplace cut |
-| **Buyer Price Display** | **Single all-inclusive SOL price** (no surprise extras) | Sticker + separate fees | Sticker + gas/protocol fees | Spread + protocol fees | Sticker + gas fees |
-| **Custody During Listing** | **100% escrowless — mints directly to buyer at sale** | Escrow / auction contract | Escrow / liquidity pools | Shared liquidity pools | Smart contract approvals |
-| **Duplicate Artwork Guard** | **Automatic file fingerprint check** on Solana | Manual review | None on individual files | Collection-level only | Basic heuristics |
-| **Secondary Resale Royalty** | **\`0%\` unfrozen** forever | Creator-configured | Collection dependent | Royalty toggle rules | Optional / variable |
-
----
-
-## Key Differences That Matter
-
-### 1. Zero Upfront Cost vs. Paying Before You Sell
-On many traditional NFT marketplaces, independent artists have to pay fees to deploy collections and mint works **before** knowing if a collector will buy. On Mint Market, signed-in creators publish verified \`1-of-1\` listings for **\`0.000 SOL\`**, with strict image quality checks (\`>= 720px\`), vector safety, and duplicate protection built in at no cost.
-
-### 2. No Escrow Vaults vs. Locked Inventory
-Auction and order-book platforms often lock pre-minted tokens inside marketplace holding contracts until a trade completes. Mint Market **never holds artworks or buyer SOL**. Nothing is created until a collector approves one single transaction that sends **\`91.9%\`** to the creator and **\`8.1%\`** to Mint Market while delivering the 1-of-1 piece straight into the buyer's wallet.
-
-### 3. One Honest Price vs. Stacked Checkout Fees
-Many platforms display a clean headline price on category cards and then add extra service fees and network costs during multi-step checkout screens. Mint Market includes Solana creation overhead upfront in every displayed **Buy Now** price from browsing all the way to wallet approval.
-
-### 4. Built for Original Art Instead of Speculative Floor Trading
-Tensor and Magic Eden are built around fast collection floor trading, bidding pools, and points campaigns. Mint Market removes bidding bots, wash-trading rewards, and floor-sweeping clutter so artists and collectors can experience original 1-of-1 works in true native aspect ratios under clear rules governed by [Nullminds & Indian Law](doc:nullminds-jurisdiction).`,
-  },
-  {
-    id: 'escrowless-and-zero-royalties',
-    number: '12',
-    group: 'Guides & Comparisons',
-    title: 'Escrowless Atomic Settlement & 0% Resale Royalties',
-    shortLabel: 'Escrowless & 0% Royalty',
-    subtitle:
-      'Why Mint Market uses single-approval direct delivery instead of marketplace holding contracts, and why 0% resale royalties protect full collector ownership.',
-    updatedLabel: 'Updated December 2026',
-    readTimeLabel: '6 min read',
-    markdownSource: `## Answer First: Why Direct Delivery & 0% Royalties Matter
-
-**Direct single-approval settlement** means neither artworks nor buyer funds ever sit inside an intermediary holding vault waiting to be released: in one Solana transaction, payment splits between creator and platform at the exact moment the **1-of-1 collectible** is created directly inside the buyer's wallet. Combined with **0% enforced resale royalties**, collectors receive an unfrozen digital artwork they truly control and can freely hold, transfer, or sell anywhere without extra transfer fees or lockouts.
-
----
-
-## How Direct Delivery Eliminates Middleman Risk
-
-Traditional digital art venues typically rely on one of two middleman models:
-- **Platform Balances:** Users deposit funds into an internal marketplace account, creating withdrawal delays or platform solvency risks.
-- **Smart-Contract Holding Vaults:** Creators transfer pre-minted artworks into shared marketplace escrow contracts while waiting for a buyer.
-
-Mint Market avoids both risks completely through **one-step direct execution**:
-
-1. **Pre-Sale Listing State:** When an artist publishes on Mint Market, their signed listing locks the payout wallet, fixed price (\`>= 1.00 SOL\`), \`1 of 1\` edition cap, and unique image fingerprint—no collectible is sitting in any holding vault.
-2. **Brief Checkout Availability Lock:** Clicking **Buy Now** briefly reserves the listing so two buyers cannot pay for the same 1-of-1 artwork at once.
-3. **Verified Single-Approval Transaction:** Mint Market verifies the \`91.9%\` creator transfer, \`8.1%\` treasury transfer, collectible creation, and duplicate-prevention lock, then hands one complete transaction to your Solana wallet.
-4. **All-or-Nothing Completion:** Either Solana completes every transfer and delivers the artwork in one step, or nothing is spent and the listing remains available.
-
----
-
-## Why Mint Market Sets 0% Secondary Royalties
-
-Disagreements over enforced resale royalties across marketplaces led to frozen transfers, conflicting blocklists, and tokens trapped inside specific venues. Mint Market chooses a clear **creator-first primary model**:
-
-- **Creators Keep More Upfront (\`91.9%\`):** Instead of waiting years hoping for unpredictable resale royalties, artists keep **\`91.9%\`** of their full primary sale immediately upon purchase.
-- **Collectors Receive Unfrozen Property:** Every Mint Market 1-of-1 edition has locked metadata, zero freeze delegates, zero transfer blockers, and **\`0%\` resale royalty enforcement**.
-- **Works Everywhere on Solana:** Once collected, your 1-of-1 piece moves smoothly across cold-storage wallets (Ledger via Phantom/Solflare), personal collections, gallery frames, and external Solana marketplaces with zero transfer interference.
-
-| Property | Traditional Escrow Marketplace | Mint Market Direct Architecture |
-| --- | --- | --- |
-| **Artwork Custody While Listed** | Locked in marketplace vault | **Zero escrow** — created straight into buyer wallet at sale |
-| **Cancelling an Unsold Work** | Requires a paid blockchain unlisting transaction | **Instant free cancellation** from Portfolio |
-| **Buyer Confidence** | Depends on platform escrow release | **One transaction** guarantees simultaneous payment & delivery |
-| **Portability After Purchase** | Often limited by transfer rules | **100% unfrozen**, \`0%\` enforced resale lock |
-
-Verify our public treasury and Solana program addresses in [Trust & On-Chain Verification](doc:trust-and-contracts) and review full license terms in [Royalties & Risk Disclosures](doc:royalties-risk-disclosures).`,
-  },
-  {
     id: 'trust-and-contracts',
-    number: '13',
+    number: '12',
     group: 'Trust & Verification',
-    title: 'Trust, On-Chain Programs & Contract Verification',
+    title: 'Trust & On-Chain Verification',
     shortLabel: 'Trust & Contracts',
     subtitle:
       'Public verification reference for Mint Market’s official Solana treasury address, Metaplex Core program IDs, single-approval guarantees, and storage safeguards.',
@@ -863,9 +808,9 @@ Whenever Mint Market prepares a purchase or Direct Self Mint, automated verifica
   },
   {
     id: 'facts',
-    number: '14',
+    number: '13',
     group: 'Trust & Verification',
-    title: 'Facts — Canonical Entity & Protocol Reference',
+    title: 'Facts & Specifications',
     shortLabel: 'Facts & Specs',
     subtitle:
       'Clear, structured fact sheet summarizing Mint Market’s ownership, pricing rules, Solana standards, artwork requirements, and official page links.',
@@ -923,5 +868,60 @@ Whenever Mint Market prepares a purchase or Direct Self Mint, automated verifica
 | \`/docs\` & \`/docs/:slug\` | Dedicated guides, comparisons, legal policies, Trust, and Facts |
 | \`/trust\` & \`/facts\` | Direct links to Trust & Verification and Official Platform Facts |
 | \`/sitemap.xml\`, \`/llms.txt\`, \`/llms-full.txt\` | Public site directory and plain-text platform summaries |`,
+  },
+  {
+    id: 'security-governance',
+    number: '14',
+    group: 'Security & Operations',
+    title: 'Security, Integrity & Governance',
+    shortLabel: 'Security & Ops',
+    subtitle:
+      'Clear overview of the transaction checks, duplicate-artwork protections, file safety filtering, checkout locks, and security reporting policies protecting Mint Market.',
+    updatedLabel: 'Effective December 2026',
+    readTimeLabel: '6 min read',
+    markdownSource: `## End-to-End Platform Safeguards
+
+Because digital art marketplaces bring together uploaded image files, listing records, and permanent Solana transactions, Mint Market runs strict verification checks at every step before your wallet is ever asked to approve a transaction.
+
+---
+
+## 1. Transaction & Payout Verification
+
+- **Tamper-Resistant Listing Records:** Every marketplace listing binds the artwork title, unique listing reference, \`1.00 SOL+\` fixed price, creator payout wallet address, file fingerprint, \`0%\` resale royalty setting, and 30-day validity window before checkout begins.
+- **Automated Checkout Audits:** Before completing transaction preparation, Mint Market verifies every step inside the Solana transaction—confirming the exact \`91.9%\` creator transfer, exact \`8.1%\` treasury transfer to \`98iB5m7uiZgjnSaLSovHS4qyNpzrZdzgCdFLegTNZqWa\`, 1-of-1 collectible creation, and permanent provenance link before prompting your wallet.
+- **Single-Approval Pre-Check:** Every purchase checks wallet readiness and balance beforehand so insufficient SOL or outdated states stop cleanly before asking you to approve.
+
+---
+
+## 2. Duplicate Prevention & Checkout Exclusivity
+
+- **Artwork Fingerprinting:** Every uploaded artwork produces a unique digital fingerprint checked against active listings, historical sales, and permanent **Solana uniqueness records**. Once an artwork is listed or minted, trying to upload or mint the exact same image file again is blocked automatically.
+- **Checkout Reservation Locks:** When a collector starts checkout on an available 1-of-1 piece, Mint Market places a short availability lock so two buyers cannot submit conflicting transactions at the same time. If a buyer closes or cancels the wallet prompt, the listing opens back up cleanly.
+
+---
+
+## 3. Artwork File & Vector Safety Checks
+
+Uploaded artworks pass strict automated checks in your browser and on our servers before going live:
+
+1. **Genuine Image Format Checks:** Uploaded raster files are checked at the raw file header level—never trusting file extensions alone—confirming genuine \`PNG\` or \`JPG/JPEG\` artwork measuring at least \`720px\` on the shortest edge and under \`2.00 MB\`.
+2. **Vector SVG Sanitization:** Uploaded \`SVG\` artwork is automatically stripped of scripts, external frames, embedded plugins, and interactive event handlers so every vector renders safely as pure static visual art.
+
+---
+
+## 4. Storage Lifecycle & Clean Removal
+
+- **Clean Pre-Sale Hosting:** Unsold listing artwork and details are stored efficiently while listed so previews load rapidly without losing visual detail.
+- **Permanent Archival & Automatic Cleanup:** Once a marketplace purchase or Direct Self Mint confirms on Solana, the artwork's permanent link is anchored to the collectible forever, while temporary pre-sale files are automatically cleaned up once a listing sells or is cancelled.
+
+---
+
+## 5. Security Reporting & Operational Governance
+
+Security researchers, artists, and collectors who spot a bug, impersonated listing, or safety issue are encouraged to report it directly to **[Nullminds](https://nullminds.me)**:
+
+- **Security Contact:** **[nullminds@outlook.com](mailto:nullminds@outlook.com)** (Subject: \`Security Disclosure — Mint Market\`)
+- **Responsible Disclosure Policy:** We investigate genuine security reports quickly, prioritize fixes before public disclosure, and will not pursue legal action against researchers who test responsibly strictly using their own personal accounts without disrupting live users, accessing others' data, or overloading services.
+- **Governance Contact:** All operational, safety, and legal oversight is managed directly by Nullminds under the laws of the **Republic of India**, seated at **Udaipur, Rajasthan**.`,
   },
 ];

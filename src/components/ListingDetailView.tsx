@@ -1,5 +1,4 @@
 import { useWallet } from '@solana/wallet-adapter-react';
-import { PHeading } from '@porsche-design-system/components-react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -199,13 +198,9 @@ export function ListingDetailView({
                 </button>
               </div>
 
-              <PHeading
-                size="x-large"
-                tag="h1"
-                className="font-heading text-2xl sm:text-3xl font-bold text-[#1F1916] leading-tight"
-              >
+              <h1 className="font-heading text-2xl sm:text-3xl font-bold text-[#1F1916] leading-tight">
                 {edition.title}
-              </PHeading>
+              </h1>
 
               <div className="flex flex-wrap items-center gap-2 font-heading text-xs text-[#4B4039]">
                 <span>Crafted by</span>
@@ -267,7 +262,6 @@ export function ListingDetailView({
                     : 'bg-[#D81B80] text-[#FFF9FB] hover:brightness-105 shadow-md cursor-pointer'
                 }`}
               >
-                <md-ripple></md-ripple>
                 {actionState.kind === 'owned' ? (
                   <>
                     <Check size={15} />

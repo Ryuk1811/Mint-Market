@@ -144,68 +144,53 @@
   min-height: 100vh;
   background-color: #E8D8C3;
   background-image:
-    radial-gradient(ellipse 68% 54% at 14% 12%, rgba(152, 226, 198, 0.44) 0%, rgba(152, 226, 198, 0.09) 55%, transparent 78%),
-    radial-gradient(ellipse 56% 48% at 86% 18%, rgba(216, 27, 128, 0.10) 0%, rgba(232, 216, 195, 0.04) 55%, transparent 78%),
-    radial-gradient(ellipse 64% 58% at 76% 78%, rgba(152, 226, 198, 0.36) 0%, transparent 72%),
-    radial-gradient(ellipse 60% 50% at 18% 82%, rgba(232, 216, 195, 0.55) 0%, transparent 70%),
+    radial-gradient(ellipse 68% 42% at 14% 8%, rgba(152, 226, 198, 0.44) 0%, rgba(152, 226, 198, 0.09) 55%, transparent 78%),
+    radial-gradient(ellipse 56% 40% at 86% 12%, rgba(216, 27, 128, 0.09) 0%, rgba(232, 216, 195, 0.04) 55%, transparent 78%),
+    radial-gradient(ellipse 64% 48% at 76% 78%, rgba(152, 226, 198, 0.34) 0%, transparent 72%),
     linear-gradient(155deg, #EFE2D0 0%, #E8D8C3 48%, #DFCBB2 100%);
-  background-attachment: fixed;
-}
-
-.mm-canvas-backdrop::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-  opacity: 0.36;
-  background-image:
-    radial-gradient(rgba(31, 25, 22, 0.13) 0.75px, transparent 0.75px),
-    url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.09'/%3E%3C/svg%3E");
-  background-size: 22px 22px, 180px 180px;
 }
 
 /* Frosted Silky Beige + Mint Glass Shells (zero bright white surfaces) */
 .mm-glass-nav {
   background: linear-gradient(
     180deg,
-    rgba(241, 229, 213, 0.78) 0%,
-    rgba(232, 216, 195, 0.66) 72%,
-    rgba(152, 226, 198, 0.22) 100%
+    rgba(241, 229, 213, 0.88) 0%,
+    rgba(232, 216, 195, 0.80) 72%,
+    rgba(152, 226, 198, 0.28) 100%
   );
-  backdrop-filter: blur(26px) saturate(140%);
-  -webkit-backdrop-filter: blur(26px) saturate(140%);
-  border: 1px solid rgba(255, 248, 238, 0.58);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 248, 238, 0.62);
   box-shadow:
-    0 14px 36px -12px rgba(79, 59, 41, 0.16),
-    0 2px 8px -2px rgba(79, 59, 41, 0.06),
+    0 12px 30px -12px rgba(79, 59, 41, 0.14),
+    0 2px 8px -2px rgba(79, 59, 41, 0.05),
     inset 0 1px 0 rgba(255, 248, 238, 0.72);
 }
 
 .mm-glass-card {
   background: linear-gradient(
     145deg,
-    rgba(240, 228, 212, 0.72) 0%,
-    rgba(232, 216, 195, 0.54) 62%,
-    rgba(152, 226, 198, 0.20) 100%
+    rgba(240, 228, 212, 0.84) 0%,
+    rgba(232, 216, 195, 0.72) 62%,
+    rgba(152, 226, 198, 0.26) 100%
   );
-  backdrop-filter: blur(24px) saturate(135%);
-  -webkit-backdrop-filter: blur(24px) saturate(135%);
-  border: 1px solid rgba(255, 248, 238, 0.56);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 248, 238, 0.58);
   box-shadow:
-    0 20px 44px -18px rgba(74, 54, 36, 0.18),
-    0 4px 14px -4px rgba(74, 54, 36, 0.06),
+    0 16px 36px -16px rgba(74, 54, 36, 0.15),
+    0 4px 12px -4px rgba(74, 54, 36, 0.05),
     inset 0 1px 1px rgba(255, 248, 238, 0.68);
-  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
-              box-shadow 200ms cubic-bezier(0.16, 1, 0.3, 1),
-              border-color 200ms ease;
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+              box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1),
+              border-color 180ms ease;
 }
 
 .mm-glass-card-interactive:hover {
-  transform: translateY(-3px);
+  transform: translateY(-2px);
   border-color: rgba(152, 226, 198, 0.85);
   box-shadow:
-    0 26px 52px -18px rgba(74, 54, 36, 0.22),
+    0 20px 40px -16px rgba(74, 54, 36, 0.2),
     0 0 0 1px rgba(152, 226, 198, 0.45),
     inset 0 1px 1px rgba(255, 248, 238, 0.8);
 }
@@ -213,14 +198,14 @@
 .mm-glass-mint {
   background: linear-gradient(
     145deg,
-    rgba(152, 226, 198, 0.42) 0%,
-    rgba(232, 216, 195, 0.56) 100%
+    rgba(152, 226, 198, 0.48) 0%,
+    rgba(232, 216, 195, 0.72) 100%
   );
-  backdrop-filter: blur(22px) saturate(140%);
-  -webkit-backdrop-filter: blur(22px) saturate(140%);
-  border: 1px solid rgba(255, 248, 238, 0.58);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 248, 238, 0.60);
   box-shadow:
-    0 16px 36px -14px rgba(42, 84, 68, 0.14),
+    0 12px 28px -12px rgba(42, 84, 68, 0.12),
     inset 0 1px 0 rgba(255, 248, 238, 0.68);
 }
 
@@ -243,8 +228,7 @@
 .spectrum-transparent-provider [class*="spectrum-Picker"] button,
 .spectrum-transparent-provider [class*="spectrum-Stepper"] input,
 .spectrum-transparent-provider [class*="spectrum-Stepper"] button {
-  background-color: rgba(232, 216, 195, 0.44) !important;
-  backdrop-filter: blur(14px) !important;
+  background-color: rgba(247, 239, 227, 0.72) !important;
   border-color: rgba(31, 25, 22, 0.16) !important;
   border-radius: 12px !important;
   color: #1F1916 !important;
@@ -252,8 +236,7 @@
 }
 
 .spectrum-transparent-provider [class*="spectrum-ActionButton"] {
-  background-color: rgba(152, 226, 198, 0.36) !important;
-  backdrop-filter: blur(14px) !important;
+  background-color: rgba(152, 226, 198, 0.42) !important;
   border-color: rgba(255, 248, 238, 0.62) !important;
   border-radius: 12px !important;
   color: #1F1916 !important;
@@ -269,11 +252,11 @@
 [class*="spectrum-Menu"] {
   background: linear-gradient(
     160deg,
-    rgba(241, 229, 213, 0.94) 0%,
-    rgba(232, 216, 195, 0.92) 65%,
-    rgba(152, 226, 198, 0.38) 100%
+    rgba(241, 229, 213, 0.96) 0%,
+    rgba(232, 216, 195, 0.94) 65%,
+    rgba(152, 226, 198, 0.42) 100%
   ) !important;
-  backdrop-filter: blur(24px) !important;
+  backdrop-filter: blur(12px) !important;
   border: 1px solid rgba(255, 248, 238, 0.68) !important;
   border-radius: 14px !important;
   color: #1F1916 !important;
@@ -311,8 +294,7 @@ p-button[variant="secondary"] {
   justify-content: center;
   padding: 0.65rem 1.35rem;
   border-radius: 12px;
-  background: linear-gradient(145deg, rgba(232, 216, 195, 0.62), rgba(152, 226, 198, 0.28));
-  backdrop-filter: blur(14px);
+  background: linear-gradient(145deg, rgba(232, 216, 195, 0.72), rgba(152, 226, 198, 0.34));
   border: 1px solid rgba(31, 25, 22, 0.16);
   color: #1F1916;
   font-family: var(--mm-font-heading);
@@ -363,15 +345,16 @@ p-divider {
 
 .mm-shelf-scroll {
   scrollbar-width: thin;
-  scrollbar-color: rgba(216, 27, 128, 0.35) transparent;
+  scrollbar-color: rgba(216, 27, 128, 0.32) transparent;
 }
 
 .mm-shelf-scroll::-webkit-scrollbar {
+  width: 6px;
   height: 6px;
 }
 
 .mm-shelf-scroll::-webkit-scrollbar-thumb {
-  background: rgba(216, 27, 128, 0.35);
+  background: rgba(216, 27, 128, 0.32);
   border-radius: 6px;
 }
 
@@ -381,12 +364,12 @@ p-divider {
   font-family: var(--mm-font-body) !important;
 }
 
-/* Fluid responsive page shell adapting continuously to active window width with zero width locking */
+/* Balanced container shell matching top navigation axis */
 .mm-page-shell {
   width: 100%;
-  max-width: none;
+  max-width: var(--mm-shell-max, min(94vw, 86rem));
   margin-inline: auto;
-  padding-inline: clamp(1rem, 2.5vw, 3rem);
+  padding-inline: var(--mm-shell-pad, clamp(0.875rem, 2.5vw, 2.25rem));
 }
 
 /* Free-floating Hero NFT Waterfall Cascade (container-query scaled to any window width) */

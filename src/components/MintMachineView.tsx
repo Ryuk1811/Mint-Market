@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useConnection, useWallet } from '@solana/wallet-adapter-react';
 import { TextArea, TextField } from '@adobe/react-spectrum';
-import { PHeading } from '@porsche-design-system/components-react';
 import {
   AlertCircle,
   Check,
@@ -61,6 +60,11 @@ import {
   resolveMintMachineActionState,
   truncateAddress,
 } from '../utils/marketplaceLogic';
+import {
+  BrandSignature,
+  MINT_MARKET_PLATFORM_NAME,
+  MINT_MARKET_PUBLIC_LOGO_URL,
+} from './BrandIdentity';
 import { useSolanaSession } from './SolanaWalletProvider';
 
 interface MintMachineViewProps {
@@ -129,6 +133,8 @@ export function MintMachineView({
     assetAddress?: string;
   } | null>(null);
 
+  const configRef = useRef(config);
+  configRef.current = config;
   const autoFilledBeneficiaryRef = useRef<string | null>(null);
   useEffect(() => {
     const pubkeyStr = publicKey ? publicKey.toBase58() : null;
@@ -136,14 +142,17 @@ export function MintMachineView({
       autoFilledBeneficiaryRef.current = null;
       return;
     }
-    if (autoFilledBeneficiaryRef.current !== pubkeyStr && !config.beneficiaryAddress.trim()) {
+    if (
+      autoFilledBeneficiaryRef.current !== pubkeyStr &&
+      !configRef.current.beneficiaryAddress.trim()
+    ) {
       autoFilledBeneficiaryRef.current = pubkeyStr;
       onChangeConfig({
-        ...config,
+        ...configRef.current,
         beneficiaryAddress: pubkeyStr,
       });
     }
-  }, [publicKey, config.beneficiaryAddress, onChangeConfig]);
+  }, [publicKey, onChangeConfig]);
 
   const activeTypeMeta = useMemo(() => getNftTypeMeta(config.nftType), [config.nftType]);
   const previewImageUrl = config.uploadedMedia?.url ?? ASSET_IMAGES.chromeDesignerToy;
@@ -329,10 +338,8 @@ export function MintMachineView({
       }
     } else {
       if (!connected || !publicKey) {
-        const label = config.name.trim() || 'your artwork';
         openWalletModal({
-          title: 'Connect Wallet to Mint',
-          message: `Connect your Solana wallet to mint "${label}" directly to your address for ${SELF_MINT_TOTAL_SOL.toFixed(3)} SOL.`,
+          title: 'Connect Solana Wallet',
         });
         return;
       }
@@ -418,6 +425,8 @@ export function MintMachineView({
         id: eventId,
         kind,
         stage,
+        platformName: MINT_MARKET_PLATFORM_NAME,
+        platformLogoUrl: MINT_MARKET_PUBLIC_LOGO_URL,
         editionTitle: cleanName,
         editionCode: code,
         amountSol: config.publishMode === 'mintmarket-listing' ? listingPriceSol : SELF_MINT_TOTAL_SOL,
@@ -639,13 +648,9 @@ export function MintMachineView({
     <div className="mm-page-shell pt-2 pb-[clamp(2.5rem,6vw,4rem)] space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
-          <PHeading
-            size="x-large"
-            tag="h1"
-            className="font-heading text-2xl sm:text-3xl font-bold text-[#1F1916]"
-          >
+          <h1 className="font-heading text-2xl sm:text-3xl font-bold text-[#1F1916]">
             Mint Machine
-          </PHeading>
+          </h1>
           <p className="font-body text-xs sm:text-sm text-[#4B4039]">
             Publish a 1-of-1 edition or mint directly to your wallet. PNG, JPG, or SVG up to 2 MB (minimum 720px).
           </p>
@@ -1195,9 +1200,7 @@ export function MintMachineView({
                   type="button"
                   onClick={() =>
                     openWalletModal({
-                      title: 'Connect Wallet to Mint',
-                      message:
-                        'Connect your Solana wallet to mint directly to your wallet for 0.025 SOL.',
+                      title: 'Connect Solana Wallet',
                     })
                   }
                   className="px-3 py-1.5 rounded-lg bg-[#1F1916] text-[#FFF9FB] font-heading text-[11px] font-semibold cursor-pointer shrink-0"
@@ -1243,7 +1246,6 @@ export function MintMachineView({
                   : 'bg-[#D81B80] text-[#FFF9FB]'
               }`}
             >
-              <md-ripple></md-ripple>
               {config.publishMode === 'mintmarket-listing' ? (
                 <UploadCloud size={15} />
               ) : !connected ? (
@@ -1255,7 +1257,10 @@ export function MintMachineView({
             </button>
 
             {liveStageMsg && submitting && (
-              <p className="font-body text-xs text-[#1F1916]">{liveStageMsg}</p>
+              <div className="flex items-center justify-between gap-2 rounded-xl bg-[#FFF8EE]/75 border border-[#1F1916]/12 px-3.5 py-2">
+                <p className="font-body text-xs text-[#1F1916]">{liveStageMsg}</p>
+                <BrandSignature logoSizeClassName="w-5 h-5" wordmarkSizeClassName="text-[11px]" />
+              </div>
             )}
 
             {actionError && (
@@ -1279,6 +1284,7 @@ export function MintMachineView({
                     </span>
                     <span>{mintConfirmation.message}</span>
                   </div>
+                  <BrandSignature logoSizeClassName="w-5 h-5" wordmarkSizeClassName="text-[11px]" />
                 </div>
                 <div className="flex flex-wrap items-center gap-3 font-heading text-xs">
                   {mintConfirmation.txSignature && (

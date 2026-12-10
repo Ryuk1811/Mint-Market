@@ -46,7 +46,7 @@ export function HeroWaterfall() {
           >
             <div
               style={{ aspectRatio: `${item.width} / ${item.height}` }}
-              className="w-full rounded-2xl overflow-hidden border border-[#FFF8EE]/90 shadow-[0_20px_38px_-12px_rgba(31,25,22,0.34)] p-2.5 bg-[#FFF8EE]/58 backdrop-blur-md flex items-center justify-center"
+              className="w-full rounded-2xl overflow-hidden border border-[#FFF8EE]/90 shadow-[0_20px_38px_-12px_rgba(31,25,22,0.34)] p-2.5 bg-[#FFF8EE]/85 flex items-center justify-center"
             >
               <img
                 src={item.imageUrl}
@@ -94,7 +94,7 @@ export function HeroWaterfall() {
           >
             <div
               style={{ aspectRatio: `${item.width} / ${item.height}` }}
-              className="w-full rounded-2xl overflow-hidden border border-[#FFF8EE]/90 shadow-[0_18px_34px_-10px_rgba(31,25,22,0.3)] p-2.5 bg-[#FFF8EE]/58 backdrop-blur-md flex items-center justify-center"
+              className="w-full rounded-2xl overflow-hidden border border-[#FFF8EE]/90 shadow-[0_18px_34px_-10px_rgba(31,25,22,0.3)] p-2.5 bg-[#FFF8EE]/85 flex items-center justify-center"
             >
               <img
                 src={item.imageUrl}

@@ -202,9 +202,9 @@ export function resolveRouteSeoAndHtml(
 
   // ── 1. HOME (/) ────────────────────────────────────────────────────────
   if (route.kind === 'home') {
-    const title = 'Mint Market — Curated 1-of-1 Digital Art Marketplace on Solana';
+    const title = 'Mint Market | 1-of-1 Digital Art on Solana';
     const description =
-      'Collect original 1-of-1 digital art on Solana with all-inclusive Buy Now prices, 0% resale royalties, zero upfront listing cost, and single-approval checkout.';
+      '1-of-1 digital art marketplace and minting studio on Solana with all-inclusive Buy Now pricing, 0% resale royalties, free listing, and single-approval checkout.';
     const canonicalUrl = `${origin}/`;
     const samplePrice = computeAllInclusiveBuyerPrice(1.0).finalBuyerSol.toFixed(4);
     const jsonLd = {
@@ -264,7 +264,7 @@ export function resolveRouteSeoAndHtml(
       origin,
       `
       <section>
-        <h1>One-of-one digital art, collected without noise.</h1>
+        <h1>1-of-1 digital art on Solana.</h1>
         <p>${escapeHtml(description)}</p>
         <p>
           <a href="/market">Browse Mint Market</a> &middot;
@@ -312,12 +312,12 @@ export function resolveRouteSeoAndHtml(
     });
     const canonicalUrl = `${origin}${filterPath}`;
     const title = route.category
-      ? `${route.category} 1-of-1 Digital Art — Mint Market`
+      ? `${route.category} Artworks | Mint Market`
       : route.creatorSlug
-        ? `Works by @${route.creatorSlug} — Mint Market`
-        : 'Mint Market — Live 1-of-1 Digital Art Catalog on Solana';
+        ? `Works by @${route.creatorSlug} | Mint Market`
+        : 'Mint Market | Live 1-of-1 Listings';
     const description =
-      'Browse live 1-of-1 digital artworks available to Buy Now on Solana with all-inclusive pricing and instant single-approval ownership.';
+      'Browse 1-of-1 digital artworks on Solana with all-inclusive Buy Now pricing and single-approval purchase.';
 
     const itemListElements = activeListings.slice(0, 40).map((item, idx) => {
       const path = getMarketListingPath(item);
@@ -388,7 +388,7 @@ export function resolveRouteSeoAndHtml(
       origin,
       `
       <section>
-        <h1>${escapeHtml(route.category ? `${route.category} — Mint Market` : 'Mint Market — Live 1-of-1 Gallery')}</h1>
+        <h1>${escapeHtml(route.category ? `${route.category} | Mint Market` : 'Mint Market | Live 1-of-1 Listings')}</h1>
         <p>${escapeHtml(description)}</p>
         ${
           activeListings.length > 0
@@ -438,10 +438,10 @@ export function resolveRouteSeoAndHtml(
     const finalPriceSol = getAllInclusiveSolString(edition);
     const isSold = edition.status === 'minted' || Boolean(edition.mintedAssetAddress);
     const ogImage = buildAbsoluteImageUrl(origin, edition.imageUrl);
-    const title = `${edition.title} by ${edition.craftedBy} (${finalPriceSol} SOL) — Mint Market`;
+    const title = `${edition.title} · ${finalPriceSol} SOL | Mint Market`;
     const description =
       edition.sidenote?.trim() ||
-      `Collect ${edition.title}, a verified 1-of-1 ${edition.nftType} artwork created by ${edition.craftedBy} on Solana via Mint Market.`;
+      `1-of-1 ${edition.nftType} artwork by ${edition.craftedBy} on Solana via Mint Market.`;
     const creatorUrl = edition.creatorSlug
       ? `${origin}${getCreatorPath(edition.creatorSlug)}`
       : undefined;
@@ -549,10 +549,10 @@ export function resolveRouteSeoAndHtml(
 
     const creatorPath = getCreatorPath(profile.slug);
     const canonicalUrl = `${origin}${creatorPath}`;
-    const title = `${profile.displayName} (@${profile.slug}) — Mint Market Creator Portfolio`;
+    const title = `${profile.displayName} (@${profile.slug}) | Mint Market`;
     const description =
       profile.bio?.trim() ||
-      `Explore verified 1-of-1 digital artworks by ${profile.displayName} (@${profile.slug}) on Mint Market.`;
+      `1-of-1 digital artworks by ${profile.displayName} (@${profile.slug}) on Mint Market.`;
     const sameAs: string[] = [];
     if (profile.websiteUrl) sameAs.push(profile.websiteUrl);
     if (profile.twitterHandle) {
@@ -674,7 +674,7 @@ export function resolveRouteSeoAndHtml(
 
     const docPath = requestedDocId ? getDocPath(matchedDoc.id) : '/docs';
     const canonicalUrl = `${origin}${docPath}`;
-    const title = `${matchedDoc.title} — Mint Market Docs`;
+    const title = `${matchedDoc.title} | Mint Market`;
     const description = matchedDoc.subtitle;
     const jsonLd = {
       '@context': 'https://schema.org',
@@ -733,9 +733,9 @@ export function resolveRouteSeoAndHtml(
   // ── 6. MINT MACHINE (/mint) ────────────────────────────────────────────
   if (route.kind === 'mint') {
     const canonicalUrl = `${origin}/mint`;
-    const title = 'Mint Machine — List 1-of-1 Art Free or Direct Self Mint — Mint Market';
+    const title = 'Mint Machine | Mint Market';
     const description =
-      'Publish PNG, JPG, or SVG 1-of-1 artworks on Mint Market for 0 SOL upfront, or Direct Self Mint straight to your Solana wallet for 0.025 SOL.';
+      'Publish PNG, JPG, or SVG 1-of-1 artworks on Mint Market for 0 SOL upfront, or Direct Self Mint to your Solana wallet for 0.025 SOL.';
     const jsonLd = {
       '@context': 'https://schema.org',
       '@graph': [
@@ -759,7 +759,7 @@ export function resolveRouteSeoAndHtml(
       origin,
       `
       <section>
-        <h1>Mint Machine — Create 1-of-1 Digital Art on Solana</h1>
+        <h1>Mint Machine</h1>
         <p>${escapeHtml(description)}</p>
         <ul>
           <li>List on Mint Market: 0.000 SOL upfront (1.00 SOL minimum floor, 91.9% artist payout)</li>
@@ -785,9 +785,9 @@ export function resolveRouteSeoAndHtml(
   // ── 7. PORTFOLIO (/portfolio) ──────────────────────────────────────────
   if (route.kind === 'portfolio') {
     const canonicalUrl = `${origin}/portfolio`;
-    const title = 'Creator Portfolio Control Center — Mint Market';
+    const title = 'Portfolio | Mint Market';
     const description =
-      'Manage active 1-of-1 listings, claim your public /creator/slug portfolio link, inspect connected Solana wallet holdings, and view Direct Self Mints.';
+      'Manage active 1-of-1 listings, claim your /creator/slug portfolio link, view connected Solana wallet holdings, and check Direct Self Mints.';
     const jsonLd = {
       '@context': 'https://schema.org',
       '@graph': [
@@ -814,7 +814,7 @@ export function resolveRouteSeoAndHtml(
       jsonLd,
       ssrHtml: renderSsrChrome(
         origin,
-        `<section><h1>Portfolio Control Center</h1><p>${escapeHtml(description)}</p></section>`
+        `<section><h1>Portfolio</h1><p>${escapeHtml(description)}</p></section>`
       ),
     };
   }
@@ -823,7 +823,7 @@ export function resolveRouteSeoAndHtml(
   const canonicalUrl = `${origin}${route.pathname}`;
   return {
     statusCode: 404,
-    title: 'Page Not Found — Mint Market',
+    title: 'Page Not Found | Mint Market',
     description: 'The requested Mint Market page could not be found.',
     canonicalUrl,
     robotsContent: 'noindex, nofollow',

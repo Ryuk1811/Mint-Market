@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { useConnection, useWallet } from '@solana/wallet-adapter-react';
-import { PHeading } from '@porsche-design-system/components-react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -28,6 +27,11 @@ import type {
   MarketplaceEdition,
 } from '../types/marketplace';
 import { formatSol, truncateAddress } from '../utils/marketplaceLogic';
+import {
+  BrandSignature,
+  MINT_MARKET_PLATFORM_NAME,
+  MINT_MARKET_PUBLIC_LOGO_URL,
+} from './BrandIdentity';
 import { useSolanaSession } from './SolanaWalletProvider';
 
 interface AtomicCheckoutDialogProps {
@@ -116,8 +120,7 @@ export function AtomicCheckoutDialog({
   const handleCheckout = async () => {
     if (!isWalletConnected || !activeWalletAddress) {
       openWalletModal({
-        title: 'Connect Solana Wallet to Buy',
-        message: `Connect your Solana wallet to buy "${edition.title}" (${edition.code}) for ${formatSol(totalBuyerSol, 4)}.`,
+        title: 'Connect Solana Wallet',
       });
       return;
     }
@@ -152,6 +155,8 @@ export function AtomicCheckoutDialog({
         id: eventId,
         kind: 'ATOMIC_BUY_MINT',
         stage,
+        platformName: MINT_MARKET_PLATFORM_NAME,
+        platformLogoUrl: MINT_MARKET_PUBLIC_LOGO_URL,
         editionTitle: edition.title,
         editionCode: edition.code,
         amountSol: edition.priceSol,
@@ -236,7 +241,7 @@ export function AtomicCheckoutDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-[#1F1916]/25 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-[#1F1916]/35 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="atomic-checkout-title"
@@ -247,17 +252,16 @@ export function AtomicCheckoutDialog({
       <div className="mm-glass-card relative w-full max-w-xl max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl p-[clamp(1.1rem,2.5vw,1.75rem)] space-y-5">
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-1">
-            <span className="font-heading text-xs font-bold text-[#D81B80]">
+            <BrandSignature logoSizeClassName="w-6 h-6" wordmarkSizeClassName="text-xs" className="mb-1" />
+            <span className="block font-heading text-xs font-bold text-[#D81B80]">
               {edition.code} &middot; 1-of-1 Edition &middot; Solana
             </span>
-            <PHeading
+            <h2
               id="atomic-checkout-title"
-              size="large"
-              tag="h2"
               className="font-heading text-xl font-bold text-[#1F1916]"
             >
               Complete Purchase
-            </PHeading>
+            </h2>
           </div>
 
           <button
@@ -379,9 +383,12 @@ export function AtomicCheckoutDialog({
 
         {confirmedTx && (
           <div className="mm-glass-mint rounded-xl p-4 space-y-2">
-            <div className="flex items-center gap-2 font-heading text-xs font-bold text-[#1F1916]">
-              <CheckCircle2 size={15} />
-              <span>Purchase Confirmed on Solana</span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-heading text-xs font-bold text-[#1F1916]">
+                <CheckCircle2 size={15} />
+                <span>Purchase Confirmed on Solana</span>
+              </div>
+              <BrandSignature logoSizeClassName="w-5 h-5" wordmarkSizeClassName="text-[11px]" />
             </div>
             <div className="flex flex-wrap items-center gap-4 font-heading text-xs">
               <a
@@ -444,7 +451,6 @@ export function AtomicCheckoutDialog({
                     : 'bg-[#D81B80] text-[#FFF9FB]'
                 }`}
               >
-                <md-ripple></md-ripple>
                 {!isWalletConnected ? <Wallet size={14} /> : <CreditCard size={14} />}
                 <span>
                   {!isWalletConnected

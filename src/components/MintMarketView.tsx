@@ -227,7 +227,6 @@ export function MintMarketView({
                   : 'mm-glass-mint text-[#1F1916] border-[#FFF8EE]/65 hover:brightness-98'
               }`}
             >
-              <md-ripple></md-ripple>
               <SlidersHorizontal size={14} />
               <span>Filters</span>
             </button>
