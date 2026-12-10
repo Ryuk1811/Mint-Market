@@ -1,6 +1,20 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" style="background-color: #E8D8C3;">
   <head>
+    <script>
+      try {
+        const originalFetch = window.fetch;
+        if (originalFetch) {
+          let _customFetch = originalFetch;
+          Object.defineProperty(window, 'fetch', {
+            get: () => _customFetch,
+            set: (v) => { _customFetch = v; },
+            configurable: true,
+            enumerable: true
+          });
+        }
+      } catch (e) {}
+    </script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
@@ -36,7 +50,7 @@
       rel="stylesheet"
     />
   </head>
-  <body>
+  <body style="margin: 0; background-color: #E8D8C3; color: #1F1916;">
     <div id="root"></div>
     <noscript>
       <div style="padding: 2rem; font-family: sans-serif; background: #E8D8C3; color: #1F1916; text-align: center;">

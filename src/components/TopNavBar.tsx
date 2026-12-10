@@ -227,7 +227,7 @@ export function TopNavBar({
           ref={rightControlsRef}
           className="relative flex items-center justify-end lg:justify-self-end gap-2 sm:gap-2.5 shrink-0"
         >
-          {/* Wallet Button */}
+          {/* Desktop Wallet Button */}
           {connected && address ? (
             <div className="relative hidden sm:block">
               <button
@@ -316,6 +316,33 @@ export function TopNavBar({
             >
               <Wallet size={13} className="shrink-0" />
               <span>Connect Wallet</span>
+            </button>
+          )}
+
+          {/* Mobile Wallet Quick Trigger (<640px) */}
+          {connected && address ? (
+            <button
+              type="button"
+              onClick={() => {
+                setAccountMenuOpen(false);
+                setWalletMenuOpen((prev) => !prev);
+              }}
+              data-testid="navbar-wallet-connected-mobile"
+              aria-label="Connected wallet details"
+              className="sm:hidden h-9 px-2.5 rounded-xl bg-[#98E2C6]/60 border border-[#FFF8EE]/75 text-[#1F1916] font-heading text-[11px] font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              <Check size={12} className="text-[#D81B80] shrink-0" />
+              <span>{truncateAddress(address, 3, 3)}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setWalletModalOpen(true)}
+              data-testid="navbar-connect-wallet-mobile"
+              aria-label="Connect Solana Wallet"
+              className="sm:hidden w-9 h-9 rounded-xl bg-[#98E2C6]/65 hover:bg-[#98E2C6]/90 border border-[#FFF8EE]/70 text-[#1F1916] flex items-center justify-center cursor-pointer transition-colors shrink-0"
+            >
+              <Wallet size={15} />
             </button>
           )}
 

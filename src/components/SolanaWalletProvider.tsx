@@ -13,6 +13,11 @@ import {
   useWallet,
   WalletProvider,
 } from '@solana/wallet-adapter-react';
+import {
+  CoinbaseWalletAdapter,
+  PhantomWalletAdapter,
+  SolflareWalletAdapter,
+} from '@solana/wallet-adapter-wallets';
 import bs58 from 'bs58';
 import { linkVerifiedWalletToUser } from '../lib/firestoreLedger';
 import {
@@ -323,11 +328,26 @@ export function SolanaWalletProvider({ children }: SolanaWalletProviderProps) {
     setRpcStatus(detected);
   }, []);
 
-  const wallets = useMemo(() => [], []);
+  const handleWalletError = useCallback((error: Error, adapter?: unknown) => {
+    const adapterName =
+      adapter && typeof adapter === 'object' && 'name' in adapter
+        ? String((adapter as { name: unknown }).name)
+        : 'wallet';
+    console.warn(`[Solana Wallet] (${adapterName})`, error.message);
+  }, []);
+
+  const wallets = useMemo(
+    () => [
+      new PhantomWalletAdapter(),
+      new SolflareWalletAdapter(),
+      new CoinbaseWalletAdapter(),
+    ],
+    []
+  );
 
   return (
     <ConnectionProvider endpoint={rpcStatus.endpoint} config={STATIC_CONNECTION_CONFIG}>
-      <WalletProvider wallets={wallets} autoConnect>
+      <WalletProvider wallets={wallets} autoConnect onError={handleWalletError}>
         <SolanaSessionBridge
           rpcStatus={rpcStatus}
           onSetCustomRpc={handleSetCustomRpc}

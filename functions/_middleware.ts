@@ -205,6 +205,12 @@ export const onRequest: PagesFunction<PagesEnv> = async ({
     return baseHtmlResponse;
   }
 
+  const userAgent = request.headers.get('User-Agent') || '';
+  const isBot =
+    /bot|crawler|spider|crawling|googlebot|bingbot|yandex|duckduckbot|slurp|baiduspider|twitterbot|facebookexternalhit|linkedinbot|embedly|quora link preview|pinterest|slackbot|vkshare|w3c_validator|whatsapp|discordbot|applebot|telegrambot|ia_archiver/i.test(
+      userAgent
+    );
+
   const rewritten = new HTMLRewriter()
     .on('title', {
       element(el) {
@@ -273,7 +279,17 @@ export const onRequest: PagesFunction<PagesEnv> = async ({
     })
     .on('div#root', {
       element(el) {
-        el.setInnerContent(seo.ssrHtml, { html: true });
+        if (isBot) {
+          el.setInnerContent(seo.ssrHtml, { html: true });
+        }
+      },
+    })
+    .on('noscript', {
+      element(el) {
+        el.setInnerContent(
+          `<div class="mm-ssr-noscript">${seo.ssrHtml}</div>`,
+          { html: true }
+        );
       },
     })
     .transform(baseHtmlResponse);

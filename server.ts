@@ -2284,7 +2284,8 @@ async function startServer() {
 
   const injectSsrIntoHtml = (
     templateHtml: string,
-    seo: ReturnType<typeof resolveRouteSeoAndHtml>
+    seo: ReturnType<typeof resolveRouteSeoAndHtml>,
+    isBot: boolean = false
   ): string => {
     const safeJson = JSON.stringify(seo.jsonLd)
       .replace(/</g, '\\u003c')
@@ -2337,7 +2338,22 @@ async function startServer() {
         '</head>',
         `  <script id="mm-jsonld" type="application/ld+json">${safeJson}</script>\n  </head>`
       )
-      .replace('<div id="root"></div>', `<div id="root">${seo.ssrHtml}</div>`);
+      .replace(
+        '<div id="root"></div>',
+        isBot ? `<div id="root">${seo.ssrHtml}</div>` : '<div id="root"></div>'
+      )
+      .replace(
+        '</noscript>',
+        `<div class="mm-ssr-noscript">${seo.ssrHtml}</div>\n    </noscript>`
+      );
+  };
+
+  const BOT_UA_REGEX =
+    /bot|crawler|spider|crawling|googlebot|bingbot|yandex|duckduckbot|slurp|baiduspider|twitterbot|facebookexternalhit|linkedinbot|embedly|quora link preview|pinterest|slackbot|vkshare|w3c_validator|whatsapp|discordbot|applebot|telegrambot|ia_archiver/i;
+
+  const isBotUserAgent = (userAgent?: string | null): boolean => {
+    if (!userAgent) return false;
+    return BOT_UA_REGEX.test(userAgent);
   };
 
   const resolveExpressRouteSeo = async (req: Request) => {
@@ -2384,7 +2400,8 @@ async function startServer() {
       }
       try {
         const seo = await resolveExpressRouteSeo(req);
-        const html = injectSsrIntoHtml(distTemplate, seo);
+        const isBot = isBotUserAgent(req.headers['user-agent'] as string);
+        const html = injectSsrIntoHtml(distTemplate, seo, isBot);
         res.status(seo.statusCode).type('text/html; charset=utf-8').send(html);
       } catch (err) {
         next(err);
@@ -2416,7 +2433,8 @@ async function startServer() {
         );
         const viteHtml = await vite.transformIndexHtml(req.originalUrl, rawTemplate);
         const seo = await resolveExpressRouteSeo(req);
-        const finalHtml = injectSsrIntoHtml(viteHtml, seo);
+        const isBot = isBotUserAgent(req.headers['user-agent'] as string);
+        const finalHtml = injectSsrIntoHtml(viteHtml, seo, isBot);
         res.status(seo.statusCode).type('text/html; charset=utf-8').send(finalHtml);
       } catch (err) {
         vite.ssrFixStacktrace(err as Error);

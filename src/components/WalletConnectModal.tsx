@@ -3,7 +3,7 @@ import { WalletReadyState } from '@solana/wallet-adapter-base';
 import { useWallet } from '@solana/wallet-adapter-react';
 import { CheckCircle2, ExternalLink, Wallet, X } from 'lucide-react';
 import { formatAppError } from '../lib/errorCodes';
-import { BrandSignature } from './BrandIdentity';
+import { BrandLogo, BrandSignature, MINT_MARKET_PUBLIC_LOGO_URL } from './BrandIdentity';
 
 interface WalletConnectModalProps {
   open: boolean;
@@ -31,6 +31,15 @@ export function WalletConnectModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onClose]);
 
+  const isEmbeddedIframe =
+    typeof window !== 'undefined' && window.self !== window.top;
+
+  useEffect(() => {
+    if (connected && open) {
+      onClose();
+    }
+  }, [connected, open, onClose]);
+
   const detectedWallets = useMemo(
     () =>
       wallets.filter(
@@ -48,14 +57,26 @@ export function WalletConnectModal({
     try {
       const target = wallets.find((w) => w.adapter.name === walletName);
       if (!target) return;
-      select(target.adapter.name);
+
       if (
-        target.readyState === WalletReadyState.Installed ||
-        target.readyState === WalletReadyState.Loadable
+        target.readyState !== WalletReadyState.Installed &&
+        target.readyState !== WalletReadyState.Loadable
       ) {
-        await target.adapter.connect();
-        onClose();
+        setConnectError(
+          `${target.adapter.name} is not installed in this browser. Please install the extension first.`
+        );
+        return;
       }
+
+      if (activeWallet?.adapter.name === walletName) {
+        if (!connected) {
+          await connect();
+        }
+        onClose();
+        return;
+      }
+
+      select(target.adapter.name);
     } catch (err) {
       setConnectError(
         formatAppError(err, 'MM-WAL-400', 'Wallet connection was declined.').display
@@ -75,17 +96,23 @@ export function WalletConnectModal({
     >
       <div className="mm-glass-card relative w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl p-[clamp(1.15rem,2.5vw,1.75rem)] space-y-5">
         <div className="flex items-start justify-between gap-4">
-          <div className="space-y-1.5">
-            <BrandSignature logoSizeClassName="w-7 h-7" wordmarkSizeClassName="text-sm" />
-            <h2
-              id="wallet-modal-title"
-              className="font-heading text-xl font-bold text-[#1F1916]"
-            >
-              {contextTitle || 'Connect Solana Wallet'}
-            </h2>
-            <p className="font-body text-xs text-[#4B4039]">
-              Choose a Solana browser wallet to connect to Mint Market.
-            </p>
+          <div className="flex items-center gap-3.5 min-w-0">
+            <BrandLogo sizeClassName="w-11 h-11 shadow-sm shrink-0" />
+            <div className="space-y-1 min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="font-heading text-[11px] uppercase tracking-wider font-bold text-[#D81B80]">
+                  Mint Market
+                </span>
+                <span className="w-1 h-1 rounded-full bg-[#1F1916]/30" />
+                <span className="font-body text-[11px] text-[#4B4039]">Solana Mainnet</span>
+              </div>
+              <h2
+                id="wallet-modal-title"
+                className="font-heading text-lg sm:text-xl font-bold text-[#1F1916] truncate"
+              >
+                {contextTitle || 'Connect Solana Wallet'}
+              </h2>
+            </div>
           </div>
 
           <button
@@ -109,40 +136,93 @@ export function WalletConnectModal({
 
         <div className="space-y-2.5">
           {detectedWallets.length === 0 ? (
-            <div className="mm-glass-well rounded-xl p-4 space-y-2.5">
-              <p className="font-body text-xs text-[#2A221D] leading-relaxed">
-                No Solana wallet extension was found in this browser. Install Phantom, Solflare, or
-                Backpack to use Mint Market on Solana.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <a
-                  href="https://phantom.app/"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#98E2C6]/50 hover:bg-[#98E2C6]/80 font-heading text-xs font-semibold text-[#1F1916] border border-[#FFF8EE]/60"
-                >
-                  <span>Phantom</span>
-                  <ExternalLink size={12} />
-                </a>
-                <a
-                  href="https://solflare.com/"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#98E2C6]/50 hover:bg-[#98E2C6]/80 font-heading text-xs font-semibold text-[#1F1916] border border-[#FFF8EE]/60"
-                >
-                  <span>Solflare</span>
-                  <ExternalLink size={12} />
-                </a>
-                <a
-                  href="https://backpack.app/"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#98E2C6]/50 hover:bg-[#98E2C6]/80 font-heading text-xs font-semibold text-[#1F1916] border border-[#FFF8EE]/60"
-                >
-                  <span>Backpack</span>
-                  <ExternalLink size={12} />
-                </a>
-              </div>
+            <div className="mm-glass-well rounded-xl p-4 space-y-3">
+              {isEmbeddedIframe ? (
+                <>
+                  <p className="font-body text-xs text-[#2A221D] leading-relaxed">
+                    You are viewing Mint Market inside an embedded preview frame. Browser wallet extensions like Phantom, Solflare, and Backpack are blocked from iframe access by browser security policies.
+                  </p>
+                  <a
+                    href={typeof window !== 'undefined' ? window.location.href : '/'}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#98E2C6]/65 hover:bg-[#98E2C6]/90 font-heading text-xs font-semibold text-[#1F1916] border border-[#FFF8EE]/70"
+                  >
+                    <span>Open in New Tab to Connect</span>
+                    <ExternalLink size={13} />
+                  </a>
+                  <div className="pt-2 border-t border-[#1F1916]/10 space-y-1.5">
+                    <p className="font-body text-[11px] text-[#4B4039]">
+                      Or install a Solana wallet extension:
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <a
+                        href="https://phantom.app/"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#98E2C6]/50 hover:bg-[#98E2C6]/80 font-heading text-xs font-semibold text-[#1F1916] border border-[#FFF8EE]/60"
+                      >
+                        <span>Phantom</span>
+                        <ExternalLink size={12} />
+                      </a>
+                      <a
+                        href="https://solflare.com/"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#98E2C6]/50 hover:bg-[#98E2C6]/80 font-heading text-xs font-semibold text-[#1F1916] border border-[#FFF8EE]/60"
+                      >
+                        <span>Solflare</span>
+                        <ExternalLink size={12} />
+                      </a>
+                      <a
+                        href="https://backpack.app/"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#98E2C6]/50 hover:bg-[#98E2C6]/80 font-heading text-xs font-semibold text-[#1F1916] border border-[#FFF8EE]/60"
+                      >
+                        <span>Backpack</span>
+                        <ExternalLink size={12} />
+                      </a>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="font-body text-xs text-[#2A221D] leading-relaxed">
+                    No Solana wallet extension was found in this browser. Install Phantom, Solflare, or
+                    Backpack to use Mint Market on Solana.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <a
+                      href="https://phantom.app/"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#98E2C6]/50 hover:bg-[#98E2C6]/80 font-heading text-xs font-semibold text-[#1F1916] border border-[#FFF8EE]/60"
+                    >
+                      <span>Phantom</span>
+                      <ExternalLink size={12} />
+                    </a>
+                    <a
+                      href="https://solflare.com/"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#98E2C6]/50 hover:bg-[#98E2C6]/80 font-heading text-xs font-semibold text-[#1F1916] border border-[#FFF8EE]/60"
+                    >
+                      <span>Solflare</span>
+                      <ExternalLink size={12} />
+                    </a>
+                    <a
+                      href="https://backpack.app/"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#98E2C6]/50 hover:bg-[#98E2C6]/80 font-heading text-xs font-semibold text-[#1F1916] border border-[#FFF8EE]/60"
+                    >
+                      <span>Backpack</span>
+                      <ExternalLink size={12} />
+                    </a>
+                  </div>
+                </>
+              )}
             </div>
           ) : (
             <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
