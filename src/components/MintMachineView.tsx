@@ -66,6 +66,7 @@ import {
   MINT_MARKET_PUBLIC_LOGO_URL,
 } from './BrandIdentity';
 import { useSolanaSession } from './SolanaWalletProvider';
+import { NativeArtworkFrame } from './NativeArtworkFrame';
 
 interface MintMachineViewProps {
   config: MintStudioConfig;
@@ -728,13 +729,16 @@ export function MintMachineView({
                 }}
               />
 
-              <img
+              <NativeArtworkFrame
                 src={previewImageUrl}
                 alt={config.name.trim() || 'Uploaded artwork preview'}
-                referrerPolicy="no-referrer"
-                className={`max-h-[clamp(11rem,30dvh,19rem)] max-w-full object-contain rounded-xl shadow-md border border-[#FFF8EE]/70 ${
-                  config.uploadedMedia ? 'opacity-100' : 'opacity-80'
-                }`}
+                initialWidth={config.uploadedMedia?.width}
+                initialHeight={config.uploadedMedia?.height}
+                maxHeightPx={280}
+                maxViewportHeightRatio={0.3}
+                isVectorSvg={config.uploadedMedia?.mimeType === 'image/svg+xml'}
+                fallbackTitle={config.name.trim() || 'Artwork preview'}
+                frameClassName={config.uploadedMedia ? 'opacity-100 shadow-md' : 'opacity-80'}
               />
 
               <div className="flex flex-wrap items-center justify-center gap-3">
