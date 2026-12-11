@@ -62,6 +62,7 @@ import {
 import { resolveRouteSeoAndHtml } from './lib/seoEngine';
 import { matchesListingSlug } from './lib/slugs';
 import { MIN_LISTING_PRICE_SOL } from './lib/solanaConfig';
+import { registerWebMcpTools } from './lib/webMcp';
 import type {
   ActivityEntry,
   AtomicEventEntry,
@@ -108,6 +109,20 @@ function upsertHeadLink(rel: string, href: string): void {
   if (!el) {
     el = document.createElement('link');
     el.rel = rel;
+    document.head.appendChild(el);
+  }
+  el.href = href;
+}
+
+function upsertMarkdownAlternateLink(href: string): void {
+  let el = document.head.querySelector<HTMLLinkElement>(
+    'link[rel="alternate"][type="text/markdown"]'
+  );
+  if (!el) {
+    el = document.createElement('link');
+    el.rel = 'alternate';
+    el.type = 'text/markdown';
+    el.title = 'Markdown Twin';
     document.head.appendChild(el);
   }
   el.href = href;
@@ -233,6 +248,8 @@ function MarketplaceShell() {
   } | null>(null);
 
   const activeTab = useMemo(() => routeToActiveNavTab(route), [route]);
+  const editionsRef = useRef(editions);
+  editionsRef.current = editions;
 
   const navigateUrl = useCallback((targetUrl: string) => {
     const parsedUrl = new URL(targetUrl, window.location.origin);
@@ -245,6 +262,14 @@ function MarketplaceShell() {
     setQuickLookEdition(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
+
+  // Register read-only W3C WebMCP discovery & pricing tools for browser AI agents
+  useEffect(() => {
+    return registerWebMcpTools({
+      getEditions: () => editionsRef.current,
+      onNavigateUrl: navigateUrl,
+    });
+  }, [navigateUrl]);
 
   // Sync browser back/forward history & canonicalize legacy ?page= / ?doc= links
   useEffect(() => {
@@ -528,6 +553,7 @@ function MarketplaceShell() {
     upsertHeadMeta('meta[name="description"]', 'name', 'description', seo.description);
     upsertHeadMeta('meta[name="robots"]', 'name', 'robots', seo.robotsContent);
     upsertHeadLink('canonical', seo.canonicalUrl);
+    upsertMarkdownAlternateLink(seo.markdownUrl);
     upsertHeadMeta('meta[property="og:title"]', 'property', 'og:title', seo.title);
     upsertHeadMeta(
       'meta[property="og:description"]',
@@ -538,6 +564,12 @@ function MarketplaceShell() {
     upsertHeadMeta('meta[property="og:type"]', 'property', 'og:type', seo.ogType);
     upsertHeadMeta('meta[property="og:url"]', 'property', 'og:url', seo.canonicalUrl);
     upsertHeadMeta('meta[property="og:image"]', 'property', 'og:image', seo.ogImage);
+    upsertHeadMeta(
+      'meta[property="og:image:alt"]',
+      'property',
+      'og:image:alt',
+      seo.ogImageAlt
+    );
     upsertHeadMeta('meta[name="twitter:title"]', 'name', 'twitter:title', seo.title);
     upsertHeadMeta(
       'meta[name="twitter:description"]',

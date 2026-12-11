@@ -8,7 +8,9 @@ import {
 import { compressPayloadForStorage } from '../../src/lib/compression';
 import { base64ToBytes } from '../../src/lib/e2eeCrypto';
 import { verifyFirebaseBearerToken } from '../../src/lib/firebaseAuthServer';
+import { upsertEdgeListingSnapshotToR2 } from '../../src/lib/firestoreRestEdge';
 import { submitIndexNowBatch } from '../../src/lib/indexNow';
+import type { MarketplaceEdition } from '../../src/types/marketplace';
 import {
   CANONICAL_SITE_ORIGIN,
   finalizePermanentIpfsArchiveInR2,
@@ -362,18 +364,49 @@ export const onRequestPost: PagesFunction<Env> = async ({
       .run();
   }
 
+  const publishedAtIso = new Date().toISOString();
+  const listingSlug = getListingSlug({ id: voucher.listingId, title: voucher.name });
+  const seoSnapshot: MarketplaceEdition = {
+    id: voucher.listingId,
+    slug: listingSlug,
+    code: `MM-${voucher.listingId.slice(0, 6).toUpperCase()}`,
+    title: voucher.name,
+    craftedBy: voucher.craftedBy,
+    creatorUid,
+    nftType: voucher.nftType,
+    sidenote: metadata.description || '',
+    priceSol: voucher.priceLamports / 1_000_000_000,
+    imageUrl: metadata.image,
+    aspect: '1:1',
+    publishedAtIso,
+    publishedAtLabel: publishedAtIso.slice(0, 10),
+    protocol: 'solana',
+    beneficiaryAddress: voucher.beneficiary,
+    listingMode: parsed.data.mode === 'auth-listing' ? 'lazy-voucher' : 'on-chain',
+    status: 'listed',
+    royaltyBps: 0,
+    supplyCap: 1,
+    creatorPubkey: voucher.creator,
+    metadataUri: voucher.metadataUri,
+    sha256: sha256 || compressedMeta.sha256,
+    artworkMarkerPubkey,
+    listingMarkerPubkey,
+    updatedAtIso: publishedAtIso,
+  };
+
   const pinnedOrigin = normalizeCanonicalSiteOrigin(
     env.SITE_ORIGIN || CANONICAL_SITE_ORIGIN
   );
-  const listingPath = `/market/${encodeURIComponent(
-    getListingSlug({ id: voucher.listingId, title: voucher.name })
-  )}`;
+  const listingPath = `/market/${encodeURIComponent(listingSlug)}`;
   waitUntil(
-    submitIndexNowBatch({
-      hostOrigin: pinnedOrigin,
-      key: env.INDEXNOW_KEY,
-      urls: ['/market', listingPath, '/sitemap-listings.xml'],
-    }).catch(() => undefined)
+    Promise.allSettled([
+      upsertEdgeListingSnapshotToR2(env, seoSnapshot),
+      submitIndexNowBatch({
+        hostOrigin: pinnedOrigin,
+        key: env.INDEXNOW_KEY,
+        urls: ['/market', listingPath, '/sitemap-listings.xml', '/feed.xml'],
+      }),
+    ]).then(() => undefined)
   );
 
   return bodyState.respondJson(
@@ -651,18 +684,65 @@ export const onRequestPatch: PagesFunction<Env> = async ({
       .run();
   }
 
+  const resolvedTitle = parsedMetaNameFallback(storedMetaJson) ?? listingId;
   const updatedSlug = `/market/${encodeURIComponent(
     getListingSlug({
       id: listingId,
-      title: parsedMetaNameFallback(storedMetaJson) ?? listingId,
+      title: resolvedTitle,
     })
   )}`;
+  let parsedStoredMeta: Partial<z.infer<typeof LazyMintMetadataSchema>> | undefined;
+  if (storedMetaJson) {
+    try {
+      parsedStoredMeta = JSON.parse(storedMetaJson) as Partial<z.infer<typeof LazyMintMetadataSchema>>;
+    } catch {
+      parsedStoredMeta = undefined;
+    }
+  }
+  const patchedMeta = submittedMetadata ?? parsedStoredMeta;
+  const nftTypeAttr = patchedMeta?.attributes?.find((a) => a.trait_type === 'Type')?.value;
+  const craftedByAttr = patchedMeta?.attributes?.find((a) => a.trait_type === 'Crafted By')?.value;
+  const seoPatchSnapshot: MarketplaceEdition = {
+    id: listingId,
+    slug: getListingSlug({ id: listingId, title: resolvedTitle }),
+    code: `MM-${listingId.slice(0, 6).toUpperCase()}`,
+    title: patchedMeta?.name || resolvedTitle,
+    craftedBy: typeof craftedByAttr === 'string' ? craftedByAttr : 'Independent Artist',
+    creatorUid: storedCreatorUid,
+    nftType:
+      typeof nftTypeAttr === 'string' && (NFT_TYPE_VALUES as readonly string[]).includes(nftTypeAttr)
+        ? (nftTypeAttr as MarketplaceEdition['nftType'])
+        : 'Art',
+    sidenote: patchedMeta?.description || '',
+    priceSol: MIN_LISTING_PRICE_SOL,
+    imageUrl: archived.permanentImageUri || patchedMeta?.image || '',
+    permanentImageUri: archived.permanentImageUri,
+    permanentMetadataUri: archived.permanentMetadataUri,
+    aspect: '1:1',
+    publishedAtIso: purgedAtIso,
+    publishedAtLabel: purgedAtIso.slice(0, 10),
+    protocol: 'solana',
+    beneficiaryAddress: storedCreatorPubkey || buyerPubkey || '',
+    listingMode: 'lazy-voucher',
+    status,
+    royaltyBps: 0,
+    supplyCap: 1,
+    mintedAssetAddress,
+    mintTxSignature,
+    buyerPubkey,
+    purgedAtIso,
+    updatedAtIso: purgedAtIso,
+  };
+
   waitUntil(
-    submitIndexNowBatch({
-      hostOrigin: pinnedSite,
-      key: env.INDEXNOW_KEY,
-      urls: ['/market', updatedSlug, '/sitemap-listings.xml'],
-    }).catch(() => undefined)
+    Promise.allSettled([
+      upsertEdgeListingSnapshotToR2(env, seoPatchSnapshot),
+      submitIndexNowBatch({
+        hostOrigin: pinnedSite,
+        key: env.INDEXNOW_KEY,
+        urls: ['/market', updatedSlug, '/sitemap-listings.xml', '/feed.xml'],
+      }),
+    ]).then(() => undefined)
   );
 
   return bodyState.respondJson({

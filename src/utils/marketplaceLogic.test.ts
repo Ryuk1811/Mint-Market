@@ -23,17 +23,29 @@ import { DOCS_GROUP_ORDER, DOCS_PAGES } from '../data/docsContent';
 import { detectDangerousSvgPatterns, parseBinaryRasterDimensions } from '../lib/mediaValidation';
 import { formatAppError, validateListingPriceInput } from '../lib/errorCodes';
 import { computeAllInclusiveBuyerPrice } from '../lib/pricingMath';
-import { parseAppRoute } from '../lib/routes';
+import { getMarketFilterPath, parseAppRoute } from '../lib/routes';
 import {
+  CONTENT_SIGNAL_HEADER,
+  buildCategoriesSitemapXml,
   buildCreatorsSitemapXml,
+  buildDiscoveryLinkHeader,
+  buildFeedXml,
+  buildImageSitemapXml,
   buildListingsSitemapXml,
   buildLlmsFullTxt,
   buildLlmsTxt,
   buildRobotsTxt,
+  buildRouteMarkdown,
   buildSecurityTxt,
   buildSitemapIndexXml,
   resolveRouteSeoAndHtml,
 } from '../lib/seoEngine';
+import {
+  buildA2aAgentCard,
+  buildAgentsJson,
+  buildMcpServerCard,
+  buildOpenApiSpec,
+} from '../lib/aiDiscovery';
 import {
   getListingSlug,
   matchesListingSlug,
@@ -1003,3 +1015,92 @@ test('filterConfirmedWebhookTransactions rejects failed, malformed, and duplicat
   assert.equal(secondBatch[0].signature, validSig2);
   assert.deepEqual(secondBatch[0].accountKeys, ['WalletZ']);
 });
+
+test('2026 SEO, medium hub routing, non-empty sitemaps, Markdown twins, RSS feed, and AI agent manifests', () => {
+  assert.deepEqual(parseAppRoute('/market/art'), {
+    kind: 'market',
+    pathname: '/market/art',
+    category: 'Art',
+  });
+  assert.deepEqual(parseAppRoute('/market/3d'), {
+    kind: 'market',
+    pathname: '/market/3d',
+    category: '3D',
+  });
+  assert.equal(getMarketFilterPath({ category: 'Generative' }), '/market/generative');
+  assert.equal(
+    getMarketFilterPath({ category: 'Art', creatorSlug: 'studio-udaipur' }),
+    '/market/art?creator=studio-udaipur'
+  );
+
+  // Sitemap index omits empty child sitemaps so Google Search Console never hits 0-URL <urlset>
+  const coldSitemap = buildSitemapIndexXml('https://mintmarket.org', {
+    hasListings: false,
+    hasCreators: false,
+    hasImages: false,
+  });
+  assert.ok(coldSitemap.includes('/sitemap-pages.xml'));
+  assert.ok(coldSitemap.includes('/sitemap-categories.xml'));
+  assert.ok(coldSitemap.includes('/sitemap-docs.xml'));
+  assert.ok(coldSitemap.includes('<lastmod>'));
+  assert.equal(coldSitemap.includes('/sitemap-listings.xml'), false);
+  assert.equal(coldSitemap.includes('/sitemap-creators.xml'), false);
+  assert.equal(coldSitemap.includes('/sitemap-images.xml'), false);
+
+  const populatedSitemap = buildSitemapIndexXml('https://mintmarket.org', {
+    hasListings: true,
+    hasCreators: true,
+    hasImages: true,
+  });
+  assert.ok(populatedSitemap.includes('/sitemap-listings.xml'));
+  assert.ok(populatedSitemap.includes('/sitemap-creators.xml'));
+  assert.ok(populatedSitemap.includes('/sitemap-images.xml'));
+
+  const catSitemap = buildCategoriesSitemapXml('https://mintmarket.org');
+  assert.ok(catSitemap.includes('/market/generative'));
+  assert.ok(catSitemap.includes('/market/3d'));
+
+  const imgSitemap = buildImageSitemapXml('https://mintmarket.org', TEST_EDITIONS);
+  assert.ok(imgSitemap.includes('xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"'));
+  assert.ok(
+    imgSitemap.includes(
+      '<image:loc>https://mintmarket.org/ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi</image:loc>'
+    )
+  );
+
+  const liveFeed = buildFeedXml('https://mintmarket.org', TEST_EDITIONS, []);
+  assert.ok(liveFeed.includes('<rss version="2.0"'));
+  assert.ok(liveFeed.includes('Solstice Horizon'));
+  const coldFeed = buildFeedXml('https://mintmarket.org', [], []);
+  assert.ok(coldFeed.includes('<item>'));
+
+  const robots = buildRobotsTxt('https://mintmarket.org');
+  assert.ok(robots.includes(`Content-Signal: ${CONTENT_SIGNAL_HEADER}`));
+  assert.ok(robots.includes('Google-InspectionTool'));
+  assert.ok(robots.includes('Google-Extended'));
+  assert.ok(robots.includes('ChatGPT-User'));
+  assert.ok(robots.includes('meta-externalagent'));
+
+  const homeMd = buildRouteMarkdown({
+    pathname: '/index.md',
+    origin: 'https://mintmarket.org',
+  });
+  assert.equal(homeMd.statusCode, 200);
+  assert.ok(homeMd.markdown.includes('# Mint Market | 1-of-1 Digital Art on Solana'));
+  assert.ok(homeMd.markdown.includes('/.well-known/mcp.json'));
+
+  const linkHdr = buildDiscoveryLinkHeader('https://mintmarket.org', '/market/art');
+  assert.ok(linkHdr.includes('rel="describedby"'));
+  assert.ok(linkHdr.includes('rel="sitemap"'));
+  assert.ok(linkHdr.includes('/market/art.md>; rel="alternate"; type="text/markdown"'));
+
+  const mcp = buildMcpServerCard('https://mintmarket.org');
+  assert.equal(mcp.protocol, 'mcp');
+  const a2a = buildA2aAgentCard('https://mintmarket.org');
+  assert.equal(a2a.protocolVersion, '1.0.0');
+  const agents = buildAgentsJson('https://mintmarket.org');
+  assert.ok(Array.isArray(agents.flows) && agents.flows.length >= 3);
+  const openapi = buildOpenApiSpec('https://mintmarket.org');
+  assert.equal(openapi.openapi, '3.1.0');
+});
+

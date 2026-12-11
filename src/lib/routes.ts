@@ -3,7 +3,7 @@ import { getListingSlug } from './slugs';
 
 export type AppRoute =
   | { kind: 'home'; pathname: '/' }
-  | { kind: 'market'; pathname: '/market'; category?: NftType; creatorSlug?: string }
+  | { kind: 'market'; pathname: string; category?: NftType; creatorSlug?: string }
   | { kind: 'listing'; pathname: string; slug: string }
   | { kind: 'mint'; pathname: '/mint' }
   | { kind: 'portfolio'; pathname: '/portfolio' }
@@ -23,6 +23,25 @@ const NFT_TYPE_BY_LOWER = new Map<string, NftType>([
   ['pixel', 'Pixel'],
   ['collectible', 'Collectible'],
 ]);
+
+export function resolveNftTypeFromSegment(segment: string): NftType | undefined {
+  return NFT_TYPE_BY_LOWER.get(segment.trim().toLowerCase());
+}
+
+export function stripMarkdownTwinSuffix(rawPathname: string): {
+  pathname: string;
+  wantsMarkdownTwin: boolean;
+} {
+  const clean = normalizePathname(rawPathname);
+  if (clean === '/index.md') {
+    return { pathname: '/', wantsMarkdownTwin: true };
+  }
+  if (clean.endsWith('.md') && clean.length > 3) {
+    const stripped = clean.slice(0, -3) || '/';
+    return { pathname: stripped, wantsMarkdownTwin: true };
+  }
+  return { pathname: clean, wantsMarkdownTwin: false };
+}
 
 function normalizePathname(rawPathname: string): string {
   const withoutQuery = rawPathname.split('?')[0]?.split('#')[0] || '/';
@@ -58,10 +77,11 @@ export function parseAppRoute(
     if (legacyPage === 'mint-market' || legacyPage === 'market') {
       const cat = searchParams.get('category')?.trim().toLowerCase();
       const creator = searchParams.get('creator')?.trim().toLowerCase();
+      const matchedCategory = cat ? NFT_TYPE_BY_LOWER.get(cat) : undefined;
       return {
         kind: 'market',
-        pathname: '/market',
-        category: cat ? NFT_TYPE_BY_LOWER.get(cat) : undefined,
+        pathname: matchedCategory ? `/market/${matchedCategory.toLowerCase()}` : '/market',
+        category: matchedCategory,
         creatorSlug: creator || undefined,
       };
     }
@@ -104,11 +124,21 @@ export function parseAppRoute(
   }
 
   if (pathname.startsWith('/market/')) {
-    const slug = safeDecodeSegment(pathname.slice('/market/'.length));
-    if (!slug || slug.includes('/')) {
+    const seg = safeDecodeSegment(pathname.slice('/market/'.length));
+    if (!seg || seg.includes('/')) {
       return { kind: 'not-found', pathname };
     }
-    return { kind: 'listing', pathname: `/market/${slug}`, slug };
+    const categoryMatch = NFT_TYPE_BY_LOWER.get(seg.toLowerCase());
+    if (categoryMatch) {
+      const rawCreator = searchParams.get('creator')?.trim().toLowerCase();
+      return {
+        kind: 'market',
+        pathname: `/market/${categoryMatch.toLowerCase()}`,
+        category: categoryMatch,
+        ...(rawCreator ? { creatorSlug: rawCreator } : {}),
+      };
+    }
+    return { kind: 'listing', pathname: `/market/${seg}`, slug: seg };
   }
 
   if (pathname === '/mint') {
@@ -209,13 +239,21 @@ export function getMarketListingPath(edition: {
   return `/market/${encodeURIComponent(getListingSlug(edition))}`;
 }
 
+export function getMarketCategoryPath(category: NftType): string {
+  return `/market/${encodeURIComponent(category.toLowerCase())}`;
+}
+
 export function getMarketFilterPath(params?: {
   category?: NftType;
   creatorSlug?: string;
 }): string {
-  const qs = new URLSearchParams();
-  if (params?.category) qs.set('category', params.category.toLowerCase());
-  if (params?.creatorSlug) qs.set('creator', params.creatorSlug.toLowerCase());
-  const query = qs.toString();
-  return query ? `/market?${query}` : '/market';
+  const basePath = params?.category
+    ? getMarketCategoryPath(params.category)
+    : '/market';
+  if (params?.creatorSlug) {
+    const qs = new URLSearchParams();
+    qs.set('creator', params.creatorSlug.toLowerCase());
+    return `${basePath}?${qs.toString()}`;
+  }
+  return basePath;
 }

@@ -1,22 +1,36 @@
 import type { Env } from './api/health';
 import {
+  buildA2aAgentCard,
+  buildAgentsJson,
+  buildMcpServerCard,
+  buildOpenApiSpec,
+} from '../src/lib/aiDiscovery';
+import {
   fetchEdgeCreatorPortfolio,
   fetchEdgeListingBySlug,
   fetchEdgeListings,
   fetchEdgePublicCreators,
 } from '../src/lib/firestoreRestEdge';
 import { resolveIndexNowKey } from '../src/lib/indexNow';
-import { parseAppRoute } from '../src/lib/routes';
+import { parseAppRoute, stripMarkdownTwinSuffix } from '../src/lib/routes';
 import {
+  CONTENT_SIGNAL_HEADER,
+  buildCategoriesSitemapXml,
   buildCreatorsSitemapXml,
+  buildDiscoveryLinkHeader,
   buildDocsSitemapXml,
+  buildFeedXml,
+  buildImageSitemapXml,
   buildListingsSitemapXml,
   buildLlmsFullTxt,
   buildLlmsTxt,
   buildPagesSitemapXml,
   buildRobotsTxt,
+  buildRouteMarkdown,
   buildSecurityTxt,
   buildSitemapIndexXml,
+  escapeHtml,
+  estimateMarkdownTokens,
   normalizeOrigin,
   resolveRouteSeoAndHtml,
 } from '../src/lib/seoEngine';
@@ -29,10 +43,14 @@ interface PagesEnv extends Env {
 const STATIC_EXT_REGEX =
   /\.(?:js|mjs|cjs|css|map|png|jpg|jpeg|webp|gif|svg|ico|woff|woff2|ttf|otf|wasm|json)$/i;
 
+const BOT_OR_AI_UA_REGEX =
+  /bot|crawler|spider|crawling|googlebot|google-inspectiontool|googlebot-image|google-extended|bingbot|oai-searchbot|gptbot|chatgpt-user|claudebot|claude-web|perplexitybot|perplexity-user|applebot|applebot-extended|meta-externalagent|amazonbot|bytespider|cohere-ai|duckassistbot|mistralai-user|youbot|yandex|duckduckbot|slurp|baiduspider|twitterbot|facebookexternalhit|linkedinbot|embedly|quora link preview|pinterest|slackbot|vkshare|w3c_validator|whatsapp|discordbot|telegrambot|ia_archiver/i;
+
 function textResponse(
   body: string,
   contentType: string,
-  cacheControl: string = 'public, max-age=300, s-maxage=900, stale-while-revalidate=1800'
+  cacheControl: string = 'public, max-age=300, s-maxage=900, stale-while-revalidate=1800',
+  extraHeaders?: Record<string, string>
 ): Response {
   return new Response(body, {
     status: 200,
@@ -40,6 +58,7 @@ function textResponse(
       'Content-Type': contentType,
       'Cache-Control': cacheControl,
       'X-Content-Type-Options': 'nosniff',
+      ...(extraHeaders ?? {}),
     },
   });
 }
@@ -49,6 +68,16 @@ function escapeJsonForHtmlScript(value: unknown): string {
     .replace(/</g, '\\u003c')
     .replace(/>/g, '\\u003e')
     .replace(/&/g, '\\u0026');
+}
+
+function acceptsMarkdown(acceptHeader: string): boolean {
+  const lower = acceptHeader.toLowerCase();
+  if (!lower.includes('text/markdown')) return false;
+  // Prefer HTML when a browser explicitly asks for text/html alongside wildcard or equal quality
+  if (!lower.includes('text/html')) return true;
+  const mdIdx = lower.indexOf('text/markdown');
+  const htmlIdx = lower.indexOf('text/html');
+  return mdIdx < htmlIdx;
 }
 
 export const onRequest: PagesFunction<PagesEnv> = async ({
@@ -61,17 +90,24 @@ export const onRequest: PagesFunction<PagesEnv> = async ({
   }
 
   const url = new URL(request.url);
+  if (url.hostname.toLowerCase() === 'www.mintmarket.org') {
+    url.hostname = 'mintmarket.org';
+    url.protocol = 'https:';
+    return Response.redirect(url.toString(), 301);
+  }
+
   const pathname = url.pathname;
   const origin = normalizeOrigin(env.SITE_ORIGIN || url.origin);
   const projectId = env.FIREBASE_PROJECT_ID || 'mintmarket1';
   const indexNowKey = resolveIndexNowKey(env.INDEXNOW_KEY);
 
-  // ── 1. Discovery, Crawler & Sitemap Endpoints ──────────────────────────
+  // ── 1. Discovery, Crawler, Feed, AI & Sitemap Endpoints ────────────────
   if (pathname === '/robots.txt') {
     return textResponse(
       buildRobotsTxt(origin),
       'text/plain; charset=utf-8',
-      'public, max-age=3600, s-maxage=86400'
+      'public, max-age=3600, s-maxage=86400',
+      { 'Content-Signal': CONTENT_SIGNAL_HEADER }
     );
   }
 
@@ -95,7 +131,8 @@ export const onRequest: PagesFunction<PagesEnv> = async ({
     return textResponse(
       buildLlmsTxt(origin),
       'text/plain; charset=utf-8',
-      'public, max-age=600, s-maxage=3600, stale-while-revalidate=7200'
+      'public, max-age=600, s-maxage=3600, stale-while-revalidate=7200',
+      { 'Content-Signal': CONTENT_SIGNAL_HEADER }
     );
   }
 
@@ -103,13 +140,61 @@ export const onRequest: PagesFunction<PagesEnv> = async ({
     return textResponse(
       buildLlmsFullTxt(origin),
       'text/plain; charset=utf-8',
-      'public, max-age=600, s-maxage=3600, stale-while-revalidate=7200'
+      'public, max-age=600, s-maxage=3600, stale-while-revalidate=7200',
+      { 'Content-Signal': CONTENT_SIGNAL_HEADER }
+    );
+  }
+
+  if (pathname === '/.well-known/mcp.json') {
+    return textResponse(
+      JSON.stringify(buildMcpServerCard(origin), null, 2),
+      'application/json; charset=utf-8',
+      'public, max-age=600, s-maxage=3600',
+      { 'Access-Control-Allow-Origin': '*' }
+    );
+  }
+
+  if (pathname === '/.well-known/agent-card.json') {
+    return textResponse(
+      JSON.stringify(buildA2aAgentCard(origin), null, 2),
+      'application/json; charset=utf-8',
+      'public, max-age=600, s-maxage=3600',
+      { 'Access-Control-Allow-Origin': '*' }
+    );
+  }
+
+  if (pathname === '/agents.json') {
+    return textResponse(
+      JSON.stringify(buildAgentsJson(origin), null, 2),
+      'application/json; charset=utf-8',
+      'public, max-age=600, s-maxage=3600',
+      { 'Access-Control-Allow-Origin': '*' }
+    );
+  }
+
+  if (pathname === '/openapi.json') {
+    return textResponse(
+      JSON.stringify(buildOpenApiSpec(origin), null, 2),
+      'application/json; charset=utf-8',
+      'public, max-age=600, s-maxage=3600',
+      { 'Access-Control-Allow-Origin': '*' }
     );
   }
 
   if (pathname === '/sitemap.xml') {
+    const [listings, creators] = await Promise.all([
+      fetchEdgeListings(projectId, 200, env),
+      fetchEdgePublicCreators(projectId, 200, env),
+    ]);
+    const hasListings = listings.some((i) => i.status !== 'cancelled');
+    const hasCreators = creators.some((c) => Boolean(c.slug?.trim()));
+    const hasImages = listings.some((i) => {
+      if (i.status === 'cancelled') return false;
+      const raw = (i.permanentImageUri || i.imageUrl || '').trim();
+      return raw.length > 0 && !raw.startsWith('data:') && !raw.startsWith('blob:');
+    });
     return textResponse(
-      buildSitemapIndexXml(origin),
+      buildSitemapIndexXml(origin, { hasListings, hasCreators, hasImages }),
       'application/xml; charset=utf-8'
     );
   }
@@ -117,6 +202,13 @@ export const onRequest: PagesFunction<PagesEnv> = async ({
   if (pathname === '/sitemap-pages.xml') {
     return textResponse(
       buildPagesSitemapXml(origin),
+      'application/xml; charset=utf-8'
+    );
+  }
+
+  if (pathname === '/sitemap-categories.xml') {
+    return textResponse(
+      buildCategoriesSitemapXml(origin),
       'application/xml; charset=utf-8'
     );
   }
@@ -129,7 +221,7 @@ export const onRequest: PagesFunction<PagesEnv> = async ({
   }
 
   if (pathname === '/sitemap-listings.xml') {
-    const listings = await fetchEdgeListings(projectId, 200);
+    const listings = await fetchEdgeListings(projectId, 200, env);
     return textResponse(
       buildListingsSitemapXml(origin, listings),
       'application/xml; charset=utf-8',
@@ -138,10 +230,31 @@ export const onRequest: PagesFunction<PagesEnv> = async ({
   }
 
   if (pathname === '/sitemap-creators.xml') {
-    const creators = await fetchEdgePublicCreators(projectId, 200);
+    const creators = await fetchEdgePublicCreators(projectId, 200, env);
     return textResponse(
       buildCreatorsSitemapXml(origin, creators),
       'application/xml; charset=utf-8',
+      'public, max-age=120, s-maxage=300, stale-while-revalidate=900'
+    );
+  }
+
+  if (pathname === '/sitemap-images.xml') {
+    const listings = await fetchEdgeListings(projectId, 200, env);
+    return textResponse(
+      buildImageSitemapXml(origin, listings),
+      'application/xml; charset=utf-8',
+      'public, max-age=120, s-maxage=300, stale-while-revalidate=900'
+    );
+  }
+
+  if (pathname === '/feed.xml') {
+    const [listings, creators] = await Promise.all([
+      fetchEdgeListings(projectId, 40, env),
+      fetchEdgePublicCreators(projectId, 20, env),
+    ]);
+    return textResponse(
+      buildFeedXml(origin, listings, creators),
+      'application/rss+xml; charset=utf-8',
       'public, max-age=120, s-maxage=300, stale-while-revalidate=900'
     );
   }
@@ -156,8 +269,10 @@ export const onRequest: PagesFunction<PagesEnv> = async ({
     return next();
   }
 
-  // Only perform HTML SSR on document navigations (or unknown paths without extension)
-  const route = parseAppRoute(pathname, url.search);
+  const strippedMd = stripMarkdownTwinSuffix(pathname);
+  const route = parseAppRoute(strippedMd.pathname, url.search);
+  const wantsMarkdown =
+    strippedMd.wantsMarkdownTwin || acceptsMarkdown(request.headers.get('Accept') || '');
 
   let editions: MarketplaceEdition[] = [];
   let listing: MarketplaceEdition | null = null;
@@ -166,14 +281,43 @@ export const onRequest: PagesFunction<PagesEnv> = async ({
   let creatorSelfMints: MarketplaceEdition[] = [];
 
   if (route.kind === 'market') {
-    editions = await fetchEdgeListings(projectId, 100);
+    editions = await fetchEdgeListings(projectId, 100, env);
   } else if (route.kind === 'listing') {
-    listing = await fetchEdgeListingBySlug(projectId, route.slug);
+    listing = await fetchEdgeListingBySlug(projectId, route.slug, env);
   } else if (route.kind === 'creator') {
-    const portfolio = await fetchEdgeCreatorPortfolio(projectId, route.slug);
+    const portfolio = await fetchEdgeCreatorPortfolio(projectId, route.slug, env);
     creatorProfile = portfolio.profile;
     creatorWorks = portfolio.listings;
     creatorSelfMints = portfolio.selfMints;
+  }
+
+  if (wantsMarkdown) {
+    const mdResult = buildRouteMarkdown({
+      route,
+      pathname: strippedMd.pathname,
+      search: url.search,
+      origin,
+      editions,
+      listing,
+      creatorProfile,
+      creatorWorks,
+      creatorSelfMints,
+    });
+    return new Response(mdResult.markdown, {
+      status: mdResult.statusCode,
+      headers: {
+        'Content-Type': 'text/markdown; charset=utf-8',
+        'Cache-Control':
+          mdResult.statusCode === 200 && route.kind !== 'portfolio'
+            ? 'public, max-age=120, s-maxage=600, stale-while-revalidate=1200'
+            : 'no-store',
+        Vary: 'Accept',
+        'Content-Signal': CONTENT_SIGNAL_HEADER,
+        'x-markdown-tokens': String(estimateMarkdownTokens(mdResult.markdown)),
+        Link: buildDiscoveryLinkHeader(origin, strippedMd.pathname),
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
   }
 
   const seo = resolveRouteSeoAndHtml({
@@ -206,10 +350,7 @@ export const onRequest: PagesFunction<PagesEnv> = async ({
   }
 
   const userAgent = request.headers.get('User-Agent') || '';
-  const isBot =
-    /bot|crawler|spider|crawling|googlebot|bingbot|yandex|duckduckbot|slurp|baiduspider|twitterbot|facebookexternalhit|linkedinbot|embedly|quora link preview|pinterest|slackbot|vkshare|w3c_validator|whatsapp|discordbot|applebot|telegrambot|ia_archiver/i.test(
-      userAgent
-    );
+  const isBot = BOT_OR_AI_UA_REGEX.test(userAgent);
 
   const rewritten = new HTMLRewriter()
     .on('title', {
@@ -267,12 +408,18 @@ export const onRequest: PagesFunction<PagesEnv> = async ({
         el.setAttribute('content', seo.description);
       },
     })
+    .on('link[rel="alternate"][type="text/markdown"]', {
+      element(el) {
+        el.setAttribute('href', seo.markdownUrl);
+      },
+    })
     .on('head', {
       element(el) {
         el.append(
-          `<script id="mm-jsonld" type="application/ld+json">${escapeJsonForHtmlScript(
-            seo.jsonLd
-          )}</script>`,
+          `<meta property="og:image:alt" content="${escapeHtml(seo.ogImageAlt)}" />` +
+            `<script id="mm-jsonld" type="application/ld+json">${escapeJsonForHtmlScript(
+              seo.jsonLd
+            )}</script>`,
           { html: true }
         );
       },
@@ -298,6 +445,10 @@ export const onRequest: PagesFunction<PagesEnv> = async ({
   headers.set('Content-Type', 'text/html; charset=utf-8');
   headers.set('X-Content-Type-Options', 'nosniff');
   headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  headers.set('Vary', 'Accept');
+  headers.set('Content-Signal', CONTENT_SIGNAL_HEADER);
+  headers.set('X-Robots-Tag', seo.robotsContent);
+  headers.set('Link', buildDiscoveryLinkHeader(origin, strippedMd.pathname));
   headers.set(
     'Cache-Control',
     seo.statusCode === 200 && route.kind !== 'portfolio'

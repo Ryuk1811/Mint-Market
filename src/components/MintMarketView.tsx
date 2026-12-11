@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Item, Picker, SearchField, Slider } from '@adobe/react-spectrum';
 import { useWallet } from '@solana/wallet-adapter-react';
 import {
@@ -12,7 +12,11 @@ import {
   X,
 } from 'lucide-react';
 import { NFT_TYPES, getNftTypeMeta } from '../lib/nftTypes';
-import { getCreatorPath, getMarketListingPath } from '../lib/routes';
+import {
+  getCreatorPath,
+  getMarketCategoryPath,
+  getMarketListingPath,
+} from '../lib/routes';
 import { MIN_LISTING_PRICE_SOL } from '../lib/solanaConfig';
 import { loadPersistedAppState, savePersistedAppState } from '../lib/statePersistence';
 import type {
@@ -136,11 +140,19 @@ export function MintMarketView({
     filtersExpanded,
   ]);
 
+  const prevInitialCategoryRef = useRef<NftType | null>(initialCategory);
+
   useEffect(() => {
-    if (!initialCategory) return;
-    setSelectedTypes([initialCategory]);
-    setFiltersExpanded(true);
-    onConsumeInitialCategory?.();
+    const prev = prevInitialCategoryRef.current;
+    prevInitialCategoryRef.current = initialCategory;
+
+    if (initialCategory) {
+      setSelectedTypes([initialCategory]);
+      setFiltersExpanded(true);
+      onConsumeInitialCategory?.();
+    } else if (prev !== null) {
+      setSelectedTypes([]);
+    }
   }, [initialCategory, onConsumeInitialCategory]);
 
   useEffect(() => {
@@ -231,8 +243,65 @@ export function MintMarketView({
     onNavigateUrl(url);
   };
 
+  const activeMediumMeta = initialCategory ? getNftTypeMeta(initialCategory) : null;
+
   return (
     <div className="mm-page-shell pt-2 pb-[clamp(2.5rem,6vw,4rem)] space-y-6">
+      {activeMediumMeta && (
+        <section className="mm-glass-card rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 font-heading text-xs text-[#4B4039]">
+              <a
+                href="/market"
+                onClick={(e) => handleLinkClick(e, '/market')}
+                className="hover:text-[#D81B80] hover:underline"
+              >
+                Mint Market
+              </a>
+              <span aria-hidden="true">/</span>
+              <span className="font-semibold text-[#1F1916]">{activeMediumMeta.label}</span>
+            </div>
+            <h1 className="font-heading text-lg sm:text-xl font-bold text-[#1F1916] flex items-center gap-2">
+              <span
+                aria-hidden="true"
+                className="w-3 h-3 rounded-[3px] shrink-0"
+                style={{
+                  backgroundColor: activeMediumMeta.indicatorHex,
+                  border: activeMediumMeta.borderHex
+                    ? `1px solid ${activeMediumMeta.borderHex}`
+                    : undefined,
+                }}
+              />
+              <span>{activeMediumMeta.label} 1-of-1 Artworks</span>
+            </h1>
+            <p className="font-body text-xs text-[#4B4039]">
+              {activeMediumMeta.tagline} &middot; 0% resale royalty &middot; All-inclusive Buy Now SOL pricing.
+            </p>
+          </div>
+          <nav aria-label="Artwork Medium Hubs" className="flex flex-wrap items-center gap-2 text-xs font-heading">
+            <a
+              href="/market"
+              onClick={(e) => handleLinkClick(e, '/market')}
+              className="px-3 py-1.5 rounded-lg bg-[#E8D8C3]/65 text-[#1F1916] hover:bg-[#98E2C6]/45"
+            >
+              All Mediums
+            </a>
+            {NFT_TYPES.filter((t) => t.id !== activeMediumMeta.id)
+              .slice(0, 4)
+              .map((t) => (
+                <a
+                  key={t.id}
+                  href={getMarketCategoryPath(t.id)}
+                  onClick={(e) => handleLinkClick(e, getMarketCategoryPath(t.id))}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#E8D8C3]/45 text-[#4B4039] hover:text-[#1F1916] hover:bg-[#98E2C6]/35"
+                >
+                  {t.label}
+                </a>
+              ))}
+          </nav>
+        </section>
+      )}
+
       {/* Search, Sort & Filter Dock */}
       <div className="mm-glass-card rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3">

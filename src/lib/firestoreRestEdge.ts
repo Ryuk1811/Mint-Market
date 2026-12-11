@@ -1,6 +1,12 @@
 /**
- * Edge- and Node-compatible Firestore REST API reader for dynamic SSR and live XML sitemaps.
- * Uses pure `fetch` with short timeouts so Cloudflare Pages Functions stay well under CPU/latency budgets.
+ * Edge- and Node-compatible resilient public catalog reader for dynamic SSR,
+ * live XML sitemaps, Image Sitemap, RSS Feed, and Markdown twin endpoints.
+ *
+ * Uses a multi-tier read fallback so server/edge SEO endpoints stay populated
+ * even if Firestore public REST endpoints reject unauthenticated queries:
+ *   1. Cloudflare D1 `MINT_MARKET_DB` (if bound)
+ *   2. Cloudflare R2 compressed snapshot `seo-cache/catalog.json` (if bound)
+ *   3. Google Firestore REST API (with short timeout)
  */
 
 import type {
@@ -9,6 +15,8 @@ import type {
   NftType,
 } from '../types/marketplace';
 import { NFT_TYPE_VALUES } from './lazyMintVoucher';
+import { getR2Object, putCompressedR2Object, type R2RuntimeEnv } from './r2Storage';
+import { compressPayloadForStorage, gzipDecompressBytes } from './compression';
 import {
   extractListingIdPrefixFromSlug,
   getListingSlug,
@@ -18,6 +26,18 @@ import {
 const DEFAULT_FIREBASE_PROJECT_ID = 'mintmarket1';
 const EDGE_FETCH_TIMEOUT_MS = 3500;
 const VALID_NFT_TYPES = new Set<string>(NFT_TYPE_VALUES);
+const R2_CATALOG_CACHE_KEY = 'seo-cache/catalog.json';
+const R2_CREATORS_CACHE_KEY = 'seo-cache/creators.json';
+
+export interface EdgeCatalogEnv extends R2RuntimeEnv {
+  FIREBASE_PROJECT_ID?: string;
+  FIREBASE_WEB_API_KEY?: string;
+  MINT_MARKET_DB?: {
+    prepare: (sql: string) => {
+      all: <T = unknown>() => Promise<{ results?: T[] }>;
+    };
+  };
+}
 
 type FirestoreValue =
   | { stringValue: string }
@@ -120,7 +140,7 @@ function docToMarketplaceEdition(doc: FirestoreDocument): MarketplaceEdition | n
     asString(raw.createdAtIso, doc.createTime ?? new Date().toISOString())
   );
 
-  const edition: MarketplaceEdition = {
+  return {
     id,
     slug,
     code: asString(raw.code, `MM-${id.slice(0, 6).toUpperCase()}`),
@@ -160,7 +180,6 @@ function docToMarketplaceEdition(doc: FirestoreDocument): MarketplaceEdition | n
         ? raw.selfMintOverheadLamports
         : undefined,
   };
-  return edition;
 }
 
 function docToCreatorProfile(doc: FirestoreDocument): CreatorProfile | null {
@@ -213,11 +232,13 @@ function getFirestoreBaseUrl(projectId?: string): string {
 
 async function runCollectionQuery(
   projectId: string | undefined,
-  structuredQuery: Record<string, unknown>
+  structuredQuery: Record<string, unknown>,
+  apiKey?: string
 ): Promise<FirestoreDocument[]> {
   const baseUrl = getFirestoreBaseUrl(projectId);
+  const keySuffix = apiKey?.trim() ? `?key=${encodeURIComponent(apiKey.trim())}` : '';
   const rows = await fetchJsonWithTimeout<Array<{ document?: FirestoreDocument }>>(
-    `${baseUrl}:runQuery`,
+    `${baseUrl}:runQuery${keySuffix}`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -230,15 +251,136 @@ async function runCollectionQuery(
     .filter((doc): doc is FirestoreDocument => Boolean(doc && doc.fields));
 }
 
+async function readR2JsonCache<T>(env: EdgeCatalogEnv, key: string): Promise<T | null> {
+  try {
+    const obj = await getR2Object(env, key);
+    if (!obj) return null;
+    const rawBytes =
+      obj.contentEncoding === 'gzip' ? await gzipDecompressBytes(obj.bytes) : obj.bytes;
+    return JSON.parse(new TextDecoder().decode(rawBytes)) as T;
+  } catch {
+    return null;
+  }
+}
+
+export async function upsertEdgeListingSnapshotToR2(
+  env: EdgeCatalogEnv,
+  listing: MarketplaceEdition
+): Promise<void> {
+  try {
+    const current = (await readR2JsonCache<MarketplaceEdition[]>(env, R2_CATALOG_CACHE_KEY)) ?? [];
+    const next = current.filter((item) => item.id !== listing.id);
+    if (listing.status !== 'cancelled') {
+      next.unshift(listing);
+    }
+    const trimmed = next.slice(0, 250);
+    const compressed = await compressPayloadForStorage(
+      new TextEncoder().encode(JSON.stringify(trimmed)),
+      'application/json'
+    );
+    await putCompressedR2Object({
+      env,
+      key: R2_CATALOG_CACHE_KEY,
+      bytes: compressed.payload,
+      contentType: 'application/json',
+      codec: compressed.codec,
+      customMetadata: {
+        kind: 'seo-catalog-cache',
+        count: String(trimmed.length),
+      },
+    });
+  } catch {
+    // Non-fatal SEO cache update
+  }
+}
+
 export async function fetchEdgeListings(
-  projectId?: string,
-  limit: number = 120
+  projectIdOrEnv?: string | EdgeCatalogEnv,
+  limit: number = 120,
+  optionalEnv?: EdgeCatalogEnv
 ): Promise<MarketplaceEdition[]> {
-  const docs = await runCollectionQuery(projectId, {
-    from: [{ collectionId: 'lazy_listings' }],
-    orderBy: [{ field: { fieldPath: 'createdAtIso' }, direction: 'DESCENDING' }],
-    limit,
-  });
+  const env: EdgeCatalogEnv | undefined =
+    typeof projectIdOrEnv === 'object' && projectIdOrEnv !== null
+      ? projectIdOrEnv
+      : optionalEnv;
+  const projectId =
+    typeof projectIdOrEnv === 'string' ? projectIdOrEnv : env?.FIREBASE_PROJECT_ID;
+
+  // Tier 1: D1 lazy_listings (when bound)
+  if (env?.MINT_MARKET_DB) {
+    try {
+      const rows = await env.MINT_MARKET_DB.prepare(
+        `SELECT listing_id, creator_pubkey, creator_uid, collection_address, title, nft_type,
+                sidenote, price_sol, metadata_json, status, mint_tx_signature,
+                minted_asset_address, permanent_image_uri, permanent_metadata_uri,
+                created_at, minted_at
+         FROM lazy_listings
+         WHERE status != 'cancelled'
+         ORDER BY created_at DESC
+         LIMIT 200`
+      ).all<Record<string, unknown>>();
+      const mapped = (rows.results ?? [])
+        .map((row): MarketplaceEdition | null => {
+          const id = asString(row.listing_id);
+          const title = asString(row.title).trim();
+          const priceSol = Number(row.price_sol ?? 0);
+          if (!id || !title || priceSol <= 0) return null;
+          const publishedAtIso = asString(row.created_at, new Date().toISOString());
+          return {
+            id,
+            slug: getListingSlug({ id, title }),
+            code: `MM-${id.slice(0, 6).toUpperCase()}`,
+            title,
+            craftedBy: asString(row.crafted_by, 'Independent Artist'),
+            creatorUid: asOptString(row.creator_uid),
+            nftType: asNftType(row.nft_type),
+            sidenote: asString(row.sidenote),
+            priceSol,
+            imageUrl: asOptString(row.permanent_image_uri) || '',
+            permanentImageUri: asOptString(row.permanent_image_uri),
+            permanentMetadataUri: asOptString(row.permanent_metadata_uri),
+            aspect: '1:1',
+            curatorScore: 80,
+            publishedAtIso,
+            publishedAtLabel: publishedAtIso.slice(0, 10),
+            protocol: 'solana',
+            beneficiaryAddress: asString(row.creator_pubkey),
+            listingMode: 'lazy-voucher',
+            status: row.status === 'minted' ? 'minted' : 'listed',
+            royaltyBps: 0,
+            supplyCap: 1,
+            mintedAssetAddress: asOptString(row.minted_asset_address),
+            mintTxSignature: asOptString(row.mint_tx_signature),
+          };
+        })
+        .filter((x): x is MarketplaceEdition => x !== null)
+        .slice(0, limit);
+      if (mapped.length > 0) return mapped;
+    } catch {
+      // Fall through to R2 / Firestore
+    }
+  }
+
+  // Tier 2: Compressed R2 SEO catalog cache (when bound)
+  if (env && (env.MINT_MARKET_R2 || env.R2_S3_ENDPOINT)) {
+    const cached = await readR2JsonCache<MarketplaceEdition[]>(env, R2_CATALOG_CACHE_KEY);
+    if (Array.isArray(cached) && cached.length > 0) {
+      return cached
+        .filter((item) => item && item.status !== 'cancelled')
+        .slice(0, limit);
+    }
+  }
+
+  // Tier 3: Firestore REST API
+  const docs = await runCollectionQuery(
+    projectId,
+    {
+      from: [{ collectionId: 'lazy_listings' }],
+      orderBy: [{ field: { fieldPath: 'createdAtIso' }, direction: 'DESCENDING' }],
+      limit,
+    },
+    env?.FIREBASE_WEB_API_KEY
+  );
 
   return docs
     .map(docToMarketplaceEdition)
@@ -249,49 +391,69 @@ export async function fetchEdgeListings(
 }
 
 export async function fetchEdgeListingBySlug(
-  projectId: string | undefined,
-  rawSlug: string
+  projectIdOrEnv: string | EdgeCatalogEnv | undefined,
+  rawSlug: string,
+  optionalEnv?: EdgeCatalogEnv
 ): Promise<MarketplaceEdition | null> {
+  const env: EdgeCatalogEnv | undefined =
+    typeof projectIdOrEnv === 'object' && projectIdOrEnv !== null
+      ? projectIdOrEnv
+      : optionalEnv;
+  const projectId =
+    typeof projectIdOrEnv === 'string' ? projectIdOrEnv : env?.FIREBASE_PROJECT_ID;
   const targetSlug = rawSlug.trim().toLowerCase();
   if (!targetSlug) return null;
-  const baseUrl = getFirestoreBaseUrl(projectId);
 
-  // 1. Direct lookup when URL segment is full listing UUID
+  // Check D1 / R2 fallback first for fast O(1) lookup without Firestore roundtrip failures
+  const cachedListings = await fetchEdgeListings(projectId, 200, env);
+  const cachedMatch = cachedListings.find(
+    (item) =>
+      matchesListingSlug(item, targetSlug) ||
+      item.id.toLowerCase() === targetSlug
+  );
+  if (cachedMatch) return cachedMatch;
+
+  const baseUrl = getFirestoreBaseUrl(projectId);
+  const keySuffix = env?.FIREBASE_WEB_API_KEY?.trim()
+    ? `?key=${encodeURIComponent(env.FIREBASE_WEB_API_KEY.trim())}`
+    : '';
+
   if (
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
       targetSlug
     )
   ) {
     const direct = await fetchJsonWithTimeout<FirestoreDocument>(
-      `${baseUrl}/lazy_listings/${encodeURIComponent(targetSlug)}`
+      `${baseUrl}/lazy_listings/${encodeURIComponent(targetSlug)}${keySuffix}`
     );
     const parsed = direct ? docToMarketplaceEdition(direct) : null;
     if (parsed && parsed.status !== 'cancelled') return parsed;
   }
 
-  // 2. Indexed query on exact stored `slug` field
-  const bySlugDocs = await runCollectionQuery(projectId, {
-    from: [{ collectionId: 'lazy_listings' }],
-    where: {
-      fieldFilter: {
-        field: { fieldPath: 'slug' },
-        op: 'EQUAL',
-        value: { stringValue: targetSlug },
+  const bySlugDocs = await runCollectionQuery(
+    projectId,
+    {
+      from: [{ collectionId: 'lazy_listings' }],
+      where: {
+        fieldFilter: {
+          field: { fieldPath: 'slug' },
+          op: 'EQUAL',
+          value: { stringValue: targetSlug },
+        },
       },
+      limit: 2,
     },
-    limit: 2,
-  });
+    env?.FIREBASE_WEB_API_KEY
+  );
 
   for (const doc of bySlugDocs) {
     const parsed = docToMarketplaceEdition(doc);
     if (parsed && parsed.status !== 'cancelled') return parsed;
   }
 
-  // 3. Fallback scan by ID prefix / derived slug matching
   const prefix = extractListingIdPrefixFromSlug(targetSlug);
-  const listings = await fetchEdgeListings(projectId, 160);
   return (
-    listings.find(
+    cachedListings.find(
       (item) =>
         matchesListingSlug(item, targetSlug) ||
         (prefix ? item.id.toLowerCase().startsWith(prefix) : false)
@@ -300,20 +462,39 @@ export async function fetchEdgeListingBySlug(
 }
 
 export async function fetchEdgePublicCreators(
-  projectId?: string,
-  limit: number = 120
+  projectIdOrEnv?: string | EdgeCatalogEnv,
+  limit: number = 120,
+  optionalEnv?: EdgeCatalogEnv
 ): Promise<CreatorProfile[]> {
-  const docs = await runCollectionQuery(projectId, {
-    from: [{ collectionId: 'creator_profiles' }],
-    where: {
-      fieldFilter: {
-        field: { fieldPath: 'isPublic' },
-        op: 'EQUAL',
-        value: { booleanValue: true },
+  const env: EdgeCatalogEnv | undefined =
+    typeof projectIdOrEnv === 'object' && projectIdOrEnv !== null
+      ? projectIdOrEnv
+      : optionalEnv;
+  const projectId =
+    typeof projectIdOrEnv === 'string' ? projectIdOrEnv : env?.FIREBASE_PROJECT_ID;
+
+  if (env && (env.MINT_MARKET_R2 || env.R2_S3_ENDPOINT)) {
+    const cached = await readR2JsonCache<CreatorProfile[]>(env, R2_CREATORS_CACHE_KEY);
+    if (Array.isArray(cached) && cached.length > 0) {
+      return cached.filter((p) => Boolean(p && p.slug)).slice(0, limit);
+    }
+  }
+
+  const docs = await runCollectionQuery(
+    projectId,
+    {
+      from: [{ collectionId: 'creator_profiles' }],
+      where: {
+        fieldFilter: {
+          field: { fieldPath: 'isPublic' },
+          op: 'EQUAL',
+          value: { booleanValue: true },
+        },
       },
+      limit,
     },
-    limit,
-  });
+    env?.FIREBASE_WEB_API_KEY
+  );
 
   return docs
     .map(docToCreatorProfile)
@@ -321,41 +502,60 @@ export async function fetchEdgePublicCreators(
 }
 
 export async function fetchEdgeCreatorBySlug(
-  projectId: string | undefined,
-  rawSlug: string
+  projectIdOrEnv: string | EdgeCatalogEnv | undefined,
+  rawSlug: string,
+  optionalEnv?: EdgeCatalogEnv
 ): Promise<CreatorProfile | null> {
+  const env: EdgeCatalogEnv | undefined =
+    typeof projectIdOrEnv === 'object' && projectIdOrEnv !== null
+      ? projectIdOrEnv
+      : optionalEnv;
+  const projectId =
+    typeof projectIdOrEnv === 'string' ? projectIdOrEnv : env?.FIREBASE_PROJECT_ID;
   const normalized = rawSlug.trim().toLowerCase();
   if (!normalized) return null;
-  const baseUrl = getFirestoreBaseUrl(projectId);
 
-  // Check creator_slugs lookup doc first for O(1) resolution
+  if (env && (env.MINT_MARKET_R2 || env.R2_S3_ENDPOINT)) {
+    const cached = await readR2JsonCache<CreatorProfile[]>(env, R2_CREATORS_CACHE_KEY);
+    const match = cached?.find((c) => c.slug?.toLowerCase() === normalized);
+    if (match && match.isPublic) return match;
+  }
+
+  const baseUrl = getFirestoreBaseUrl(projectId);
+  const keySuffix = env?.FIREBASE_WEB_API_KEY?.trim()
+    ? `?key=${encodeURIComponent(env.FIREBASE_WEB_API_KEY.trim())}`
+    : '';
+
   const claimDoc = await fetchJsonWithTimeout<FirestoreDocument>(
-    `${baseUrl}/creator_slugs/${encodeURIComponent(normalized)}`
+    `${baseUrl}/creator_slugs/${encodeURIComponent(normalized)}${keySuffix}`
   );
   if (claimDoc?.fields) {
     const claim = decodeFirestoreFields(claimDoc.fields);
     const uid = asString(claim.uid);
     if (uid) {
       const profileDoc = await fetchJsonWithTimeout<FirestoreDocument>(
-        `${baseUrl}/creator_profiles/${encodeURIComponent(uid)}`
+        `${baseUrl}/creator_profiles/${encodeURIComponent(uid)}${keySuffix}`
       );
       const profile = profileDoc ? docToCreatorProfile(profileDoc) : null;
       if (profile && profile.isPublic) return profile;
     }
   }
 
-  // Fallback query directly on creator_profiles.slug
-  const docs = await runCollectionQuery(projectId, {
-    from: [{ collectionId: 'creator_profiles' }],
-    where: {
-      fieldFilter: {
-        field: { fieldPath: 'slug' },
-        op: 'EQUAL',
-        value: { stringValue: normalized },
+  const docs = await runCollectionQuery(
+    projectId,
+    {
+      from: [{ collectionId: 'creator_profiles' }],
+      where: {
+        fieldFilter: {
+          field: { fieldPath: 'slug' },
+          op: 'EQUAL',
+          value: { stringValue: normalized },
+        },
       },
+      limit: 2,
     },
-    limit: 2,
-  });
+    env?.FIREBASE_WEB_API_KEY
+  );
 
   for (const doc of docs) {
     const parsed = docToCreatorProfile(doc);
@@ -365,51 +565,76 @@ export async function fetchEdgeCreatorBySlug(
 }
 
 export async function fetchEdgeCreatorPortfolio(
-  projectId: string | undefined,
-  rawSlug: string
+  projectIdOrEnv: string | EdgeCatalogEnv | undefined,
+  rawSlug: string,
+  optionalEnv?: EdgeCatalogEnv
 ): Promise<{
   profile: CreatorProfile | null;
   listings: MarketplaceEdition[];
   selfMints: MarketplaceEdition[];
 }> {
-  const profile = await fetchEdgeCreatorBySlug(projectId, rawSlug);
+  const env: EdgeCatalogEnv | undefined =
+    typeof projectIdOrEnv === 'object' && projectIdOrEnv !== null
+      ? projectIdOrEnv
+      : optionalEnv;
+  const projectId =
+    typeof projectIdOrEnv === 'string' ? projectIdOrEnv : env?.FIREBASE_PROJECT_ID;
+
+  const profile = await fetchEdgeCreatorBySlug(projectId, rawSlug, env);
   if (!profile) {
     return { profile: null, listings: [], selfMints: [] };
   }
 
   const [listingDocs, selfMintDocs] = await Promise.all([
-    runCollectionQuery(projectId, {
-      from: [{ collectionId: 'lazy_listings' }],
-      where: {
-        fieldFilter: {
-          field: { fieldPath: 'creatorUid' },
-          op: 'EQUAL',
-          value: { stringValue: profile.uid },
+    runCollectionQuery(
+      projectId,
+      {
+        from: [{ collectionId: 'lazy_listings' }],
+        where: {
+          fieldFilter: {
+            field: { fieldPath: 'creatorUid' },
+            op: 'EQUAL',
+            value: { stringValue: profile.uid },
+          },
         },
+        orderBy: [{ field: { fieldPath: 'createdAtIso' }, direction: 'DESCENDING' }],
+        limit: 80,
       },
-      orderBy: [{ field: { fieldPath: 'createdAtIso' }, direction: 'DESCENDING' }],
-      limit: 80,
-    }),
-    runCollectionQuery(projectId, {
-      from: [{ collectionId: 'self_mints' }],
-      where: {
-        fieldFilter: {
-          field: { fieldPath: 'creatorUid' },
-          op: 'EQUAL',
-          value: { stringValue: profile.uid },
+      env?.FIREBASE_WEB_API_KEY
+    ),
+    runCollectionQuery(
+      projectId,
+      {
+        from: [{ collectionId: 'self_mints' }],
+        where: {
+          fieldFilter: {
+            field: { fieldPath: 'creatorUid' },
+            op: 'EQUAL',
+            value: { stringValue: profile.uid },
+          },
         },
+        orderBy: [{ field: { fieldPath: 'createdAtIso' }, direction: 'DESCENDING' }],
+        limit: 60,
       },
-      orderBy: [{ field: { fieldPath: 'createdAtIso' }, direction: 'DESCENDING' }],
-      limit: 60,
-    }),
+      env?.FIREBASE_WEB_API_KEY
+    ),
   ]);
 
-  const listings = listingDocs
+  let listings = listingDocs
     .map(docToMarketplaceEdition)
     .filter((item): item is MarketplaceEdition => item !== null && item.status !== 'cancelled');
   const selfMints = selfMintDocs
     .map(docToMarketplaceEdition)
     .filter((item): item is MarketplaceEdition => item !== null && item.status !== 'cancelled');
+
+  if (listings.length === 0) {
+    const cached = await fetchEdgeListings(projectId, 200, env);
+    listings = cached.filter(
+      (item) =>
+        item.creatorUid === profile.uid ||
+        item.creatorSlug?.toLowerCase() === profile.slug.toLowerCase()
+    );
+  }
 
   return { profile, listings, selfMints };
 }

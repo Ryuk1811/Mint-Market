@@ -102,29 +102,43 @@ import {
 } from './src/lib/securityEdge';
 import { verifyFirebaseAppCheckToken } from './src/lib/appCheckServer';
 import {
+  buildA2aAgentCard,
+  buildAgentsJson,
+  buildMcpServerCard,
+  buildOpenApiSpec,
+} from './src/lib/aiDiscovery';
+import {
   fetchEdgeCreatorPortfolio,
   fetchEdgeListingBySlug,
   fetchEdgeListings,
   fetchEdgePublicCreators,
+  upsertEdgeListingSnapshotToR2,
 } from './src/lib/firestoreRestEdge';
 import { resolveIndexNowKey, submitIndexNowBatch } from './src/lib/indexNow';
-import { parseAppRoute } from './src/lib/routes';
+import { parseAppRoute, stripMarkdownTwinSuffix } from './src/lib/routes';
 import {
+  CONTENT_SIGNAL_HEADER,
+  buildCategoriesSitemapXml,
   buildCreatorsSitemapXml,
+  buildDiscoveryLinkHeader,
   buildDocsSitemapXml,
+  buildFeedXml,
+  buildImageSitemapXml,
   buildListingsSitemapXml,
   buildLlmsFullTxt,
   buildLlmsTxt,
   buildPagesSitemapXml,
   buildRobotsTxt,
+  buildRouteMarkdown,
   buildSecurityTxt,
   buildSitemapIndexXml,
   escapeHtml,
+  estimateMarkdownTokens,
   normalizeOrigin,
   resolveRouteSeoAndHtml,
 } from './src/lib/seoEngine';
-import { getListingSlug } from './src/lib/slugs';
-import type { CreatorProfile, MarketplaceEdition } from './src/types/marketplace';
+import { getListingSlug, matchesListingSlug } from './src/lib/slugs';
+import type { CreatorProfile, MarketplaceEdition, NftType } from './src/types/marketplace';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UPLOAD_STORAGE_DIR = path.join(os.tmpdir(), 'mintmarket-uploads');
@@ -195,6 +209,40 @@ const inMemoryMetadata = new Map<string, z.infer<typeof LazyMintMetadataSchema>>
 const inMemoryOriginPointers = new Map<string, OriginPointerRecord>();
 const inMemoryClaimedSha256 = new Set<string>();
 const inMemorySettlingLocks = new Map<string, { buyerPubkey: string; expiresAtMs: number }>();
+
+function storedRecordToEdition(rec: StoredListingRecord): MarketplaceEdition {
+  return {
+    id: rec.voucher.listingId,
+    slug: getListingSlug({ id: rec.voucher.listingId, title: rec.voucher.name }),
+    code: `MM-${rec.voucher.listingId.slice(0, 6).toUpperCase()}`,
+    title: rec.voucher.name,
+    craftedBy: rec.voucher.craftedBy,
+    creatorUid: rec.creatorUid,
+    nftType: rec.voucher.nftType as NftType,
+    sidenote: rec.metadata.description || '',
+    priceSol: rec.voucher.priceLamports / 1_000_000_000,
+    imageUrl: rec.permanentImageUri || rec.metadata.image,
+    permanentImageUri: rec.permanentImageUri,
+    permanentMetadataUri: rec.permanentMetadataUri,
+    aspect: '1:1',
+    publishedAtIso: rec.createdAtIso,
+    publishedAtLabel: rec.createdAtIso.slice(0, 10),
+    protocol: 'solana',
+    beneficiaryAddress: rec.voucher.beneficiary,
+    listingMode: 'lazy-voucher',
+    status: rec.status,
+    royaltyBps: 0,
+    supplyCap: 1,
+    creatorPubkey: rec.voucher.creator,
+    metadataUri: rec.voucher.metadataUri,
+    sha256: rec.sha256,
+    mintedAssetAddress: rec.mintedAssetAddress,
+    mintTxSignature: rec.mintTxSignature,
+    buyerPubkey: rec.buyerPubkey,
+    purgedAtIso: rec.purgedAtIso,
+    updatedAtIso: rec.purgedAtIso || rec.createdAtIso,
+  };
+}
 
 let ephemeralDevCosignerSecret: string | null = null;
 function resolveCosignerSecret(): string | null {
@@ -1459,6 +1507,14 @@ export function createApiRouter() {
       createdAtIso: new Date().toISOString(),
     });
 
+    const createdRec = inMemoryListings.get(id);
+    if (createdRec) {
+      void upsertEdgeListingSnapshotToR2(
+        getServerRuntimeEnv(),
+        storedRecordToEdition(createdRec)
+      ).catch(() => undefined);
+    }
+
     const pinnedSite = normalizeCanonicalSiteOrigin(
       process.env.SITE_ORIGIN || resolveRequestOrigin(req) || CANONICAL_SITE_ORIGIN
     );
@@ -1469,6 +1525,7 @@ export function createApiRouter() {
         '/market',
         `/market/${encodeURIComponent(getListingSlug({ id, title: voucher.name }))}`,
         '/sitemap-listings.xml',
+        '/feed.xml',
       ],
     }).catch(() => undefined);
 
@@ -2026,7 +2083,7 @@ export function createApiRouter() {
     });
 
     if (existing) {
-      inMemoryListings.set(listingId, {
+      const updatedRec: StoredListingRecord = {
         ...existing,
         status,
         storageState,
@@ -2036,7 +2093,12 @@ export function createApiRouter() {
         mintTxSignature: mintTxSignature ?? existing.mintTxSignature,
         permanentImageUri: archived.permanentImageUri,
         permanentMetadataUri: archived.permanentMetadataUri,
-      });
+      };
+      inMemoryListings.set(listingId, updatedRec);
+      void upsertEdgeListingSnapshotToR2(
+        getServerRuntimeEnv(),
+        storedRecordToEdition(updatedRec)
+      ).catch(() => undefined);
     }
 
     void submitIndexNowBatch({
@@ -2046,6 +2108,7 @@ export function createApiRouter() {
         '/market',
         `/market/${encodeURIComponent(getListingSlug({ id: listingId, title: pointerName }))}`,
         '/sitemap-listings.xml',
+        '/feed.xml',
       ],
     }).catch(() => undefined);
 
@@ -2236,7 +2299,7 @@ export function createApiRouter() {
               await deleteAndVerifyPurgeR2(process.env, keysToPurge).catch(() => undefined);
             }
 
-            inMemoryListings.set(listingId, {
+            const settledWebhookRec: StoredListingRecord = {
               ...listing,
               status: 'minted',
               storageState: 'purged_sold',
@@ -2244,7 +2307,12 @@ export function createApiRouter() {
               mintTxSignature: signature,
               permanentImageUri: archived.permanentImageUri ?? listing.permanentImageUri,
               permanentMetadataUri: archived.permanentMetadataUri ?? listing.permanentMetadataUri,
-            });
+            };
+            inMemoryListings.set(listingId, settledWebhookRec);
+            void upsertEdgeListingSnapshotToR2(
+              getServerRuntimeEnv(),
+              storedRecordToEdition(settledWebhookRec)
+            ).catch(() => undefined);
 
             processedCount++;
           }
@@ -2382,6 +2450,10 @@ async function startServer() {
             'https://apis.google.com',
             'https://www.gstatic.com',
             'https://www.google.com',
+            'https://www.googletagmanager.com',
+            'https://www.google-analytics.com',
+            'https://www.clarity.ms',
+            'https://*.clarity.ms',
             'https://recaptcha.net',
             'https://*.recaptcha.net',
             'https://cdn.ui.porsche.com',
@@ -2394,6 +2466,10 @@ async function startServer() {
             "'self'",
             'https://*.google.com',
             'https://*.googleapis.com',
+            'https://www.googletagmanager.com',
+            'https://*.google-analytics.com',
+            'https://*.clarity.ms',
+            'https://c.bing.com',
             'https://*.firebaseio.com',
             'https://*.identitytoolkit.googleapis.com',
             'https://securetoken.googleapis.com',
@@ -2432,8 +2508,38 @@ async function startServer() {
   );
   const projectId = process.env.FIREBASE_PROJECT_ID || 'mintmarket1';
   const indexNowKey = resolveIndexNowKey(process.env.INDEXNOW_KEY);
+  const runtimeEnv = getServerRuntimeEnv();
+
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const rawHost = (req.get('x-forwarded-host') || req.get('host') || '').split(':')[0].toLowerCase();
+    if (rawHost === 'www.mintmarket.org') {
+      res.redirect(301, `https://mintmarket.org${req.originalUrl}`);
+      return;
+    }
+    next();
+  });
+
+  const getCombinedExpressListings = async (limit: number = 200): Promise<MarketplaceEdition[]> => {
+    const remote = await fetchEdgeListings(projectId, limit, {
+      ...runtimeEnv,
+      FIREBASE_PROJECT_ID: projectId,
+    });
+    const merged = new Map<string, MarketplaceEdition>();
+    for (const rec of inMemoryListings.values()) {
+      if (rec.status !== 'cancelled') {
+        merged.set(rec.voucher.listingId, storedRecordToEdition(rec));
+      }
+    }
+    for (const item of remote) {
+      if (!merged.has(item.id) && item.status !== 'cancelled') {
+        merged.set(item.id, item);
+      }
+    }
+    return Array.from(merged.values()).slice(0, limit);
+  };
 
   app.get('/robots.txt', (_req: Request, res: Response) => {
+    res.setHeader('Content-Signal', CONTENT_SIGNAL_HEADER);
     res.type('text/plain; charset=utf-8').send(buildRobotsTxt(expressSiteOrigin));
   });
 
@@ -2446,23 +2552,62 @@ async function startServer() {
   });
 
   app.get('/llms.txt', (_req: Request, res: Response) => {
+    res.setHeader('Content-Signal', CONTENT_SIGNAL_HEADER);
     res.type('text/plain; charset=utf-8').send(buildLlmsTxt(expressSiteOrigin));
   });
 
   app.get('/llms-full.txt', (_req: Request, res: Response) => {
+    res.setHeader('Content-Signal', CONTENT_SIGNAL_HEADER);
     res.type('text/plain; charset=utf-8').send(buildLlmsFullTxt(expressSiteOrigin));
   });
 
-  app.get('/sitemap.xml', (_req: Request, res: Response) => {
+  app.get('/.well-known/mcp.json', (_req: Request, res: Response) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.type('application/json; charset=utf-8').json(buildMcpServerCard(expressSiteOrigin));
+  });
+
+  app.get('/.well-known/agent-card.json', (_req: Request, res: Response) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.type('application/json; charset=utf-8').json(buildA2aAgentCard(expressSiteOrigin));
+  });
+
+  app.get('/agents.json', (_req: Request, res: Response) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.type('application/json; charset=utf-8').json(buildAgentsJson(expressSiteOrigin));
+  });
+
+  app.get('/openapi.json', (_req: Request, res: Response) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.type('application/json; charset=utf-8').json(buildOpenApiSpec(expressSiteOrigin));
+  });
+
+  app.get('/sitemap.xml', async (_req: Request, res: Response) => {
+    const [listings, creators] = await Promise.all([
+      getCombinedExpressListings(200),
+      fetchEdgePublicCreators(projectId, 200, runtimeEnv),
+    ]);
+    const hasListings = listings.some((i) => i.status !== 'cancelled');
+    const hasCreators = creators.some((c) => Boolean(c.slug?.trim()));
+    const hasImages = listings.some((i) => {
+      if (i.status === 'cancelled') return false;
+      const raw = (i.permanentImageUri || i.imageUrl || '').trim();
+      return raw.length > 0 && !raw.startsWith('data:') && !raw.startsWith('blob:');
+    });
     res
       .type('application/xml; charset=utf-8')
-      .send(buildSitemapIndexXml(expressSiteOrigin));
+      .send(buildSitemapIndexXml(expressSiteOrigin, { hasListings, hasCreators, hasImages }));
   });
 
   app.get('/sitemap-pages.xml', (_req: Request, res: Response) => {
     res
       .type('application/xml; charset=utf-8')
       .send(buildPagesSitemapXml(expressSiteOrigin));
+  });
+
+  app.get('/sitemap-categories.xml', (_req: Request, res: Response) => {
+    res
+      .type('application/xml; charset=utf-8')
+      .send(buildCategoriesSitemapXml(expressSiteOrigin));
   });
 
   app.get('/sitemap-docs.xml', (_req: Request, res: Response) => {
@@ -2472,17 +2617,34 @@ async function startServer() {
   });
 
   app.get('/sitemap-listings.xml', async (_req: Request, res: Response) => {
-    const remote = await fetchEdgeListings(projectId, 200);
+    const listings = await getCombinedExpressListings(200);
     res
       .type('application/xml; charset=utf-8')
-      .send(buildListingsSitemapXml(expressSiteOrigin, remote));
+      .send(buildListingsSitemapXml(expressSiteOrigin, listings));
   });
 
   app.get('/sitemap-creators.xml', async (_req: Request, res: Response) => {
-    const creators = await fetchEdgePublicCreators(projectId, 200);
+    const creators = await fetchEdgePublicCreators(projectId, 200, runtimeEnv);
     res
       .type('application/xml; charset=utf-8')
       .send(buildCreatorsSitemapXml(expressSiteOrigin, creators));
+  });
+
+  app.get('/sitemap-images.xml', async (_req: Request, res: Response) => {
+    const listings = await getCombinedExpressListings(200);
+    res
+      .type('application/xml; charset=utf-8')
+      .send(buildImageSitemapXml(expressSiteOrigin, listings));
+  });
+
+  app.get('/feed.xml', async (_req: Request, res: Response) => {
+    const [listings, creators] = await Promise.all([
+      getCombinedExpressListings(40),
+      fetchEdgePublicCreators(projectId, 20, runtimeEnv),
+    ]);
+    res
+      .type('application/rss+xml; charset=utf-8')
+      .send(buildFeedXml(expressSiteOrigin, listings, creators));
   });
 
   const injectSsrIntoHtml = (
@@ -2508,6 +2670,10 @@ async function startServer() {
       .replace(
         /(<link\s+rel="canonical"[^>]*\shref=")[^"]*(")/i,
         `$1${escapeHtml(seo.canonicalUrl)}$2`
+      )
+      .replace(
+        /(<link\s+rel="alternate"\s+type="text\/markdown"[^>]*\shref=")[^"]*(")/i,
+        `$1${escapeHtml(seo.markdownUrl)}$2`
       )
       .replace(
         /(<meta\s+property="og:title"[^>]*\scontent=")[^"]*(")/i,
@@ -2539,7 +2705,7 @@ async function startServer() {
       )
       .replace(
         '</head>',
-        `  <script id="mm-jsonld" type="application/ld+json">${safeJson}</script>\n  </head>`
+        `  <meta property="og:image:alt" content="${escapeHtml(seo.ogImageAlt)}" />\n  <script id="mm-jsonld" type="application/ld+json">${safeJson}</script>\n  </head>`
       )
       .replace(
         '<div id="root"></div>',
@@ -2552,16 +2718,27 @@ async function startServer() {
   };
 
   const BOT_UA_REGEX =
-    /bot|crawler|spider|crawling|googlebot|bingbot|yandex|duckduckbot|slurp|baiduspider|twitterbot|facebookexternalhit|linkedinbot|embedly|quora link preview|pinterest|slackbot|vkshare|w3c_validator|whatsapp|discordbot|applebot|telegrambot|ia_archiver/i;
+    /bot|crawler|spider|crawling|googlebot|google-inspectiontool|googlebot-image|google-extended|bingbot|oai-searchbot|gptbot|chatgpt-user|claudebot|claude-web|perplexitybot|perplexity-user|applebot|applebot-extended|meta-externalagent|amazonbot|bytespider|cohere-ai|duckassistbot|mistralai-user|youbot|yandex|duckduckbot|slurp|baiduspider|twitterbot|facebookexternalhit|linkedinbot|embedly|quora link preview|pinterest|slackbot|vkshare|w3c_validator|whatsapp|discordbot|telegrambot|ia_archiver/i;
 
   const isBotUserAgent = (userAgent?: string | null): boolean => {
     if (!userAgent) return false;
     return BOT_UA_REGEX.test(userAgent);
   };
 
-  const resolveExpressRouteSeo = async (req: Request) => {
+  const acceptsMarkdownHeader = (acceptHeader?: string | null): boolean => {
+    if (!acceptHeader) return false;
+    const lower = acceptHeader.toLowerCase();
+    if (!lower.includes('text/markdown')) return false;
+    if (!lower.includes('text/html')) return true;
+    return lower.indexOf('text/markdown') < lower.indexOf('text/html');
+  };
+
+  const resolveExpressRoutePayload = async (req: Request) => {
     const reqUrl = new URL(req.originalUrl, expressSiteOrigin);
-    const route = parseAppRoute(reqUrl.pathname, reqUrl.search);
+    const strippedMd = stripMarkdownTwinSuffix(reqUrl.pathname);
+    const route = parseAppRoute(strippedMd.pathname, reqUrl.search);
+    const wantsMarkdown =
+      strippedMd.wantsMarkdownTwin || acceptsMarkdownHeader(req.headers.accept);
     let editions: MarketplaceEdition[] = [];
     let listing: MarketplaceEdition | null = null;
     let creatorProfile: CreatorProfile | null = null;
@@ -2569,17 +2746,21 @@ async function startServer() {
     let creatorSelfMints: MarketplaceEdition[] = [];
 
     if (route.kind === 'market') {
-      editions = await fetchEdgeListings(projectId, 100);
+      editions = await getCombinedExpressListings(100);
     } else if (route.kind === 'listing') {
-      listing = await fetchEdgeListingBySlug(projectId, route.slug);
+      const localMatch = Array.from(inMemoryListings.values())
+        .map(storedRecordToEdition)
+        .find((item) => matchesListingSlug(item, route.slug) || item.id === route.slug);
+      listing =
+        localMatch ?? (await fetchEdgeListingBySlug(projectId, route.slug, runtimeEnv));
     } else if (route.kind === 'creator') {
-      const portfolio = await fetchEdgeCreatorPortfolio(projectId, route.slug);
+      const portfolio = await fetchEdgeCreatorPortfolio(projectId, route.slug, runtimeEnv);
       creatorProfile = portfolio.profile;
       creatorWorks = portfolio.listings;
       creatorSelfMints = portfolio.selfMints;
     }
 
-    return resolveRouteSeoAndHtml({
+    const seo = resolveRouteSeoAndHtml({
       route,
       origin: expressSiteOrigin,
       editions,
@@ -2588,6 +2769,44 @@ async function startServer() {
       creatorWorks,
       creatorSelfMints,
     });
+    const markdown = wantsMarkdown
+      ? buildRouteMarkdown({
+          route,
+          pathname: strippedMd.pathname,
+          search: reqUrl.search,
+          origin: expressSiteOrigin,
+          editions,
+          listing,
+          creatorProfile,
+          creatorWorks,
+          creatorSelfMints,
+        })
+      : null;
+
+    return { seo, markdown, cleanPath: strippedMd.pathname };
+  };
+
+  const applyHtmlDiscoveryHeaders = (
+    res: Response,
+    cleanPath: string,
+    robotsContent: string
+  ) => {
+    res.setHeader('Vary', 'Accept');
+    res.setHeader('Content-Signal', CONTENT_SIGNAL_HEADER);
+    res.setHeader('X-Robots-Tag', robotsContent);
+    res.setHeader('Link', buildDiscoveryLinkHeader(expressSiteOrigin, cleanPath));
+  };
+
+  const sendMarkdownResponse = (
+    res: Response,
+    cleanPath: string,
+    md: NonNullable<Awaited<ReturnType<typeof resolveExpressRoutePayload>>['markdown']>
+  ) => {
+    res.setHeader('Vary', 'Accept');
+    res.setHeader('Content-Signal', CONTENT_SIGNAL_HEADER);
+    res.setHeader('x-markdown-tokens', String(estimateMarkdownTokens(md.markdown)));
+    res.setHeader('Link', buildDiscoveryLinkHeader(expressSiteOrigin, cleanPath));
+    res.status(md.statusCode).type('text/markdown; charset=utf-8').send(md.markdown);
   };
 
   if (isProd) {
@@ -2602,9 +2821,14 @@ async function startServer() {
         return;
       }
       try {
-        const seo = await resolveExpressRouteSeo(req);
+        const { seo, markdown, cleanPath } = await resolveExpressRoutePayload(req);
+        if (markdown) {
+          sendMarkdownResponse(res, cleanPath, markdown);
+          return;
+        }
         const isBot = isBotUserAgent(req.headers['user-agent'] as string);
         const html = injectSsrIntoHtml(distTemplate, seo, isBot);
+        applyHtmlDiscoveryHeaders(res, cleanPath, seo.robotsContent);
         res.status(seo.statusCode).type('text/html; charset=utf-8').send(html);
       } catch (err) {
         next(err);
@@ -2618,26 +2842,32 @@ async function startServer() {
     app.use(vite.middlewares);
     app.get('*', async (req, res, next) => {
       const accept = req.headers.accept ?? '';
+      const isMdTwin = stripMarkdownTwinSuffix(req.path).wantsMarkdownTwin;
       if (
         req.originalUrl.startsWith('/api/') ||
         req.originalUrl.startsWith('/ipfs/') ||
         req.originalUrl.startsWith('/@') ||
         req.originalUrl.startsWith('/src/') ||
         req.originalUrl.startsWith('/node_modules/') ||
-        !accept.includes('text/html')
+        (!isMdTwin && !accept.includes('text/html') && !accept.includes('text/markdown'))
       ) {
         next();
         return;
       }
       try {
+        const { seo, markdown, cleanPath } = await resolveExpressRoutePayload(req);
+        if (markdown) {
+          sendMarkdownResponse(res, cleanPath, markdown);
+          return;
+        }
         const rawTemplate = await fs.readFile(
           path.resolve(__dirname, 'index.html'),
           'utf8'
         );
         const viteHtml = await vite.transformIndexHtml(req.originalUrl, rawTemplate);
-        const seo = await resolveExpressRouteSeo(req);
         const isBot = isBotUserAgent(req.headers['user-agent'] as string);
         const finalHtml = injectSsrIntoHtml(viteHtml, seo, isBot);
+        applyHtmlDiscoveryHeaders(res, cleanPath, seo.robotsContent);
         res.status(seo.statusCode).type('text/html; charset=utf-8').send(finalHtml);
       } catch (err) {
         vite.ssrFixStacktrace(err as Error);

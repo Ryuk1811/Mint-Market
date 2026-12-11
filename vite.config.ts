@@ -5,6 +5,25 @@ import path from 'path';
 import {fileURLToPath} from 'url';
 import {defineConfig} from 'vite';
 import {nodePolyfills} from 'vite-plugin-node-polyfills';
+import {
+  buildA2aAgentCard,
+  buildAgentsJson,
+  buildMcpServerCard,
+  buildOpenApiSpec,
+} from './src/lib/aiDiscovery';
+import {resolveIndexNowKey} from './src/lib/indexNow';
+import {
+  DEFAULT_CANONICAL_ORIGIN,
+  buildCategoriesSitemapXml,
+  buildDocsSitemapXml,
+  buildFeedXml,
+  buildLlmsFullTxt,
+  buildLlmsTxt,
+  buildPagesSitemapXml,
+  buildRobotsTxt,
+  buildSecurityTxt,
+  buildSitemapIndexXml,
+} from './src/lib/seoEngine';
 
 const projectRoot = typeof import.meta.dirname !== 'undefined'
   ? import.meta.dirname
@@ -22,9 +41,8 @@ export default defineConfig(() => {
           process: true,
         },
       }),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
+      // Copies src/assets into dist/ and pre-emits static crawler/AI discovery
+      // fallback artifacts so sitemaps, feeds, and manifests never fail on cold edge paths.
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
@@ -37,6 +55,35 @@ export default defineConfig(() => {
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          }
+          if (fs.existsSync(distDir)) {
+            const origin = process.env.SITE_ORIGIN || DEFAULT_CANONICAL_ORIGIN;
+            const indexNowKey = resolveIndexNowKey(process.env.INDEXNOW_KEY);
+            const staticDiscoveryFiles: Record<string, string> = {
+              'robots.txt': buildRobotsTxt(origin),
+              'sitemap.xml': buildSitemapIndexXml(origin, {
+                hasListings: false,
+                hasCreators: false,
+                hasImages: false,
+              }),
+              'sitemap-pages.xml': buildPagesSitemapXml(origin),
+              'sitemap-categories.xml': buildCategoriesSitemapXml(origin),
+              'sitemap-docs.xml': buildDocsSitemapXml(origin),
+              'feed.xml': buildFeedXml(origin, [], []),
+              'llms.txt': buildLlmsTxt(origin),
+              'llms-full.txt': buildLlmsFullTxt(origin),
+              [`${indexNowKey}.txt`]: `${indexNowKey}\n`,
+              '.well-known/security.txt': buildSecurityTxt(origin),
+              '.well-known/mcp.json': JSON.stringify(buildMcpServerCard(origin), null, 2),
+              '.well-known/agent-card.json': JSON.stringify(buildA2aAgentCard(origin), null, 2),
+              'agents.json': JSON.stringify(buildAgentsJson(origin), null, 2),
+              'openapi.json': JSON.stringify(buildOpenApiSpec(origin), null, 2),
+            };
+            for (const [relPath, contents] of Object.entries(staticDiscoveryFiles)) {
+              const targetFile = path.resolve(distDir, relPath);
+              fs.mkdirSync(path.dirname(targetFile), {recursive: true});
+              fs.writeFileSync(targetFile, contents, 'utf8');
+            }
           }
         },
       },
