@@ -110,7 +110,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     'application/json'
   );
 
-  await putCompressedR2Object({
+  const metaPut = await putCompressedR2Object({
     env,
     key: metadataKey,
     bytes: compressed.payload,
@@ -124,6 +124,16 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       'stored-bytes': String(compressed.storedBytes),
     },
   });
+
+  if (!metaPut.stored) {
+    return bodyState.respondJson(
+      {
+        ok: false,
+        error: 'Artwork storage is temporarily unavailable. Please try again.',
+      },
+      503
+    );
+  }
 
   return bodyState.respondJson(
     {

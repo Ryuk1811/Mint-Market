@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { useConnection, useWallet } from '@solana/wallet-adapter-react';
 import { TextArea, TextField } from '@adobe/react-spectrum';
 import {
@@ -6,21 +6,22 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
-  ExternalLink,
   Hammer,
+  Image as ImageIcon,
   Plus,
   Trash2,
   Upload,
   UploadCloud,
   Wallet,
+  X,
 } from 'lucide-react';
 import bs58 from 'bs58';
-import { ASSET_IMAGES } from '../data/marketplaceData';
 import {
   buildCompactMetadataUri,
   buildStandardMetadataPayload,
   executeCreatorSelfMint,
 } from '../lib/atomicBuyAndMint';
+import { sha256Hex, stripNonEssentialMetadata } from '../lib/compression';
 import { bytesToBase64 } from '../lib/e2eeCrypto';
 import {
   formatAppError,
@@ -34,7 +35,8 @@ import {
   publishAuthOnlyListingToBackend,
 } from '../lib/firestoreLedger';
 import { fetchServerSecurityChallenge, secureApiJson } from '../lib/secureApiClient';
-import { getSolanaExplorerAddressUrl, getSolanaExplorerTxUrl } from '../lib/heliusClient';
+import { sanitizeAndValidateSvg } from '../lib/securityEdge';
+import { ExplorerButtonGroup } from './ExplorerButtonGroup';
 import {
   formatBytesCompact,
   validateMediaFileInBrowser,
@@ -42,6 +44,14 @@ import {
 import { NFT_TYPES, getNftTypeMeta } from '../lib/nftTypes';
 import { getMarketListingPath } from '../lib/routes';
 import { getListingSlug } from '../lib/slugs';
+import {
+  clearPersistedStudioDraft,
+  deleteDraftMediaFromIdb,
+  loadDraftMediaFromIdb,
+  loadPersistedAppState,
+  saveDraftMediaToIdb,
+  savePersistedAppState,
+} from '../lib/statePersistence';
 import {
   MIN_LISTING_PRICE_SOL,
   SELF_MINT_TOTAL_SOL,
@@ -70,7 +80,7 @@ import { NativeArtworkFrame } from './NativeArtworkFrame';
 
 interface MintMachineViewProps {
   config: MintStudioConfig;
-  onChangeConfig: (next: MintStudioConfig) => void;
+  onChangeConfig: Dispatch<SetStateAction<MintStudioConfig>>;
   onLazyListed: (edition: MarketplaceEdition) => void;
   onSelfMinted: (
     edition: MarketplaceEdition,
@@ -106,7 +116,9 @@ export function MintMachineView({
   } = useSolanaSession();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [optionalOpen, setOptionalOpen] = useState(false);
+  const [optionalOpen, setOptionalOpen] = useState<boolean>(
+    () => loadPersistedAppState().uiPrefs.studioOptionalOpen
+  );
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [mediaError, setMediaError] = useState('');
@@ -138,6 +150,12 @@ export function MintMachineView({
   configRef.current = config;
 
   useEffect(() => {
+    savePersistedAppState({
+      uiPrefs: { studioOptionalOpen: optionalOpen },
+    });
+  }, [optionalOpen]);
+
+  useEffect(() => {
     if (Number.isFinite(config.priceSol) && config.priceSol >= MIN_LISTING_PRICE_SOL) {
       const formatted = config.priceSol.toFixed(2);
       setPriceInput((current) => {
@@ -153,20 +171,31 @@ export function MintMachineView({
       autoFilledBeneficiaryRef.current = null;
       return;
     }
-    if (
-      autoFilledBeneficiaryRef.current !== pubkeyStr &&
-      !configRef.current.beneficiaryAddress.trim()
-    ) {
+    if (autoFilledBeneficiaryRef.current !== pubkeyStr) {
       autoFilledBeneficiaryRef.current = pubkeyStr;
-      onChangeConfig({
-        ...configRef.current,
-        beneficiaryAddress: pubkeyStr,
-      });
+      onChangeConfig((prev) =>
+        prev.beneficiaryAddress.trim()
+          ? prev
+          : { ...prev, beneficiaryAddress: pubkeyStr }
+      );
     }
   }, [publicKey, onChangeConfig]);
 
   const activeTypeMeta = useMemo(() => getNftTypeMeta(config.nftType), [config.nftType]);
-  const previewImageUrl = config.uploadedMedia?.url ?? ASSET_IMAGES.chromeDesignerToy;
+  const fallbackPreviewUri = useMemo(() => {
+    const media = config.uploadedMedia;
+    if (!media?.dataBase64) return undefined;
+    return `data:${media.mimeType};base64,${media.dataBase64}`;
+  }, [config.uploadedMedia]);
+
+  const previewImageUrl = useMemo(() => {
+    const media = config.uploadedMedia;
+    if (!media) return '';
+    if (media.localBlobUrl) return media.localBlobUrl;
+    if (media.url && !media.url.startsWith('blob:')) return media.url;
+    if (media.dataBase64) return `data:${media.mimeType};base64,${media.dataBase64}`;
+    return '';
+  }, [config.uploadedMedia]);
 
   const priceValidation = useMemo(
     () => validateListingPriceInput(priceInput, MIN_LISTING_PRICE_SOL),
@@ -214,16 +243,38 @@ export function MintMachineView({
 
     setFieldErrors((prev) => ({ ...prev, priceSol: undefined }));
     if (typeof check.numericValue === 'number') {
-      onChangeConfig({
-        ...configRef.current,
-        priceSol: check.numericValue,
-      });
+      const numericPrice = check.numericValue;
+      onChangeConfig((prev) => ({
+        ...prev,
+        priceSol: numericPrice,
+      }));
     }
+  };
+
+  const handleRemoveSelectedMedia = () => {
+    setMediaError('');
+    setFieldErrors((prev) => ({ ...prev, media: undefined }));
+    const currentMedia = configRef.current.uploadedMedia;
+    if (currentMedia?.localBlobUrl?.startsWith('blob:')) {
+      try {
+        URL.revokeObjectURL(currentMedia.localBlobUrl);
+      } catch {
+        // Ignore
+      }
+    }
+    if (currentMedia?.draftMediaId) {
+      void deleteDraftMediaFromIdb(currentMedia.draftMediaId);
+    }
+    onChangeConfig((prev) => ({
+      ...prev,
+      uploadedMedia: null,
+    }));
   };
 
   const handleSelectedFile = async (file: File) => {
     setMediaError('');
     setFieldErrors((prev) => ({ ...prev, media: undefined }));
+    setMintConfirmation(null);
 
     const clientCheck = await validateMediaFileInBrowser(file);
     if (!clientCheck.valid || !clientCheck.mimeType) {
@@ -237,102 +288,126 @@ export function MintMachineView({
       return;
     }
 
-    setUploadingMedia(true);
     try {
-      const idToken = await getFirebaseIdToken();
-      if (!idToken && !connected) {
-        setMediaError(
-          'Connect your Solana wallet or sign in with Google before uploading artwork to Mint Market.'
-        );
-        return;
+      const mimeType = clientCheck.mimeType;
+      let normalizedBytes: Uint8Array;
+
+      if (mimeType === 'image/svg+xml') {
+        const rawText = await file.text();
+        const svgResult = sanitizeAndValidateSvg(rawText);
+        if (!svgResult.valid) {
+          setMediaError(svgResult.reason);
+          return;
+        }
+        let cleanSvg = svgResult.svg;
+        // Guarantee xmlns so <img> tags render SVGs reliably in Safari and Firefox
+        if (!/\sxmlns\s*=/i.test(cleanSvg)) {
+          cleanSvg = cleanSvg.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+        }
+        normalizedBytes = new TextEncoder().encode(cleanSvg);
+      } else {
+        const arrayBuffer = await file.arrayBuffer();
+        normalizedBytes = new Uint8Array(arrayBuffer);
       }
 
-      let challengeToken: string | undefined;
-      let authMessage: string | undefined;
-      let authSignatureBase58: string | undefined;
+      // Compute canonical SHA-256 matching server/edge compression normalization
+      const canonicalBytes = stripNonEssentialMetadata(normalizedBytes, mimeType);
+      const sha256 = await sha256Hex(canonicalBytes);
 
-      if (!idToken && connected && publicKey && signMessage) {
+      const dataBase64 = bytesToBase64(normalizedBytes);
+      const dataUri = `data:${mimeType};base64,${dataBase64}`;
+
+      // Construct typed Blob so browsers never misclassify MIME type on drag-drop/Safari
+      const previewBlob = new Blob([normalizedBytes.slice().buffer], { type: mimeType });
+      let localBlobUrl = '';
+      try {
+        localBlobUrl = URL.createObjectURL(previewBlob);
+      } catch {
+        localBlobUrl = '';
+      }
+
+      // Revoke any prior draft blob URL & clean prior IDB draft entry
+      const previousMedia = configRef.current.uploadedMedia;
+      if (previousMedia?.localBlobUrl?.startsWith('blob:')) {
         try {
-          const ch = await fetchServerSecurityChallenge('upload');
-          if (ch) {
-            challengeToken = ch.challengeToken;
-            authMessage = `Mint Market security challenge authorization\nPurpose: upload\nNonce: ${ch.nonce}\nPubkey: ${publicKey.toBase58()}\nTimestamp: ${Date.now()}`;
-            const sig = await signMessage(new TextEncoder().encode(authMessage));
-            authSignatureBase58 = bs58.encode(sig);
-          }
+          URL.revokeObjectURL(previousMedia.localBlobUrl);
         } catch {
-          setMediaError(
-            'Security authorization declined in wallet. Approve the verification prompt to upload.'
-          );
-          return;
+          // Ignore
+        }
+      }
+      if (previousMedia?.draftMediaId) {
+        void deleteDraftMediaFromIdb(previousMedia.draftMediaId);
+      }
+
+      // Verify preview URL actually decodes in browser (fallback seamlessly to dataUri if blob fails)
+      let verifiedPreviewUrl = localBlobUrl || dataUri;
+      if (localBlobUrl && typeof Image !== 'undefined') {
+        const blobDecodes = await new Promise<boolean>((resolve) => {
+          const probe = new Image();
+          probe.onload = () => resolve(probe.naturalWidth > 0 || mimeType === 'image/svg+xml');
+          probe.onerror = () => resolve(false);
+          probe.src = localBlobUrl;
+        });
+        if (!blobDecodes) {
+          try {
+            URL.revokeObjectURL(localBlobUrl);
+          } catch {
+            // Ignore
+          }
+          localBlobUrl = dataUri;
+          verifiedPreviewUrl = dataUri;
         }
       }
 
-      const fileBytes = new Uint8Array(await file.arrayBuffer());
-      const dataBase64 = bytesToBase64(fileBytes);
-
-      const resp = await secureApiJson<{
-        ok?: boolean;
-        error?: string;
-        url?: string;
-        objectKey?: string;
-        storageBucket?: string;
-        mimeType?: 'image/png' | 'image/jpeg' | 'image/svg+xml';
-        byteSize?: number;
-        rawBytes?: number;
-        storedBytes?: number;
-        compressionCodec?: 'gzip' | 'none';
-        savingsPercent?: number;
-        sha256?: string;
-        width?: number;
-        height?: number;
-        aspectRatioLabel?: string;
-        aspectHint?: '4:3' | '3:4' | '1:1';
-      }>('/api/upload', {
-        method: 'POST',
-        headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
-        body: {
-          fileName: file.name,
-          mimeType: clientCheck.mimeType,
-          dataBase64,
-          creatorPubkey: publicKey?.toBase58(),
-          challengeToken,
-          authMessage,
-          authSignatureBase58,
-        },
+      // Persist raw binary artwork strictly inside browser IndexedDB vault (ZERO remote storage write)
+      const draftMediaId = crypto.randomUUID();
+      await saveDraftMediaToIdb({
+        draftMediaId,
+        bytes: normalizedBytes,
+        mimeType,
+        fileName: file.name,
+        sha256,
+        width: clientCheck.width ?? 0,
+        height: clientCheck.height ?? 0,
+        updatedAtMs: Date.now(),
       });
 
-      const payload = resp.data;
-
-      if (!resp.ok || !payload.ok || !payload.url || !payload.mimeType) {
-        throw new Error(payload.error || 'Artwork upload could not be processed.');
-      }
-
-      onChangeConfig({
-        ...configRef.current,
+      // Update studio draft strictly in browser state immediately
+      onChangeConfig((prev) => ({
+        ...prev,
         uploadedMedia: {
-          url: payload.url,
-          objectKey: payload.objectKey,
-          storageBucket: payload.storageBucket,
-          mimeType: payload.mimeType,
-          byteSize: payload.byteSize ?? file.size,
-          rawBytes: payload.rawBytes ?? payload.byteSize ?? file.size,
-          storedBytes: payload.storedBytes ?? payload.byteSize ?? file.size,
-          compressionCodec: payload.compressionCodec ?? 'none',
-          savingsPercent: payload.savingsPercent ?? 0,
-          sha256: payload.sha256,
-          width: payload.width ?? clientCheck.width ?? 0,
-          height: payload.height ?? clientCheck.height ?? 0,
-          aspectRatioLabel:
-            payload.aspectRatioLabel ?? clientCheck.aspectRatioLabel ?? '1:1',
-          aspectHint: payload.aspectHint ?? clientCheck.aspectHint ?? '1:1',
+          url: verifiedPreviewUrl,
+          localBlobUrl: localBlobUrl || dataUri,
+          dataBase64,
+          draftMediaId,
+          mimeType,
+          byteSize: normalizedBytes.byteLength,
+          rawBytes: normalizedBytes.byteLength,
+          storedBytes: normalizedBytes.byteLength,
+          compressionCodec: 'none',
+          savingsPercent: 0,
+          sha256,
+          width: clientCheck.width ?? 0,
+          height: clientCheck.height ?? 0,
+          aspectRatioLabel: clientCheck.aspectRatioLabel ?? '1:1',
+          aspectHint: clientCheck.aspectHint ?? '1:1',
           fileName: file.name,
         },
-      });
+      }));
+
+      // Read-only duplicate verification against Firestore (never writes any data)
+      const dupCheck = await checkSha256DuplicateInFirestore(sha256);
+      if (dupCheck.duplicate) {
+        setMediaError(
+          dupCheck.status === 'minted'
+            ? 'This 1-of-1 artwork has already been minted.'
+            : 'An active Mint Market listing already exists for this artwork.'
+        );
+      }
     } catch (err) {
-      setMediaError(formatAppError(err, 'MM-MED-500', 'Artwork upload failed.').display);
-    } finally {
-      setUploadingMedia(false);
+      setMediaError(
+        formatAppError(err, 'MM-MED-400', 'Unable to inspect artwork file in browser.').display
+      );
     }
   };
 
@@ -458,7 +533,110 @@ export function MintMachineView({
     setMintConfirmation(null);
 
     try {
+      let activeMedia = media;
+
+      // Ensure raw bytes are hydrated for both listing upload & post-finality self-mint archive
+      if (!activeMedia.dataBase64 && activeMedia.draftMediaId) {
+        const vaulted = await loadDraftMediaFromIdb(activeMedia.draftMediaId);
+        if (vaulted && vaulted.bytes.byteLength > 0) {
+          activeMedia = {
+            ...activeMedia,
+            dataBase64: bytesToBase64(vaulted.bytes),
+          };
+        }
+      }
+
       if (config.publishMode === 'mintmarket-listing') {
+        let uploadedFreshMediaKey: string | undefined;
+
+        if (!activeMedia.objectKey) {
+          if (!activeMedia.dataBase64) {
+            throw new Error('Please re-select your artwork file before publishing.');
+          }
+
+          setUploadingMedia(true);
+          pushStageEvent('preparing', 'Securing artwork media to storage...');
+
+          try {
+            let challengeToken: string | undefined;
+            let authMessage: string | undefined;
+            let authSignatureBase58: string | undefined;
+
+            if (!authToken && connected && publicKey && signMessage) {
+              try {
+                const ch = await fetchServerSecurityChallenge('upload');
+                if (ch) {
+                  challengeToken = ch.challengeToken;
+                  authMessage = `Mint Market security challenge authorization\nPurpose: upload\nNonce: ${ch.nonce}\nPubkey: ${publicKey.toBase58()}\nTimestamp: ${Date.now()}`;
+                  const sig = await signMessage(new TextEncoder().encode(authMessage));
+                  authSignatureBase58 = bs58.encode(sig);
+                }
+              } catch {
+                setActionError(
+                  'Security authorization declined in wallet. Approve the verification prompt to publish.'
+                );
+                return;
+              }
+            }
+
+            const uploadResp = await secureApiJson<{
+              ok?: boolean;
+              error?: string;
+              url?: string;
+              objectKey?: string;
+              storageBucket?: string;
+              mimeType?: 'image/png' | 'image/jpeg' | 'image/svg+xml';
+              byteSize?: number;
+              rawBytes?: number;
+              storedBytes?: number;
+              compressionCodec?: 'gzip' | 'none';
+              savingsPercent?: number;
+              sha256?: string;
+              width?: number;
+              height?: number;
+              aspectRatioLabel?: string;
+              aspectHint?: '4:3' | '3:4' | '1:1';
+            }>('/api/upload', {
+              method: 'POST',
+              headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
+              body: {
+                fileName: activeMedia.fileName,
+                mimeType: activeMedia.mimeType,
+                dataBase64: activeMedia.dataBase64,
+                creatorPubkey: actorAddress,
+                challengeToken,
+                authMessage,
+                authSignatureBase58,
+              },
+            });
+
+            const uploadPayload = uploadResp.data;
+            if (!uploadResp.ok || !uploadPayload.ok || !uploadPayload.objectKey || !uploadPayload.url) {
+              throw new Error(uploadPayload.error || 'Failed to upload artwork to storage.');
+            }
+
+            uploadedFreshMediaKey = uploadPayload.objectKey;
+            activeMedia = {
+              ...activeMedia,
+              url: uploadPayload.url,
+              objectKey: uploadPayload.objectKey,
+              storageBucket: uploadPayload.storageBucket || 'mintmarket',
+              rawBytes: uploadPayload.rawBytes ?? activeMedia.rawBytes,
+              storedBytes: uploadPayload.storedBytes ?? activeMedia.storedBytes,
+              compressionCodec: uploadPayload.compressionCodec ?? activeMedia.compressionCodec,
+              savingsPercent: uploadPayload.savingsPercent ?? activeMedia.savingsPercent,
+              sha256: uploadPayload.sha256 || activeMedia.sha256,
+            };
+
+            onChangeConfig((prev) => ({
+              ...prev,
+              uploadedMedia: activeMedia,
+            }));
+          } finally {
+            setUploadingMedia(false);
+          }
+        }
+
         pushStageEvent('preparing', 'Publishing your 1-of-1 listing...');
 
         const metadata = buildStandardMetadataPayload({
@@ -470,11 +648,11 @@ export function MintMachineView({
           craftedBy: cleanCraftedBy,
           nftType: config.nftType,
           beneficiaryAddress: cleanBeneficiary,
-          imageUrl: media.url,
-          imageMimeType: media.mimeType,
+          imageUrl: activeMedia.url,
+          imageMimeType: activeMedia.mimeType,
           externalUrl: config.externalUrl,
           customTraits: config.customTraits,
-          sha256: media.sha256,
+          sha256: activeMedia.sha256,
         });
         const metadataUri = buildCompactMetadataUri(origin, listingId);
 
@@ -492,11 +670,11 @@ export function MintMachineView({
           royaltyBps: 0,
           publishedAtIso,
           publishedAtLabel: 'Just now',
-          imageUrl: media.url,
-          imageMimeType: media.mimeType,
-          imageWidth: media.width,
-          imageHeight: media.height,
-          aspect: media.aspectHint,
+          imageUrl: activeMedia.url,
+          imageMimeType: activeMedia.mimeType,
+          imageWidth: activeMedia.width,
+          imageHeight: activeMedia.height,
+          aspect: activeMedia.aspectHint,
           optionalSymbol: config.symbol.trim() || 'MM1',
           externalUrl: config.externalUrl.trim() || undefined,
           attributes: metadata.attributes.map((a) => ({
@@ -507,22 +685,39 @@ export function MintMachineView({
           status: 'listed',
           metadataUri,
           metadataPayload: metadata,
-          storageBucket: media.storageBucket ?? 'mintmarket',
-          mediaObjectKey: media.objectKey,
+          storageBucket: activeMedia.storageBucket ?? 'mintmarket',
+          mediaObjectKey: activeMedia.objectKey,
           metadataObjectKey: `metadata/${listingId}.json`,
           storageState: 'active_r2',
-          rawBytes: media.rawBytes,
-          storedBytes: media.storedBytes,
-          compressionCodec: media.compressionCodec,
-          savingsPercent: media.savingsPercent,
-          sha256: media.sha256,
+          rawBytes: activeMedia.rawBytes,
+          storedBytes: activeMedia.storedBytes,
+          compressionCodec: activeMedia.compressionCodec,
+          savingsPercent: activeMedia.savingsPercent,
+          sha256: activeMedia.sha256,
         };
 
-        const persistedEdition = await publishAuthOnlyListingToBackend(draftEdition);
+        let persistedEdition: MarketplaceEdition;
+        try {
+          persistedEdition = await publishAuthOnlyListingToBackend(draftEdition);
+        } catch (publishErr) {
+          if (uploadedFreshMediaKey) {
+            await secureApiJson('/api/listings', {
+              method: 'PATCH',
+              headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
+              body: {
+                listingId,
+                status: 'cancelled',
+                mediaObjectKey: uploadedFreshMediaKey,
+              },
+            }).catch(() => undefined);
+          }
+          throw publishErr;
+        }
         pushStageEvent('committed', `Published ${persistedEdition.title} (${code}) to Mint Market.`);
+        clearPersistedStudioDraft(activeMedia.draftMediaId);
         onLazyListed(persistedEdition);
         const displaySol = computeAllInclusiveBuyerPrice(listingPriceSol, {
-          hasArtworkSha256: Boolean(media.sha256),
+          hasArtworkSha256: Boolean(activeMedia.sha256),
         }).finalBuyerSol;
         setMintConfirmation({
           mode: 'mintmarket-listing',
@@ -533,6 +728,16 @@ export function MintMachineView({
           )}).`,
         });
       } else {
+        // Strict Self-Mint Mode: ZERO remote storage writes prior to confirmed Solana transaction finality!
+        if (!activeMedia.dataBase64 && !activeMedia.objectKey) {
+          throw new Error('Please re-select your artwork file before minting.');
+        }
+
+        const safePreviewUri =
+          activeMedia.url.startsWith('https://') || activeMedia.url.startsWith('http://')
+            ? activeMedia.url
+            : `${origin.replace(/\/$/, '')}/draft-preview`;
+
         const minted = await executeCreatorSelfMint({
           connection,
           wallet,
@@ -542,13 +747,14 @@ export function MintMachineView({
           nftType: config.nftType,
           sidenote: cleanSidenote,
           beneficiaryAddress: cleanBeneficiary,
-          imageUrl: media.url,
-          imageMimeType: media.mimeType,
-          mediaObjectKey: media.objectKey,
+          imageUrl: safePreviewUri,
+          imageMimeType: activeMedia.mimeType,
+          imageDataBase64: activeMedia.dataBase64,
+          mediaObjectKey: activeMedia.objectKey,
           symbol: config.symbol,
           externalUrl: config.externalUrl,
           customTraits: config.customTraits,
-          sha256: media.sha256,
+          sha256: activeMedia.sha256,
           authToken,
           origin,
           onStage: (stage, detail) => pushStageEvent(stage, detail),
@@ -559,11 +765,14 @@ export function MintMachineView({
           mintedAssetAddress: minted.assetAddress,
           mintTxSignature: minted.txSignature,
           originSite: origin,
-          mediaObjectKey: media.objectKey,
+          mediaObjectKey: activeMedia.objectKey,
+          imageDataBase64: activeMedia.dataBase64,
+          imageMimeType: activeMedia.mimeType,
+          metadata: minted.metadata,
           originPointerMemo: minted.originPointerMemo,
           permanentMetadataUri: minted.permanentMetadataUri,
           permanentImageUri: minted.permanentImageUri,
-          sha256: media.sha256,
+          sha256: activeMedia.sha256,
         });
 
         pushStageEvent(
@@ -575,6 +784,8 @@ export function MintMachineView({
           }
         );
 
+        const permanentImg =
+          purgeInfo.permanentImageUri ?? minted.permanentImageUri ?? activeMedia.url;
         const newEdition: MarketplaceEdition = {
           id: listingId,
           slug: getListingSlug({ id: listingId, title: cleanName }),
@@ -590,11 +801,11 @@ export function MintMachineView({
           royaltyBps: 0,
           publishedAtIso,
           publishedAtLabel: 'Just now',
-          imageUrl: minted.permanentImageUri || media.url,
-          imageMimeType: media.mimeType,
-          imageWidth: media.width,
-          imageHeight: media.height,
-          aspect: media.aspectHint,
+          imageUrl: permanentImg,
+          imageMimeType: activeMedia.mimeType,
+          imageWidth: activeMedia.width,
+          imageHeight: activeMedia.height,
+          aspect: activeMedia.aspectHint,
           optionalSymbol: config.symbol.trim() || 'MM1',
           externalUrl: config.externalUrl.trim() || undefined,
           attributes: minted.metadata.attributes.map((a) => ({
@@ -609,25 +820,26 @@ export function MintMachineView({
           metadataPayload: minted.metadata,
           mintedAssetAddress: minted.assetAddress,
           mintTxSignature: minted.txSignature,
-          storageBucket: media.storageBucket ?? 'mintmarket',
-          mediaObjectKey: media.objectKey,
+          storageBucket: activeMedia.storageBucket ?? 'mintmarket',
+          mediaObjectKey: activeMedia.objectKey,
           metadataObjectKey: `metadata/${listingId}.json`,
           storageState: 'purged_sold',
           purgedAtIso: purgeInfo.purgedAtIso ?? new Date().toISOString(),
           originPointerMemo: minted.originPointerMemo,
           permanentMetadataUri: purgeInfo.permanentMetadataUri ?? minted.permanentMetadataUri,
-          permanentImageUri: purgeInfo.permanentImageUri ?? minted.permanentImageUri,
+          permanentImageUri: permanentImg,
           artworkMarkerPubkey: minted.artworkMarkerPubkey,
           listingMarkerPubkey: minted.listingMarkerPubkey,
           netPlatformFeeLamports: minted.marketplaceFeeLamports,
           selfMintOverheadLamports: minted.selfMintOverheadLamports,
-          sha256: media.sha256,
+          sha256: activeMedia.sha256,
         };
 
         if (isSignedIn) {
           void persistCreatorSelfMint(newEdition);
         }
 
+        clearPersistedStudioDraft(activeMedia.draftMediaId);
         onSelfMinted(newEdition, {
           txSignature: minted.txSignature,
           assetAddress: minted.assetAddress,
@@ -729,22 +941,44 @@ export function MintMachineView({
                 }}
               />
 
-              <NativeArtworkFrame
-                src={previewImageUrl}
-                alt={config.name.trim() || 'Uploaded artwork preview'}
-                initialWidth={config.uploadedMedia?.width}
-                initialHeight={config.uploadedMedia?.height}
-                maxHeightPx={280}
-                maxViewportHeightRatio={0.3}
-                isVectorSvg={config.uploadedMedia?.mimeType === 'image/svg+xml'}
-                fallbackTitle={config.name.trim() || 'Artwork preview'}
-                frameClassName={config.uploadedMedia ? 'opacity-100 shadow-md' : 'opacity-80'}
-              />
-
-              <div className="flex flex-wrap items-center justify-center gap-3">
+              {config.uploadedMedia ? (
+                <NativeArtworkFrame
+                  src={previewImageUrl}
+                  fallbackSrc={fallbackPreviewUri}
+                  alt={config.name.trim() || config.uploadedMedia.fileName || 'Uploaded artwork preview'}
+                  initialWidth={config.uploadedMedia.width}
+                  initialHeight={config.uploadedMedia.height}
+                  maxHeightPx={280}
+                  maxViewportHeightRatio={0.3}
+                  isVectorSvg={config.uploadedMedia.mimeType === 'image/svg+xml'}
+                  fallbackTitle={config.name.trim() || config.uploadedMedia.fileName || 'Artwork preview'}
+                  frameClassName="opacity-100 shadow-md"
+                />
+              ) : (
                 <button
                   type="button"
-                  disabled={uploadingMedia}
+                  onClick={() => fileInputRef.current?.click()}
+                  data-testid="mint-machine-empty-stage"
+                  className="w-full max-w-sm rounded-2xl border border-[#1F1916]/15 bg-[#FFF8EE]/55 hover:bg-[#FFF8EE]/80 px-6 py-10 flex flex-col items-center justify-center gap-3 text-center cursor-pointer transition-colors"
+                >
+                  <div className="w-12 h-12 rounded-xl bg-[#98E2C6]/45 border border-[#FFF8EE]/80 flex items-center justify-center text-[#1F1916]">
+                    <ImageIcon size={22} />
+                  </div>
+                  <div className="space-y-1">
+                    <p className="font-heading text-xs font-bold text-[#1F1916]">
+                      Select or drop your 1-of-1 artwork
+                    </p>
+                    <p className="font-body text-[11px] text-[#4B4039]">
+                      Stays locally in your browser until you publish or mint
+                    </p>
+                  </div>
+                </button>
+              )}
+
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={uploadingMedia || submitting}
                   onClick={() => fileInputRef.current?.click()}
                   data-testid="mint-machine-upload-btn"
                   className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1F1916] text-[#FFF9FB] font-heading text-xs font-semibold cursor-pointer hover:brightness-110 transition-all disabled:opacity-60"
@@ -752,14 +986,26 @@ export function MintMachineView({
                   <Upload size={14} />
                   <span>
                     {uploadingMedia
-                      ? 'Uploading...'
+                      ? 'Preparing Upload...'
                       : config.uploadedMedia
                         ? 'Replace Artwork'
-                        : 'Upload PNG / JPG / SVG'}
+                        : 'Choose PNG / JPG / SVG'}
                   </span>
                 </button>
+                {config.uploadedMedia && (
+                  <button
+                    type="button"
+                    disabled={submitting || uploadingMedia}
+                    onClick={handleRemoveSelectedMedia}
+                    data-testid="mint-machine-remove-media-btn"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#FFF8EE]/75 hover:bg-[#D81B80]/12 border border-[#1F1916]/15 text-[#1F1916] hover:text-[#D81B80] font-heading text-xs font-semibold cursor-pointer transition-colors disabled:opacity-60"
+                  >
+                    <X size={13} />
+                    <span>Remove</span>
+                  </button>
+                )}
                 <span className="font-heading text-[11px] text-[#4B4039]">
-                  Max 2 MB &middot; &ge; 720px
+                  Max 5 MB &middot; &ge; 720px
                 </span>
               </div>
 
@@ -798,7 +1044,7 @@ export function MintMachineView({
                 value={config.name}
                 onChange={(val) => {
                   setFieldErrors((prev) => ({ ...prev, name: undefined }));
-                  onChangeConfig({ ...config, name: val });
+                  onChangeConfig((prev) => ({ ...prev, name: val }));
                 }}
                 width="100%"
               />
@@ -816,7 +1062,7 @@ export function MintMachineView({
                 value={config.craftedBy}
                 onChange={(val) => {
                   setFieldErrors((prev) => ({ ...prev, craftedBy: undefined }));
-                  onChangeConfig({ ...config, craftedBy: val });
+                  onChangeConfig((prev) => ({ ...prev, craftedBy: val }));
                 }}
                 width="100%"
               />
@@ -844,7 +1090,9 @@ export function MintMachineView({
                       type="button"
                       role="radio"
                       aria-checked={selected}
-                      onClick={() => onChangeConfig({ ...config, nftType: typeItem.id })}
+                      onClick={() =>
+                        onChangeConfig((prev) => ({ ...prev, nftType: typeItem.id }))
+                      }
                       className={`px-3 py-2 rounded-xl border text-left font-heading text-xs flex items-center gap-2 cursor-pointer transition-all ${
                         selected
                           ? 'bg-[#1F1916] text-[#FFF9FB] border-[#1F1916] shadow-xs font-semibold'
@@ -878,7 +1126,7 @@ export function MintMachineView({
                 value={config.sidenote}
                 onChange={(val) => {
                   setFieldErrors((prev) => ({ ...prev, sidenote: undefined }));
-                  onChangeConfig({ ...config, sidenote: val });
+                  onChangeConfig((prev) => ({ ...prev, sidenote: val }));
                 }}
                 width="100%"
               />
@@ -907,13 +1155,15 @@ export function MintMachineView({
                       label="Symbol (Optional)"
                       maxLength={10}
                       value={config.symbol}
-                      onChange={(val) => onChangeConfig({ ...config, symbol: val })}
+                      onChange={(val) => onChangeConfig((prev) => ({ ...prev, symbol: val }))}
                       width="100%"
                     />
                     <TextField
                       label="Website (Optional)"
                       value={config.externalUrl}
-                      onChange={(val) => onChangeConfig({ ...config, externalUrl: val })}
+                      onChange={(val) =>
+                        onChangeConfig((prev) => ({ ...prev, externalUrl: val }))
+                      }
                       width="100%"
                     />
                   </div>
@@ -926,13 +1176,13 @@ export function MintMachineView({
                       <button
                         type="button"
                         onClick={() =>
-                          onChangeConfig({
-                            ...config,
+                          onChangeConfig((prev) => ({
+                            ...prev,
                             customTraits: [
-                              ...config.customTraits,
+                              ...prev.customTraits,
                               { trait_type: '', value: '' },
                             ].slice(0, 8),
-                          })
+                          }))
                         }
                         className="inline-flex items-center gap-1 font-heading text-[11px] font-semibold text-[#D81B80] cursor-pointer hover:underline"
                       >
@@ -948,9 +1198,12 @@ export function MintMachineView({
                           placeholder="Trait name"
                           value={trait.trait_type}
                           onChange={(e) => {
-                            const next = [...config.customTraits];
-                            next[index] = { ...next[index], trait_type: e.target.value };
-                            onChangeConfig({ ...config, customTraits: next });
+                            const val = e.target.value;
+                            onChangeConfig((prev) => {
+                              const next = [...prev.customTraits];
+                              next[index] = { ...next[index], trait_type: val };
+                              return { ...prev, customTraits: next };
+                            });
                           }}
                           className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-[#FFF8EE]/70 border border-[#1F1916]/15 font-body text-xs text-[#1F1916]"
                         />
@@ -959,9 +1212,12 @@ export function MintMachineView({
                           placeholder="Value"
                           value={trait.value}
                           onChange={(e) => {
-                            const next = [...config.customTraits];
-                            next[index] = { ...next[index], value: e.target.value };
-                            onChangeConfig({ ...config, customTraits: next });
+                            const val = e.target.value;
+                            onChangeConfig((prev) => {
+                              const next = [...prev.customTraits];
+                              next[index] = { ...next[index], value: val };
+                              return { ...prev, customTraits: next };
+                            });
                           }}
                           className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-[#FFF8EE]/70 border border-[#1F1916]/15 font-body text-xs text-[#1F1916]"
                         />
@@ -969,10 +1225,10 @@ export function MintMachineView({
                           type="button"
                           aria-label="Remove trait"
                           onClick={() =>
-                            onChangeConfig({
-                              ...config,
-                              customTraits: config.customTraits.filter((_, idx) => idx !== index),
-                            })
+                            onChangeConfig((prev) => ({
+                              ...prev,
+                              customTraits: prev.customTraits.filter((_, idx) => idx !== index),
+                            }))
                           }
                           className="p-1.5 rounded-lg text-[#6C5E54] hover:text-[#D81B80] cursor-pointer"
                         >
@@ -1001,7 +1257,7 @@ export function MintMachineView({
                   type="button"
                   aria-pressed="true"
                   data-testid="protocol-solana-btn"
-                  onClick={() => onChangeConfig({ ...config, protocol: 'solana' })}
+                  onClick={() => onChangeConfig((prev) => ({ ...prev, protocol: 'solana' }))}
                   className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#1F1916] text-[#FFF9FB] border border-[#FFF8EE]/35 font-heading text-xs font-semibold cursor-pointer shadow-sm"
                 >
                   <svg
@@ -1046,11 +1302,12 @@ export function MintMachineView({
                   <button
                     type="button"
                     onClick={() => {
+                      const addr = publicKey.toBase58();
                       setFieldErrors((prev) => ({ ...prev, beneficiaryAddress: undefined }));
-                      onChangeConfig({
-                        ...config,
-                        beneficiaryAddress: publicKey.toBase58(),
-                      });
+                      onChangeConfig((prev) => ({
+                        ...prev,
+                        beneficiaryAddress: addr,
+                      }));
                     }}
                     className="font-heading text-[11px] font-semibold text-[#D81B80] hover:underline cursor-pointer"
                   >
@@ -1065,7 +1322,7 @@ export function MintMachineView({
                 value={config.beneficiaryAddress}
                 onChange={(e) => {
                   const nextVal = e.target.value;
-                  onChangeConfig({ ...config, beneficiaryAddress: nextVal });
+                  onChangeConfig((prev) => ({ ...prev, beneficiaryAddress: nextVal }));
                   const clean = nextVal.trim();
                   if (clean && !isValidSolanaAddress(clean)) {
                     setFieldErrors((prev) => ({
@@ -1154,7 +1411,10 @@ export function MintMachineView({
                   aria-selected={config.publishMode === 'mintmarket-listing'}
                   onClick={() => {
                     setActionError('');
-                    onChangeConfig({ ...config, publishMode: 'mintmarket-listing' });
+                    onChangeConfig((prev) => ({
+                      ...prev,
+                      publishMode: 'mintmarket-listing',
+                    }));
                   }}
                   className={`py-2 px-3 rounded-lg font-heading text-xs font-semibold cursor-pointer transition-all ${
                     config.publishMode === 'mintmarket-listing'
@@ -1170,7 +1430,7 @@ export function MintMachineView({
                   aria-selected={config.publishMode === 'self-mint'}
                   onClick={() => {
                     setActionError('');
-                    onChangeConfig({ ...config, publishMode: 'self-mint' });
+                    onChangeConfig((prev) => ({ ...prev, publishMode: 'self-mint' }));
                   }}
                   className={`py-2 px-3 rounded-lg font-heading text-xs font-semibold cursor-pointer transition-all ${
                     config.publishMode === 'self-mint'
@@ -1301,26 +1561,26 @@ export function MintMachineView({
                 </div>
                 <div className="flex flex-wrap items-center gap-3 font-heading text-xs">
                   {mintConfirmation.txSignature && (
-                    <a
-                      href={getSolanaExplorerTxUrl(mintConfirmation.txSignature)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-[#D81B80] font-semibold hover:underline"
-                    >
-                      <span>View Transaction</span>
-                      <ExternalLink size={12} />
-                    </a>
+                    <div className="inline-flex items-center gap-1.5">
+                      <span className="text-[#4B4039] font-medium">Tx:</span>
+                      <ExplorerButtonGroup
+                        type="tx"
+                        target={mintConfirmation.txSignature}
+                        variant="compact"
+                        titlePrefix="Verify transaction on"
+                      />
+                    </div>
                   )}
                   {mintConfirmation.assetAddress && (
-                    <a
-                      href={getSolanaExplorerAddressUrl(mintConfirmation.assetAddress)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-[#1F1916] font-semibold hover:underline"
-                    >
-                      <span>View Collectible</span>
-                      <ExternalLink size={12} />
-                    </a>
+                    <div className="inline-flex items-center gap-1.5">
+                      <span className="text-[#4B4039] font-medium">Asset:</span>
+                      <ExplorerButtonGroup
+                        type="address"
+                        target={mintConfirmation.assetAddress}
+                        variant="compact"
+                        titlePrefix="Inspect collectible on"
+                      />
+                    </div>
                   )}
                   {mintConfirmation.listingPath && (
                     <a
@@ -1364,15 +1624,24 @@ export function MintMachineView({
                   <button
                     type="button"
                     onClick={() => {
+                      const prevDraftId = configRef.current.uploadedMedia?.draftMediaId;
+                      if (configRef.current.uploadedMedia?.localBlobUrl?.startsWith('blob:')) {
+                        try {
+                          URL.revokeObjectURL(configRef.current.uploadedMedia.localBlobUrl);
+                        } catch {
+                          // Ignore
+                        }
+                      }
+                      clearPersistedStudioDraft(prevDraftId);
                       setMintConfirmation(null);
                       setActionError('');
                       setFieldErrors({});
-                      onChangeConfig({
-                        ...configRef.current,
+                      onChangeConfig((prev) => ({
+                        ...prev,
                         name: '',
                         sidenote: '',
                         uploadedMedia: null,
-                      });
+                      }));
                     }}
                     className="inline-flex items-center gap-1 text-[#1F1916] font-semibold hover:text-[#D81B80] cursor-pointer"
                   >

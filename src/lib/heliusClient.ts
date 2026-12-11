@@ -253,10 +253,70 @@ export async function fetchWalletSolBalance(
   return lamports / LAMPORTS_PER_SOL;
 }
 
+export interface MultiExplorerItem {
+  id: 'solana-explorer' | 'solscan' | 'solana-fm';
+  name: string;
+  shortLabel: string;
+  url: string;
+}
+
+export interface MultiExplorerLinks {
+  solanaExplorer: string;
+  solscan: string;
+  solanaFm: string;
+  all: MultiExplorerItem[];
+}
+
+export function getMultiExplorerLinks(
+  type: 'tx' | 'address',
+  target: string
+): MultiExplorerLinks {
+  const clean = encodeURIComponent(target.trim());
+  const solanaExplorer =
+    type === 'tx'
+      ? `https://explorer.solana.com/tx/${clean}`
+      : `https://explorer.solana.com/address/${clean}`;
+  const solscan =
+    type === 'tx'
+      ? `https://solscan.io/tx/${clean}`
+      : `https://solscan.io/account/${clean}`;
+  const solanaFm =
+    type === 'tx'
+      ? `https://solana.fm/tx/${clean}`
+      : `https://solana.fm/address/${clean}`;
+
+  return {
+    solanaExplorer,
+    solscan,
+    solanaFm,
+    all: [
+      {
+        id: 'solana-explorer',
+        name: 'Solana Explorer',
+        shortLabel: 'Explorer',
+        url: solanaExplorer,
+      },
+      {
+        id: 'solscan',
+        name: 'Solscan',
+        shortLabel: 'Solscan',
+        url: solscan,
+      },
+      {
+        id: 'solana-fm',
+        name: 'SolanaFM',
+        shortLabel: 'SolanaFM',
+        url: solanaFm,
+      },
+    ],
+  };
+}
+
 export function getSolanaExplorerTxUrl(signature: string): string {
-  return `https://explorer.solana.com/tx/${encodeURIComponent(signature)}`;
+  return getMultiExplorerLinks('tx', signature).solanaExplorer;
 }
 
 export function getSolanaExplorerAddressUrl(address: string): string {
-  return `https://explorer.solana.com/address/${encodeURIComponent(address)}`;
+  return getMultiExplorerLinks('address', address).solanaExplorer;
 }
+

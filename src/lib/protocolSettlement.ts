@@ -868,3 +868,93 @@ export async function inspectAndAuditAtomicTransaction(
     coreAssetPubkey,
   };
 }
+
+export interface HeliusWebhookTxLike {
+  signature?: string;
+  type?: string;
+  meta?: { err?: unknown };
+  transactionError?: unknown;
+  err?: unknown;
+  accountData?: Array<{ account?: string }>;
+  instructions?: Array<{ accounts?: string[]; programId?: string }>;
+  nativeTransfers?: Array<{ fromUserAccount?: string; toUserAccount?: string; amount?: number }>;
+}
+
+export function extractHeliusAccountKeys(tx: HeliusWebhookTxLike): string[] {
+  const keys = new Set<string>();
+  if (Array.isArray(tx.accountData)) {
+    for (const item of tx.accountData) {
+      if (item && typeof item.account === 'string' && item.account.trim()) {
+        keys.add(item.account.trim());
+      }
+    }
+  }
+  if (Array.isArray(tx.instructions)) {
+    for (const ix of tx.instructions) {
+      if (ix && Array.isArray(ix.accounts)) {
+        for (const acc of ix.accounts) {
+          if (typeof acc === 'string' && acc.trim()) {
+            keys.add(acc.trim());
+          }
+        }
+      }
+    }
+  }
+  if (Array.isArray(tx.nativeTransfers)) {
+    for (const tr of tx.nativeTransfers) {
+      if (tr?.fromUserAccount) keys.add(tr.fromUserAccount.trim());
+      if (tr?.toUserAccount) keys.add(tr.toUserAccount.trim());
+    }
+  }
+  return Array.from(keys);
+}
+
+/**
+ * Normalizes incoming Helius/Solana webhook payloads and strictly omits
+ * errored, cancelled, reverted, malformed, or duplicate transaction signatures.
+ */
+export function filterConfirmedWebhookTransactions<T extends HeliusWebhookTxLike>(
+  payload: unknown,
+  seenSignatures?: Set<string>
+): Array<{ signature: string; tx: T; accountKeys: string[] }> {
+  const rawList: unknown[] = Array.isArray(payload)
+    ? payload
+    : payload && typeof payload === 'object'
+      ? [payload]
+      : [];
+
+  const accepted: Array<{ signature: string; tx: T; accountKeys: string[] }> = [];
+
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const tx = item as T;
+
+    // Strictly omit any errored, reverted, simulation-dropped, or cancelled transaction
+    if (tx.meta?.err || tx.transactionError || tx.err) {
+      continue;
+    }
+
+    const signature = typeof tx.signature === 'string' ? tx.signature.trim() : '';
+    if (!signature || signature.length < 32) {
+      continue;
+    }
+
+    if (seenSignatures) {
+      if (seenSignatures.has(signature)) continue;
+      seenSignatures.add(signature);
+      if (seenSignatures.size > 2000) {
+        const oldest = Array.from(seenSignatures).slice(0, 500);
+        for (const old of oldest) seenSignatures.delete(old);
+      }
+    }
+
+    accepted.push({
+      signature,
+      tx,
+      accountKeys: extractHeliusAccountKeys(tx),
+    });
+  }
+
+  return accepted;
+}
+

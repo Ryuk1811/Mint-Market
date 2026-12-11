@@ -27,6 +27,7 @@ export interface Env {
   MINT_MARKET_R2?: R2Bucket;
   MINT_MARKET_DB?: D1Database;
   INDEXNOW_KEY?: string;
+  HELIUS_WEBHOOK_SECRET?: string;
 }
 
 const CANONICAL_TREASURY = '98iB5m7uiZgjnSaLSovHS4qyNpzrZdzgCdFLegTNZqWa';

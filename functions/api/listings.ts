@@ -6,6 +6,7 @@ import {
   verifyEdgeActorOrChallenge,
 } from './security/_helpers';
 import { compressPayloadForStorage } from '../../src/lib/compression';
+import { base64ToBytes } from '../../src/lib/e2eeCrypto';
 import { verifyFirebaseBearerToken } from '../../src/lib/firebaseAuthServer';
 import { submitIndexNowBatch } from '../../src/lib/indexNow';
 import {
@@ -95,6 +96,9 @@ const SettlePatchSchema = z.object({
   cancelMessage: z.string().max(512).optional(),
   cancelSignatureBase58: z.string().max(256).optional(),
   mediaObjectKey: z.string().max(180).optional(),
+  imageDataBase64: z.string().min(8).max(7_500_000).optional(),
+  imageMimeType: z.enum(['image/png', 'image/jpeg', 'image/svg+xml']).optional(),
+  metadata: LazyMintMetadataSchema.optional(),
 });
 
 function randomNonceBase58(): string {
@@ -312,7 +316,7 @@ export const onRequestPost: PagesFunction<Env> = async ({
     'application/json'
   );
 
-  await putCompressedR2Object({
+  const metaPut = await putCompressedR2Object({
     env,
     key: metadataKey,
     bytes: compressedMeta.payload,
@@ -324,6 +328,16 @@ export const onRequestPost: PagesFunction<Env> = async ({
       sha256: sha256 || compressedMeta.sha256,
     },
   });
+
+  if (!metaPut.stored) {
+    return bodyState.respondJson(
+      {
+        ok: false,
+        error: 'Artwork storage is temporarily unavailable. Please try again.',
+      },
+      503
+    );
+  }
 
   if (env.MINT_MARKET_DB) {
     await env.MINT_MARKET_DB.prepare(
@@ -400,6 +414,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({
     env,
     pathname: '/api/listings',
     corsHeaders: guard.corsHeaders,
+    maxBodyBytes: 4 * 1024 * 1024,
   });
   if (!bodyState.ok) return bodyState.response;
 
@@ -425,6 +440,9 @@ export const onRequestPatch: PagesFunction<Env> = async ({
     cancelMessage,
     cancelSignatureBase58,
     mediaObjectKey: explicitMediaKey,
+    imageDataBase64,
+    imageMimeType,
+    metadata: submittedMetadata,
   } = parsed.data;
 
   const metaKey = `metadata/${listingId}.json`;
@@ -475,18 +493,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({
       );
     }
 
-    const txFresh = await consumeSingleUseReplayKey(
-      `tx:${mintTxSignature}`,
-      365 * 24 * 60 * 60 * 1000,
-      env.MINT_MARKET_DB
-    );
-    if (!txFresh) {
-      return bodyState.respondJson(
-        { ok: false, error: 'This transaction has already been used for a purchase.' },
-        409
-      );
-    }
-
     const cosignerSecret = env.MARKETPLACE_COSIGNER_SECRET?.trim();
     const expectedMarkerPubkeys: string[] = [];
     if (cosignerSecret) {
@@ -512,6 +518,18 @@ export const onRequestPatch: PagesFunction<Env> = async ({
           ok: false,
           error: settlement.err ?? 'Solana transaction could not be verified yet.',
         },
+        409
+      );
+    }
+
+    const txFresh = await consumeSingleUseReplayKey(
+      `tx:${mintTxSignature}`,
+      365 * 24 * 60 * 60 * 1000,
+      env.MINT_MARKET_DB
+    );
+    if (!txFresh) {
+      return bodyState.respondJson(
+        { ok: false, error: 'This transaction has already been used for a purchase.' },
         409
       );
     }
@@ -565,12 +583,20 @@ export const onRequestPatch: PagesFunction<Env> = async ({
   );
 
   if (status === 'minted') {
-    let parsedMeta: z.infer<typeof LazyMintMetadataSchema> | undefined;
-    if (storedMetaJson) {
+    let parsedMeta: z.infer<typeof LazyMintMetadataSchema> | undefined = submittedMetadata;
+    if (!parsedMeta && storedMetaJson) {
       try {
         parsedMeta = LazyMintMetadataSchema.parse(JSON.parse(storedMetaJson));
       } catch {
         parsedMeta = undefined;
+      }
+    }
+    let inlineBytes: Uint8Array | undefined;
+    if (imageDataBase64) {
+      try {
+        inlineBytes = base64ToBytes(imageDataBase64);
+      } catch {
+        inlineBytes = undefined;
       }
     }
     archived = await finalizePermanentIpfsArchiveInR2({
@@ -579,6 +605,8 @@ export const onRequestPatch: PagesFunction<Env> = async ({
       permanentImageUri,
       permanentMetadataUri,
       mediaKey,
+      inlineImageBytes: inlineBytes,
+      inlineImageMimeType: imageMimeType,
       fallbackMetadata: parsedMeta,
       originSite: pinnedSite,
     });

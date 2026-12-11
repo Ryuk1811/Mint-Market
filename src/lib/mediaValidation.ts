@@ -48,10 +48,23 @@ function normalizeMimeType(file: File): AllowedMediaMime | null {
   return null;
 }
 
-async function readImageNaturalDimensions(file: File): Promise<BinaryDimensionResult> {
+async function readImageNaturalDimensions(
+  file: File,
+  mimeType: AllowedMediaMime
+): Promise<BinaryDimensionResult> {
+  let blobForDecode: Blob = file;
+  if (file.type !== mimeType) {
+    try {
+      const buf = await file.arrayBuffer();
+      blobForDecode = new Blob([buf], { type: mimeType });
+    } catch {
+      blobForDecode = file;
+    }
+  }
+
   if (typeof createImageBitmap === 'function') {
     try {
-      const bitmap = await createImageBitmap(file);
+      const bitmap = await createImageBitmap(blobForDecode);
       const result = { width: bitmap.width, height: bitmap.height };
       bitmap.close();
       return result;
@@ -61,7 +74,7 @@ async function readImageNaturalDimensions(file: File): Promise<BinaryDimensionRe
   }
 
   return await new Promise<BinaryDimensionResult>((resolve, reject) => {
-    const objectUrl = URL.createObjectURL(file);
+    const objectUrl = URL.createObjectURL(blobForDecode);
     const img = new Image();
     img.onload = () => {
       const dims = { width: img.naturalWidth, height: img.naturalHeight };
@@ -85,7 +98,7 @@ export async function validateMediaFileInBrowser(
   if (file.size > MAX_MEDIA_BYTES) {
     return {
       valid: false,
-      reason: `File size (${formatBytesCompact(file.size)}) exceeds the 2.00 MB limit.`,
+      reason: `File size (${formatBytesCompact(file.size)}) exceeds the ${formatBytesCompact(MAX_MEDIA_BYTES)} limit.`,
     };
   }
 
@@ -115,7 +128,7 @@ export async function validateMediaFileInBrowser(
   }
 
   try {
-    const dims = await readImageNaturalDimensions(file);
+    const dims = await readImageNaturalDimensions(file, mimeType);
     const shortestSide = Math.min(dims.width, dims.height);
     if (shortestSide < MIN_MEDIA_DIMENSION_PX) {
       return {

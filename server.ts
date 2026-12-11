@@ -54,11 +54,12 @@ import {
   checkMarkersAvailableOnChain,
   deriveDeterministicMarkerKeypair,
   derivePlatformCosignerKeypair,
+  filterConfirmedWebhookTransactions,
   inspectAndAuditAtomicTransaction,
   resolveServerRpcEndpoint,
   signPlatformLazyMintVoucher,
-  verifyTransactionFinalityOnChain,
   verifyTransactionSettlementOnChain,
+  type HeliusWebhookTxLike,
 } from './src/lib/protocolSettlement';
 import {
   deleteAndVerifyPurgeR2,
@@ -268,6 +269,9 @@ const SettlePatchSchema = z.object({
   cancelMessage: z.string().max(512).optional(),
   cancelSignatureBase58: z.string().max(256).optional(),
   mediaObjectKey: z.string().max(180).optional(),
+  imageDataBase64: z.string().min(8).max(3_200_000).optional(),
+  imageMimeType: z.enum(['image/png', 'image/jpeg', 'image/svg+xml']).optional(),
+  metadata: LazyMintMetadataSchema.optional(),
 });
 
 const PrepareMintSchema = z.object({
@@ -278,6 +282,8 @@ const PrepareMintSchema = z.object({
     .refine(isValidSolanaAddress, 'Enter a valid Solana wallet address.'),
   sha256: z.string().max(128).optional(),
   mediaObjectKey: z.string().max(200).optional(),
+  imageDataBase64: z.string().min(8).max(3_200_000).optional(),
+  imageMimeType: z.enum(['image/png', 'image/jpeg', 'image/svg+xml']).optional(),
   originSite: z.string().url().optional(),
   metadata: LazyMintMetadataSchema,
   voucher: LazyMintVoucherSchema.optional(),
@@ -744,7 +750,7 @@ export function createApiRouter() {
           if (multerErr.code === 'LIMIT_FILE_SIZE') {
             res.status(413).json({
               ok: false,
-              error: 'Image file exceeds the 2.00 MB maximum upload limit.',
+              error: 'Image file exceeds the 5.00 MB maximum upload limit.',
             });
             return;
           }
@@ -779,7 +785,7 @@ export function createApiRouter() {
         return;
       }
       if (buffer.byteLength > MAX_MEDIA_BYTES) {
-        await respondJson({ ok: false, error: 'Image exceeds 2.00 MB limit.' }, 413);
+        await respondJson({ ok: false, error: 'Image exceeds 5.00 MB limit.' }, 413);
         return;
       }
 
@@ -1537,10 +1543,6 @@ export function createApiRouter() {
         });
         return;
       }
-      inMemorySettlingLocks.set(data.listingId, {
-        buyerPubkey: data.buyerOrCreatorPubkey,
-        expiresAtMs: Date.now() + 90_000,
-      });
     } else if (!sha) {
       res.status(400).json({
         ok: false,
@@ -1605,49 +1607,60 @@ export function createApiRouter() {
       return;
     }
 
-    const mediaKey =
-      data.mediaObjectKey ||
-      extractR2KeyFromUrl(data.metadata.image) ||
-      extractR2KeyFromUrl(data.metadata.properties?.files?.[0]?.uri);
-
-    if (!mediaKey) {
-      res.status(400).json({ ok: false, error: 'Artwork file link is missing.' });
-      return;
-    }
-
     let rawMediaBytes: Uint8Array | null = null;
-    let mediaMimeType = 'image/png';
-    const r2Obj = await getR2Object(process.env, mediaKey);
-    if (r2Obj) {
-      rawMediaBytes =
-        r2Obj.contentEncoding === 'gzip'
-          ? await gzipDecompressBytes(r2Obj.bytes)
-          : r2Obj.bytes;
-      mediaMimeType = r2Obj.contentType || 'image/png';
-    } else if (mediaKey.startsWith('media/')) {
-      const localName = mediaKey.slice('media/'.length);
-      if (/^[a-zA-Z0-9-]+\.(png|jpg|svg)$/.test(localName)) {
-        try {
-          const buf = await fs.readFile(path.join(UPLOAD_STORAGE_DIR, localName));
-          rawMediaBytes = new Uint8Array(buf);
-          mediaMimeType = localName.endsWith('.png')
-            ? 'image/png'
-            : localName.endsWith('.svg')
-              ? 'image/svg+xml'
-              : 'image/jpeg';
-        } catch {
-          rawMediaBytes = null;
+    let mediaMimeType: string = data.imageMimeType || 'image/png';
+
+    if (data.imageDataBase64) {
+      try {
+        rawMediaBytes = base64ToBytes(data.imageDataBase64);
+      } catch {
+        res.status(400).json({ ok: false, error: 'Could not read artwork data for preparation.' });
+        return;
+      }
+    } else {
+      const mediaKey =
+        data.mediaObjectKey ||
+        extractR2KeyFromUrl(data.metadata.image) ||
+        extractR2KeyFromUrl(data.metadata.properties?.files?.[0]?.uri);
+
+      if (!mediaKey) {
+        res.status(400).json({ ok: false, error: 'Artwork file link is missing.' });
+        return;
+      }
+
+      const r2Obj = await getR2Object(process.env, mediaKey);
+      if (r2Obj) {
+        rawMediaBytes =
+          r2Obj.contentEncoding === 'gzip'
+            ? await gzipDecompressBytes(r2Obj.bytes)
+            : r2Obj.bytes;
+        mediaMimeType = r2Obj.contentType || 'image/png';
+      } else if (mediaKey.startsWith('media/')) {
+        const localName = mediaKey.slice('media/'.length);
+        if (/^[a-zA-Z0-9-]+\.(png|jpg|svg)$/.test(localName)) {
+          try {
+            const buf = await fs.readFile(path.join(UPLOAD_STORAGE_DIR, localName));
+            rawMediaBytes = new Uint8Array(buf);
+            mediaMimeType = localName.endsWith('.png')
+              ? 'image/png'
+              : localName.endsWith('.svg')
+                ? 'image/svg+xml'
+                : 'image/jpeg';
+          } catch {
+            rawMediaBytes = null;
+          }
         }
       }
     }
 
-    if (!rawMediaBytes) {
+    if (!rawMediaBytes || rawMediaBytes.byteLength === 0) {
       res.status(404).json({ ok: false, error: 'Artwork file could not be found.' });
       return;
     }
 
     try {
       const originSite = data.originSite || resolveRequestOrigin(req);
+      // Strict dry-run CID derivation: zero bytes are written to remote storage before confirmed finality
       const archived = await archivePreMintIpfsBundleToR2({
         env: getServerRuntimeEnv(),
         listingId: data.listingId,
@@ -1656,56 +1669,8 @@ export function createApiRouter() {
         metadata: data.metadata,
         originSite,
         lifecycleStatus: 'pending_finality',
+        dryRun: true,
       });
-
-      if (!archived.storedInR2) {
-        const localIpfsDir = path.join(UPLOAD_STORAGE_DIR, 'ipfs');
-        await fs.mkdir(localIpfsDir, { recursive: true });
-        await fs.writeFile(
-          path.join(localIpfsDir, archived.imageCid),
-          archived.compressedImagePayload
-        );
-        await fs.writeFile(
-          path.join(localIpfsDir, `${archived.imageCid}.meta.json`),
-          JSON.stringify({ contentType: mediaMimeType, codec: archived.imageCodec })
-        );
-        await fs.writeFile(
-          path.join(localIpfsDir, archived.metadataCid),
-          archived.compressedMetadataPayload
-        );
-        await fs.writeFile(
-          path.join(localIpfsDir, `${archived.metadataCid}.meta.json`),
-          JSON.stringify({ contentType: 'application/json', codec: archived.metadataCodec })
-        );
-      }
-
-      if (data.mode === 'market-buy') {
-        const existingListing = inMemoryListings.get(data.listingId);
-        if (existingListing) {
-          inMemoryListings.set(data.listingId, {
-            ...existingListing,
-            permanentImageUri: archived.permanentImageUri,
-            permanentMetadataUri: archived.permanentMetadataUri,
-          });
-        }
-        const stagingMetaKey = `metadata/${data.listingId}.json`;
-        const existingMetaObj = await getR2Object(process.env, stagingMetaKey).catch(() => null);
-        if (existingMetaObj) {
-          await putCompressedR2Object({
-            env: process.env,
-            key: stagingMetaKey,
-            bytes: existingMetaObj.bytes,
-            contentType: 'application/json',
-            codec: existingMetaObj.contentEncoding === 'gzip' ? 'gzip' : 'none',
-            customMetadata: {
-              ...existingMetaObj.customMetadata,
-              'listing-id': data.listingId,
-              'staged-image-cid': archived.imageCid,
-              'staged-metadata-cid': archived.metadataCid,
-            },
-          }).catch(() => undefined);
-        }
-      }
 
       const cosignerKp = await derivePlatformCosignerKeypair(cosignerSecret);
       res.json({
@@ -1857,12 +1822,17 @@ export function createApiRouter() {
       originSite,
       permanentImageUri,
       permanentMetadataUri,
+      sha256,
       cancelMessage,
       cancelSignatureBase58,
       mediaObjectKey: overrideMediaKey,
+      imageDataBase64,
+      imageMimeType,
+      metadata: submittedMetadata,
     } = parsed.data;
 
     const existing = inMemoryListings.get(listingId);
+    const effectiveSha = sha256?.trim().toLowerCase() || existing?.sha256;
 
     if (status === 'minted') {
       if (!mintTxSignature) {
@@ -1872,8 +1842,35 @@ export function createApiRouter() {
         });
         return;
       }
+
+      const cosignerSecret = resolveCosignerSecret();
+      const expectedMarkerPubkeys: string[] = [];
+      if (cosignerSecret) {
+        if (effectiveSha) {
+          const artKp = await deriveDeterministicMarkerKeypair(
+            cosignerSecret,
+            'artwork',
+            effectiveSha
+          );
+          expectedMarkerPubkeys.push(artKp.publicKey.toBase58());
+        } else {
+          const listKp = await deriveDeterministicMarkerKeypair(
+            cosignerSecret,
+            'listing',
+            listingId
+          );
+          expectedMarkerPubkeys.push(listKp.publicKey.toBase58());
+        }
+      }
+
       const rpcUrl = resolveServerRpcEndpoint(getServerRuntimeEnv());
-      const finality = await verifyTransactionFinalityOnChain(rpcUrl, mintTxSignature);
+      const finality = await verifyTransactionSettlementOnChain(rpcUrl, mintTxSignature, {
+        expectedAssetAddress: mintedAssetAddress,
+        expectedBuyerPubkey: buyerPubkey,
+        expectedMarkerPubkeys:
+          expectedMarkerPubkeys.length > 0 ? expectedMarkerPubkeys : undefined,
+        requireTreasuryAccount: true,
+      });
       if (!finality.confirmed) {
         res.status(409).json({
           ok: false,
@@ -1882,8 +1879,8 @@ export function createApiRouter() {
         return;
       }
       inMemorySettlingLocks.delete(listingId);
-      if (existing?.sha256) {
-        inMemoryClaimedSha256.add(existing.sha256);
+      if (effectiveSha) {
+        inMemoryClaimedSha256.add(effectiveSha);
       }
     }
 
@@ -1939,13 +1936,23 @@ export function createApiRouter() {
     let extraPurgeKeys: string[] = [];
 
     if (status === 'minted') {
+      let inlineBytes: Uint8Array | undefined;
+      if (imageDataBase64) {
+        try {
+          inlineBytes = base64ToBytes(imageDataBase64);
+        } catch {
+          inlineBytes = undefined;
+        }
+      }
       archived = await finalizePermanentIpfsArchiveInR2({
         env: process.env,
         listingId,
         permanentImageUri: archived.permanentImageUri,
         permanentMetadataUri: archived.permanentMetadataUri,
         mediaKey,
-        fallbackMetadata: existing?.metadata,
+        inlineImageBytes: inlineBytes,
+        inlineImageMimeType: imageMimeType,
+        fallbackMetadata: submittedMetadata ?? existing?.metadata,
         originSite: resolvedSite,
       });
     } else {
@@ -2160,6 +2167,100 @@ export function createApiRouter() {
     });
   });
 
+  const processedWebhookSignatures = new Set<string>();
+
+  router.post(['/webhook/solana', '/webhook'], async (req: Request, res: Response) => {
+    const webhookSecret = process.env.HELIUS_WEBHOOK_SECRET;
+    if (webhookSecret) {
+      const authHeader = req.headers['authorization'] || req.headers['x-helius-auth'] || req.query['auth'];
+      const token = typeof authHeader === 'string' ? authHeader.replace(/^Bearer\s+/i, '').trim() : '';
+      if (token !== webhookSecret) {
+        res.status(401).json({ ok: false, error: 'Unauthorized webhook caller.' });
+        return;
+      }
+    }
+
+    const confirmedTxs = filterConfirmedWebhookTransactions<HeliusWebhookTxLike>(
+      req.body,
+      processedWebhookSignatures
+    );
+
+    if (confirmedTxs.length === 0) {
+      res.json({ ok: true, processed: 0, message: 'No confirmed transactions to process.' });
+      return;
+    }
+
+    const rpcUrl = resolveServerRpcEndpoint(getServerRuntimeEnv());
+    let processedCount = 0;
+
+    for (const { signature, accountKeys } of confirmedTxs) {
+      try {
+        const audit = await verifyTransactionSettlementOnChain(rpcUrl, signature, {
+          requireTreasuryAccount: true,
+        });
+        if (!audit.confirmed) {
+          continue;
+        }
+
+        const touchesTreasury = accountKeys.includes(PLATFORM_TREASURY_ADDRESS);
+
+        for (const [listingId, listing] of inMemoryListings.entries()) {
+          if (listing.status === 'minted' || listing.status === 'cancelled') continue;
+
+          const isMatchingListing =
+            accountKeys.includes(listing.voucher.beneficiary) ||
+            accountKeys.includes(listing.voucher.creator) ||
+            listing.mintTxSignature === signature;
+
+          if (isMatchingListing && touchesTreasury) {
+            inMemorySettlingLocks.delete(listingId);
+            if (listing.sha256) {
+              inMemoryClaimedSha256.add(listing.sha256);
+            }
+
+            const mediaKey = listing.mediaObjectKey || extractR2KeyFromUrl(listing.metadata.image);
+            const metaKey = listing.metadataObjectKey || `metadata/${listingId}.json`;
+            const archived = await finalizePermanentIpfsArchiveInR2({
+              env: process.env,
+              listingId,
+              mediaKey,
+              fallbackMetadata: listing.metadata,
+              originSite: listing.metadata.origin_provenance?.site,
+            }).catch(() => ({
+              permanentImageUri: listing.permanentImageUri,
+              permanentMetadataUri: listing.permanentMetadataUri,
+            }));
+
+            const keysToPurge = [mediaKey, metaKey].filter((k): k is string => Boolean(k));
+            if (keysToPurge.length > 0) {
+              await deleteAndVerifyPurgeR2(process.env, keysToPurge).catch(() => undefined);
+            }
+
+            inMemoryListings.set(listingId, {
+              ...listing,
+              status: 'minted',
+              storageState: 'purged_sold',
+              purgedAtIso: new Date().toISOString(),
+              mintTxSignature: signature,
+              permanentImageUri: archived.permanentImageUri ?? listing.permanentImageUri,
+              permanentMetadataUri: archived.permanentMetadataUri ?? listing.permanentMetadataUri,
+            });
+
+            processedCount++;
+          }
+        }
+      } catch (err) {
+        console.warn(`[Webhook] Error processing transaction ${signature}:`, err);
+      }
+    }
+
+    res.json({
+      ok: true,
+      processed: processedCount,
+      totalReceived: confirmedTxs.length,
+    });
+  });
+
   return router;
 }
 
@@ -2314,8 +2415,10 @@ async function startServer() {
     })
   );
 
-  // Targeted 4 MB limit specifically for E2EE base64 encrypted image uploads
+  // Targeted 4 MB limits for E2EE base64 image uploads & post-finality self-mint archival
   app.use('/api/upload', express.json({ limit: '4mb' }));
+  app.use('/api/mint/prepare', express.json({ limit: '4mb' }));
+  app.use('/api/listings', express.json({ limit: '4mb' }));
   // Global 64 KB limit for all other API endpoints
   app.use(express.json({ limit: '64kb' }));
 

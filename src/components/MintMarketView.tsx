@@ -14,6 +14,7 @@ import {
 import { NFT_TYPES, getNftTypeMeta } from '../lib/nftTypes';
 import { getCreatorPath, getMarketListingPath } from '../lib/routes';
 import { MIN_LISTING_PRICE_SOL } from '../lib/solanaConfig';
+import { loadPersistedAppState, savePersistedAppState } from '../lib/statePersistence';
 import type {
   AtomicEventEntry,
   MarketplaceEdition,
@@ -70,22 +71,70 @@ export function MintMarketView({
   const { connected, publicKey } = useWallet();
   const { solBalance } = useSolanaSession();
 
-  const [query, setQuery] = useState('');
+  const [initialPersisted] = useState(() => loadPersistedAppState());
+
+  const [query, setQuery] = useState(() => initialPersisted.marketFilters.query);
   const [selectedTypes, setSelectedTypes] = useState<NftType[]>(() =>
-    initialCategory ? [initialCategory] : []
+    initialCategory ? [initialCategory] : initialPersisted.marketFilters.selectedTypes
   );
   const [creatorSlugFilter, setCreatorSlugFilter] = useState<string | null>(
     initialCreatorSlug ?? null
   );
-  const [dateRange, setDateRange] = useState<DateRangeFilter>('all');
-  const [minPriceSol, setMinPriceSol] = useState<number>(MIN_LISTING_PRICE_SOL);
-  const [maxPriceCapSol, setMaxPriceCapSol] = useState<number>(20);
-  const [unboundedMaxPrice, setUnboundedMaxPrice] = useState<boolean>(true);
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [verifiedOnly, setVerifiedOnly] = useState<boolean>(false);
-  const [sortBy, setSortBy] = useState<SortOption>('finest');
-  const [filtersExpanded, setFiltersExpanded] = useState<boolean>(Boolean(initialCategory));
+  const [dateRange, setDateRange] = useState<DateRangeFilter>(
+    () => initialPersisted.marketFilters.dateRange
+  );
+  const [minPriceSol, setMinPriceSol] = useState<number>(
+    () => initialPersisted.marketFilters.minPriceSol
+  );
+  const [maxPriceCapSol, setMaxPriceCapSol] = useState<number>(
+    () => initialPersisted.marketFilters.maxPriceCapSol
+  );
+  const [unboundedMaxPrice, setUnboundedMaxPrice] = useState<boolean>(
+    () => initialPersisted.marketFilters.unboundedMaxPrice
+  );
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(
+    () => initialPersisted.marketFilters.statusFilter
+  );
+  const [verifiedOnly, setVerifiedOnly] = useState<boolean>(
+    () => initialPersisted.marketFilters.verifiedOnly
+  );
+  const [sortBy, setSortBy] = useState<SortOption>(
+    () => initialPersisted.marketFilters.sortBy
+  );
+  const [filtersExpanded, setFiltersExpanded] = useState<boolean>(
+    () => Boolean(initialCategory) || initialPersisted.uiPrefs.marketFiltersExpanded
+  );
   const [activeCardId, setActiveCardId] = useState<string | null>(null);
+
+  useEffect(() => {
+    savePersistedAppState({
+      marketFilters: {
+        query,
+        selectedTypes,
+        dateRange,
+        minPriceSol,
+        maxPriceCapSol,
+        unboundedMaxPrice,
+        statusFilter,
+        verifiedOnly,
+        sortBy,
+      },
+      uiPrefs: {
+        marketFiltersExpanded: filtersExpanded,
+      },
+    });
+  }, [
+    query,
+    selectedTypes,
+    dateRange,
+    minPriceSol,
+    maxPriceCapSol,
+    unboundedMaxPrice,
+    statusFilter,
+    verifiedOnly,
+    sortBy,
+    filtersExpanded,
+  ]);
 
   useEffect(() => {
     if (!initialCategory) return;

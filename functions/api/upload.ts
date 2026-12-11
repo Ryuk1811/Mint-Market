@@ -128,7 +128,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       return respondJson({ ok: false, error: 'Uploaded file is empty.' }, 400);
     }
     if (file.size > MAX_MEDIA_BYTES) {
-      return respondJson({ ok: false, error: 'Image exceeds the 2.00 MB limit.' }, 413);
+      return respondJson({ ok: false, error: 'Image exceeds the 5.00 MB limit.' }, 413);
     }
 
     buffer = new Uint8Array(await file.arrayBuffer());
@@ -146,7 +146,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return respondJson({ ok: false, error: 'Uploaded image file is empty.' }, 400);
   }
   if (buffer.byteLength > MAX_MEDIA_BYTES) {
-    return respondJson({ ok: false, error: 'Image exceeds the 2.00 MB limit.' }, 413);
+    return respondJson({ ok: false, error: 'Image exceeds the 5.00 MB limit.' }, 413);
   }
 
   const actor = await verifyEdgeActorOrChallenge({

@@ -764,7 +764,7 @@ export function resolveRouteSeoAndHtml(
         <ul>
           <li>List on Mint Market: 0.000 SOL upfront (1.00 SOL minimum floor, 91.9% artist payout)</li>
           <li>Direct Self Mint: 0.025 SOL flat fee straight to your connected Solana wallet</li>
-          <li>Formats: PNG, JPG/JPEG, and safe SVG up to 2.00 MB with automatic duplicate protection</li>
+          <li>Formats: PNG, JPG/JPEG, and safe SVG up to 5.00 MB with automatic duplicate protection</li>
         </ul>
       </section>`
     );

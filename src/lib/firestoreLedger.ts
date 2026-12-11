@@ -318,12 +318,13 @@ export async function persistLazyListing(
 }
 
 /**
- * Atomically transitions a Firestore lazy-mint listing from `listed` -> `settling`
- * inside a Firestore transaction to prevent concurrent double-settlement of a 1/1 voucher.
+ * Performs a non-mutating check against Firestore `lazy_listings` before signing,
+ * so aborted, declined, or errored checkouts write zero state to remote storage.
+ * On-chain Marker accounts + Solana consensus guarantee 1-of-1 exclusivity atomically.
  */
 export async function acquireListingSettlementLock(
   listingId: string,
-  buyerPubkey: string
+  _buyerPubkey: string
 ): Promise<{ locked: boolean; remoteTracked: boolean }> {
   if (!auth.currentUser) {
     return { locked: true, remoteTracked: false };
@@ -331,42 +332,24 @@ export async function acquireListingSettlementLock(
 
   const ref = doc(db, LISTINGS_COLLECTION, listingId);
   try {
-    const result = await runTransaction(db, async (tx) => {
-      const snap = await tx.get(ref);
-      if (!snap.exists()) {
-        return { locked: true, remoteTracked: false };
-      }
-      const data = snap.data() as Record<string, unknown>;
-      const status = String(data.status ?? 'listed');
-      if (status === 'minted') {
-        throw new Error('This 1-of-1 artwork has already been sold.');
-      }
-      if (status === 'cancelled') {
-        throw new Error('This listing was cancelled by its creator.');
-      }
-      if (status === 'settling') {
-        const settlingAtMs =
-          typeof data.settlingAtMs === 'number' ? data.settlingAtMs : Date.now();
-        if (Date.now() - settlingAtMs < 90_000 && data.settlingBy !== buyerPubkey) {
-          throw new Error('Another collector is currently checking out this piece. Try again shortly.');
-        }
-      }
-
-      tx.update(ref, {
-        status: 'settling',
-        settlingBy: buyerPubkey,
-        settlingAtMs: Date.now(),
-        updatedAt: serverTimestamp(),
-      });
-      return { locked: true, remoteTracked: true };
-    });
-    return result;
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      return { locked: true, remoteTracked: false };
+    }
+    const data = snap.data() as Record<string, unknown>;
+    const status = String(data.status ?? 'listed');
+    if (status === 'minted') {
+      throw new Error('This 1-of-1 artwork has already been sold.');
+    }
+    if (status === 'cancelled') {
+      throw new Error('This listing was cancelled by its creator.');
+    }
+    return { locked: true, remoteTracked: true };
   } catch (err) {
     if (
       err instanceof Error &&
-      (err.message.includes('already been minted') ||
-        err.message.includes('cancelled') ||
-        err.message.includes('Another collector'))
+      (err.message.includes('already been sold') ||
+        err.message.includes('cancelled'))
     ) {
       throw err;
     }
@@ -374,26 +357,8 @@ export async function acquireListingSettlementLock(
   }
 }
 
-export async function rollbackListingSettlementLock(listingId: string): Promise<void> {
-  if (!auth.currentUser) return;
-  const ref = doc(db, LISTINGS_COLLECTION, listingId);
-  try {
-    await runTransaction(db, async (tx) => {
-      const snap = await tx.get(ref);
-      if (!snap.exists()) return;
-      const data = snap.data() as Record<string, unknown>;
-      if (data.status === 'settling') {
-        tx.update(ref, {
-          status: 'listed',
-          settlingBy: null,
-          settlingAtMs: null,
-          updatedAt: serverTimestamp(),
-        });
-      }
-    });
-  } catch {
-    // Non-fatal rollback cleanup
-  }
+export async function rollbackListingSettlementLock(_listingId: string): Promise<void> {
+  // Read-only pre-finality gate leaves zero pending locks on cancelled or dropped checkouts.
 }
 
 export async function commitListingSettlement(
@@ -404,6 +369,9 @@ export async function commitListingSettlement(
     mintTxSignature: string;
     originSite?: string;
     mediaObjectKey?: string;
+    imageDataBase64?: string;
+    imageMimeType?: 'image/png' | 'image/jpeg' | 'image/svg+xml';
+    metadata?: MarketplaceEdition['metadataPayload'];
     originPointerMemo?: string;
     permanentMetadataUri?: string;
     permanentImageUri?: string;
@@ -421,7 +389,7 @@ export async function commitListingSettlement(
   let permanentImageUri: string | undefined = payload.permanentImageUri;
   let verifiedGone = false;
 
-  // 1. Verify Solana settlement and clean up temporary listing files
+  // 1. Verify confirmed Solana settlement and archive permanent IPFS CID bundle + purge temp staging
   try {
     const resp = await secureApiJson<{
       purgedAtIso?: string;
@@ -439,6 +407,9 @@ export async function commitListingSettlement(
         mintTxSignature: payload.mintTxSignature,
         originSite: payload.originSite,
         mediaObjectKey: payload.mediaObjectKey,
+        ...(payload.imageDataBase64 ? { imageDataBase64: payload.imageDataBase64 } : {}),
+        ...(payload.imageMimeType ? { imageMimeType: payload.imageMimeType } : {}),
+        ...(payload.metadata ? { metadata: payload.metadata } : {}),
         permanentMetadataUri: payload.permanentMetadataUri,
         permanentImageUri: payload.permanentImageUri,
         sha256: payload.sha256,
@@ -978,7 +949,7 @@ export async function saveCreatorProfileWithSlug(input: {
       method: 'POST',
       headers: { Authorization: `Bearer ${idToken}` },
       body: {
-        paths: [`/creator/${savedProfile.slug}`, '/sitemap-creators.xml'],
+        urls: [`/creator/${savedProfile.slug}`, '/sitemap-creators.xml'],
       },
     }).catch(() => undefined);
   }

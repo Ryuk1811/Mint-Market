@@ -263,6 +263,8 @@ export async function prepareMintOnServer(input: {
   buyerOrCreatorPubkey: string;
   sha256?: string;
   mediaObjectKey?: string;
+  imageDataBase64?: string;
+  imageMimeType?: AllowedMediaMime;
   originSite: string;
   metadata: LazyMintMetadata;
   voucher?: LazyMintVoucher;
@@ -308,6 +310,8 @@ export async function prepareMintOnServer(input: {
         buyerOrCreatorPubkey: input.buyerOrCreatorPubkey,
         sha256: input.sha256,
         mediaObjectKey: input.mediaObjectKey,
+        imageDataBase64: input.imageDataBase64,
+        imageMimeType: input.imageMimeType,
         originSite: input.originSite,
         metadata: input.metadata,
         voucher: input.voucher,
@@ -786,9 +790,72 @@ export async function buildAtomicBuyAndMintTransaction(
   };
 }
 
+async function confirmTransactionWithWsFallback(
+  connection: Connection,
+  signature: string,
+  blockhash: string,
+  lastValidBlockHeight: number
+): Promise<void> {
+  const confirmPromise = connection
+    .confirmTransaction(
+      {
+        signature,
+        blockhash,
+        lastValidBlockHeight,
+      },
+      'confirmed'
+    )
+    .then((res) => {
+      if (res.value.err) {
+        throw new Error('Transaction did not confirm on Solana. Please check your wallet activity.');
+      }
+    });
+
+  let subId: number | null = null;
+  const wsPromise = new Promise<void>((resolve, reject) => {
+    try {
+      subId = connection.onSignatureWithOptions(
+        signature,
+        (result) => {
+          if (!('err' in result)) {
+            return;
+          }
+          if (subId !== null) {
+            try {
+              void connection.removeSignatureListener(subId);
+            } catch {
+              // ignore cleanup error
+            }
+          }
+          if (result.err) {
+            reject(new Error('Transaction was reverted on-chain.'));
+          } else {
+            resolve();
+          }
+        },
+        { commitment: 'confirmed' }
+      );
+    } catch {
+      // WebSocket may be unsupported on some HTTP-only endpoints; confirmPromise settles
+    }
+  });
+
+  try {
+    await Promise.race([confirmPromise, wsPromise]);
+  } finally {
+    if (subId !== null) {
+      try {
+        void connection.removeSignatureListener(subId);
+      } catch {
+        // ignore cleanup error
+      }
+    }
+  }
+}
+
 /**
  * Executes the complete single-approval Buy & Mint flow:
- * 1. Prepares permanent artwork record and checks duplicate locks
+ * 1. Prepares permanent artwork metadata record and checks duplicate locks in-memory
  * 2. Builds single transaction (8.1% Treasury + 91.9% Creator + Uniqueness locks + Unfrozen 1-of-1)
  * 3. Server verifies instructions and co-signs
  * 4. Prompts buyer wallet once and confirms on Solana
@@ -831,20 +898,12 @@ export async function executeAtomicBuyAndMint(
   );
   onStage?.('confirming', 'Confirming on Solana...');
 
-  const confirmation = await connection.confirmTransaction(
-    {
-      signature: txSignature,
-      blockhash: built.blockhash,
-      lastValidBlockHeight: built.lastValidBlockHeight,
-    },
-    'confirmed'
+  await confirmTransactionWithWsFallback(
+    connection,
+    txSignature,
+    built.blockhash,
+    built.lastValidBlockHeight
   );
-
-  if (confirmation.value.err) {
-    throw new Error(
-      'Transaction did not confirm on Solana. Please check your wallet activity.'
-    );
-  }
 
   onStage?.('committed', 'Purchase confirmed on Solana.');
   return {
@@ -873,6 +932,7 @@ export interface CreatorSelfMintParams {
   beneficiaryAddress: string;
   imageUrl: string;
   imageMimeType: AllowedMediaMime;
+  imageDataBase64?: string;
   mediaObjectKey?: string;
   symbol?: string;
   externalUrl?: string;
@@ -886,6 +946,7 @@ export interface CreatorSelfMintParams {
 /**
  * Mint Machine Mode 2 ("Self Mint"):
  * Strictly Wallet-Only (no Firebase auth needed).
+ * Zero remote storage writes occur prior to confirmed Solana transaction finality.
  * Single-signed atomic transaction fee: 0.025 SOL.
  * Mints an unfrozen 1-of-1 immutable Metaplex Core NFT directly into creator wallet AND locks
  * the Native artwork SHA-256 Marker so the same artwork cannot bypass Mint Market's 8.1% flow.
@@ -939,6 +1000,8 @@ export async function executeCreatorSelfMint(
     buyerOrCreatorPubkey: creatorPubkey.toBase58(),
     sha256: params.sha256,
     mediaObjectKey: params.mediaObjectKey,
+    imageDataBase64: params.imageDataBase64,
+    imageMimeType: params.imageMimeType,
     originSite: params.origin,
     metadata,
     wallet,
@@ -1147,18 +1210,12 @@ export async function executeCreatorSelfMint(
   const txSignature = await signAndBroadcastPartiallySignedTx(wallet, connection, coSignedTx);
 
   onStage?.('confirming', 'Confirming artwork on Solana...');
-  const confirmation = await connection.confirmTransaction(
-    {
-      signature: txSignature,
-      blockhash,
-      lastValidBlockHeight,
-    },
-    'confirmed'
+  await confirmTransactionWithWsFallback(
+    connection,
+    txSignature,
+    blockhash,
+    lastValidBlockHeight
   );
-
-  if (confirmation.value.err) {
-    throw new Error('Mint transaction did not confirm on Solana. Please check your wallet.');
-  }
 
   onStage?.('committed', '1-of-1 edition minted to your wallet.');
   return {

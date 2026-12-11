@@ -25,7 +25,7 @@ const UploadRequestSchema = z.object({
     .max(80)
     .regex(/^[a-zA-Z0-9._-]+$/, 'File name may only contain letters, numbers, dots, underscores, or hyphens.'),
   contentType: z.string().refine((t) => ALLOWED_MIME_TYPES.has(t), 'Only PNG, JPG, SVG, or artwork info files are allowed.'),
-  byteSize: z.number().int().positive().max(MAX_MEDIA_BYTES, 'Maximum file size is 2 MB.'),
+  byteSize: z.number().int().positive().max(MAX_MEDIA_BYTES, 'Maximum file size is 5 MB.'),
   challengeToken: z.string().min(16).max(512),
   authMessage: z.string().min(16).max(512),
   authSignatureBase58: z.string().min(64).max(128),

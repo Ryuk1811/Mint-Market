@@ -3,6 +3,7 @@ import { computeFluidArtworkHeightPx } from '../utils/responsiveScale';
 
 interface NativeArtworkFrameProps {
   src: string;
+  fallbackSrc?: string;
   alt: string;
   initialWidth?: number;
   initialHeight?: number;
@@ -19,10 +20,11 @@ interface NativeArtworkFrameProps {
  * - Zero cropping (never uses object-cover)
  * - Zero squishing (frame proportions equal naturalWidth / naturalHeight)
  * - Zero upscaling beyond natural pixel dimensions for raster artworks
- * - Fills 100% of the inner frame edge-to-edge with no empty margins
+ * - Automatic primary -> fallbackSrc recovery (prevents broken-image [?] icons in Safari/WebKit)
  */
 export function NativeArtworkFrame({
   src,
+  fallbackSrc,
   alt,
   initialWidth,
   initialHeight,
@@ -34,6 +36,8 @@ export function NativeArtworkFrame({
   fallbackTitle,
 }: NativeArtworkFrameProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
     width: 0,
     height: maxHeightPx,
@@ -49,10 +53,24 @@ export function NativeArtworkFrame({
     }
     return null;
   });
+
+  const cleanPrimarySrc = typeof src === 'string' ? src.trim() : '';
+  const cleanFallbackSrc =
+    typeof fallbackSrc === 'string' && fallbackSrc.trim() !== cleanPrimarySrc
+      ? fallbackSrc.trim()
+      : '';
+
+  const [usingFallback, setUsingFallback] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
 
+  const activeSrc = usingFallback
+    ? cleanFallbackSrc
+    : cleanPrimarySrc || cleanFallbackSrc;
+
   useEffect(() => {
-    setLoadFailed(false);
+    setUsingFallback(false);
+    setLoadFailed(!cleanPrimarySrc && !cleanFallbackSrc);
+
     if (
       typeof initialWidth === 'number' &&
       initialWidth > 0 &&
@@ -68,7 +86,20 @@ export function NativeArtworkFrame({
     } else {
       setNaturalSize((prev) => (prev === null ? prev : null));
     }
-  }, [src, initialWidth, initialHeight]);
+  }, [cleanPrimarySrc, cleanFallbackSrc, initialWidth, initialHeight]);
+
+  // Catch cached/synchronous decode failures where img.complete === true && naturalWidth === 0
+  useEffect(() => {
+    const imgEl = imgRef.current;
+    if (!imgEl || !activeSrc) return;
+    if (imgEl.complete && imgEl.naturalWidth === 0) {
+      if (!usingFallback && cleanFallbackSrc) {
+        setUsingFallback(true);
+      } else {
+        setLoadFailed(true);
+      }
+    }
+  }, [activeSrc, usingFallback, cleanFallbackSrc]);
 
   useEffect(() => {
     const node = stageRef.current;
@@ -120,37 +151,46 @@ export function NativeArtworkFrame({
   const natW = naturalSize?.width ?? 0;
   const natH = naturalSize?.height ?? 0;
   const vectorImage =
-    isVectorSvg || src.toLowerCase().includes('.svg') || src.startsWith('data:image/svg+xml');
-  const effectiveMaxHeightPx = stageSize.height > 0 ? Math.min(maxHeightPx, stageSize.height) : maxHeightPx;
+    isVectorSvg ||
+    activeSrc.toLowerCase().includes('.svg') ||
+    activeSrc.startsWith('data:image/svg+xml');
+  const effectiveMaxHeightPx =
+    stageSize.height > 0 ? Math.min(maxHeightPx, stageSize.height) : maxHeightPx;
 
   let computedFrameStyle: React.CSSProperties;
-  if (natW > 0 && natH > 0 && stageSize.width > 0) {
-    const maxStageW = stageSize.width;
+  if (natW > 0 && natH > 0) {
+    const fallbackStageW = Math.min(360, effectiveMaxHeightPx * 1.4);
+    const maxStageW = stageSize.width > 0 ? stageSize.width : fallbackStageW;
     const maxStageH = effectiveMaxHeightPx;
     const maxScale = vectorImage ? Number.POSITIVE_INFINITY : 1;
     const scale = Math.min(maxScale, maxStageW / natW, maxStageH / natH);
-    const frameWidth = Math.max(1, Math.floor(natW * scale));
-    const frameHeight = Math.max(1, Math.floor(natH * scale));
+    const frameWidth = Math.max(48, Math.floor(natW * scale));
+    const frameHeight = Math.max(48, Math.floor(natH * scale));
     computedFrameStyle = {
       width: `${frameWidth}px`,
       height: `${frameHeight}px`,
       maxWidth: '100%',
       maxHeight: `${effectiveMaxHeightPx}px`,
-    };
-  } else if (natW > 0 && natH > 0) {
-    computedFrameStyle = {
-      aspectRatio: `${natW} / ${natH}`,
-      maxWidth: vectorImage ? '100%' : `min(100%, ${natW}px)`,
-      maxHeight: vectorImage
-        ? `${effectiveMaxHeightPx}px`
-        : `${Math.min(effectiveMaxHeightPx, natH)}px`,
+      flexShrink: 0,
     };
   } else {
+    const boxSize = Math.min(effectiveMaxHeightPx, 240);
     computedFrameStyle = {
+      width: `${boxSize}px`,
+      height: `${boxSize}px`,
       maxWidth: '100%',
       maxHeight: `${effectiveMaxHeightPx}px`,
+      flexShrink: 0,
     };
   }
+
+  const handleImageError = () => {
+    if (!usingFallback && cleanFallbackSrc) {
+      setUsingFallback(true);
+      return;
+    }
+    setLoadFailed(true);
+  };
 
   return (
     <div
@@ -158,13 +198,9 @@ export function NativeArtworkFrame({
       style={{ height: `${effectiveMaxHeightPx}px` }}
       className={`w-full flex items-center justify-center ${stageClassName}`}
     >
-      {loadFailed ? (
+      {loadFailed || !activeSrc ? (
         <div
-          style={
-            natW > 0 && natH > 0
-              ? computedFrameStyle
-              : { width: '100%', height: `${Math.min(effectiveMaxHeightPx, 180)}px` }
-          }
+          style={computedFrameStyle}
           className={`mm-glass-well rounded-xl border border-[#FFF8EE]/70 flex flex-col items-center justify-center p-4 text-center ${frameClassName}`}
         >
           <span className="font-heading text-xs font-bold text-[#1F1916] line-clamp-2">
@@ -177,12 +213,16 @@ export function NativeArtworkFrame({
       ) : (
         <div
           style={computedFrameStyle}
-          className={`relative rounded-xl overflow-hidden border border-[#FFF8EE]/75 shadow-sm transition-[border-color,box-shadow] duration-200 ${frameClassName}`}
+          className={`relative rounded-xl overflow-hidden border border-[#FFF8EE]/75 shadow-sm bg-[#1F1916]/5 transition-[border-color,box-shadow] duration-200 ${frameClassName}`}
         >
           <img
-            src={src}
+            ref={imgRef}
+            key={activeSrc}
+            src={activeSrc}
             alt={alt}
             referrerPolicy="no-referrer"
+            loading="eager"
+            decoding="async"
             onLoad={(e) => {
               const nw = e.currentTarget.naturalWidth;
               const nh = e.currentTarget.naturalHeight;
@@ -194,12 +234,8 @@ export function NativeArtworkFrame({
                 );
               }
             }}
-            onError={() => setLoadFailed(true)}
-            className={
-              natW > 0 && natH > 0
-                ? 'block w-full h-full select-none'
-                : 'block w-auto h-auto max-w-full max-h-full select-none'
-            }
+            onError={handleImageError}
+            className="block w-full h-full object-contain select-none"
           />
         </div>
       )}

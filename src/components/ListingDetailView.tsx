@@ -4,14 +4,13 @@ import {
   ArrowLeft,
   Check,
   ChevronRight,
-  ExternalLink,
   Share2,
   ShieldCheck,
   ShoppingBag,
   User as UserIcon,
 } from 'lucide-react';
 import { useState } from 'react';
-import { getSolanaExplorerAddressUrl, getSolanaExplorerTxUrl } from '../lib/heliusClient';
+import { ExplorerButtonGroup } from './ExplorerButtonGroup';
 import { getNftTypeMeta } from '../lib/nftTypes';
 import { getCreatorPath, getMarketFilterPath, getMarketListingPath } from '../lib/routes';
 import type { MarketplaceEdition } from '../types/marketplace';
@@ -306,11 +305,19 @@ export function ListingDetailView({
                   <dt className="text-[#6C5E54] text-[11px]">Published</dt>
                   <dd className="font-semibold text-[#1F1916]">{edition.publishedAtLabel}</dd>
                 </div>
-                <div className="col-span-2">
-                  <dt className="text-[#6C5E54] text-[11px]">Creator Payout Wallet</dt>
-                  <dd className="font-semibold text-[#1F1916] tabular-nums">
-                    {truncateAddress(edition.beneficiaryAddress, 8, 8)}
-                  </dd>
+                <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#1F1916]/8">
+                  <div>
+                    <dt className="text-[#6C5E54] text-[11px]">Creator Payout Wallet</dt>
+                    <dd className="font-semibold text-[#1F1916] tabular-nums">
+                      {truncateAddress(edition.beneficiaryAddress, 8, 8)}
+                    </dd>
+                  </div>
+                  <ExplorerButtonGroup
+                    type="address"
+                    target={edition.beneficiaryAddress}
+                    variant="compact"
+                    titlePrefix="Audit payout wallet on"
+                  />
                 </div>
               </dl>
 
@@ -329,28 +336,38 @@ export function ListingDetailView({
               )}
 
               {(edition.mintTxSignature || edition.mintedAssetAddress) && (
-                <div className="pt-3 border-t border-[#1F1916]/10 flex flex-wrap items-center gap-4 font-heading text-xs">
+                <div className="pt-3 border-t border-[#1F1916]/10 space-y-2 font-heading text-xs">
                   {edition.mintTxSignature && (
-                    <a
-                      href={getSolanaExplorerTxUrl(edition.mintTxSignature)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-[#D81B80] font-semibold hover:underline"
-                    >
-                      <span>View Transaction</span>
-                      <ExternalLink size={12} />
-                    </a>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[#4B4039] font-medium">Mint Transaction:</span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-[11px] text-[#D81B80] tabular-nums">
+                          {truncateAddress(edition.mintTxSignature, 4, 4)}
+                        </span>
+                        <ExplorerButtonGroup
+                          type="tx"
+                          target={edition.mintTxSignature}
+                          variant="compact"
+                          titlePrefix="Audit transaction on"
+                        />
+                      </div>
+                    </div>
                   )}
                   {edition.mintedAssetAddress && (
-                    <a
-                      href={getSolanaExplorerAddressUrl(edition.mintedAssetAddress)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-[#1F1916] font-semibold hover:underline"
-                    >
-                      <span>View Collectible</span>
-                      <ExternalLink size={12} />
-                    </a>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[#4B4039] font-medium">On-Chain Asset:</span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-[11px] text-[#1F1916] tabular-nums">
+                          {truncateAddress(edition.mintedAssetAddress, 4, 4)}
+                        </span>
+                        <ExplorerButtonGroup
+                          type="address"
+                          target={edition.mintedAssetAddress}
+                          variant="compact"
+                          titlePrefix="Audit collectible on"
+                        />
+                      </div>
+                    </div>
                   )}
                 </div>
               )}

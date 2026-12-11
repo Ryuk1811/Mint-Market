@@ -39,6 +39,18 @@ import {
   matchesListingSlug,
   validateCreatorSlug,
 } from '../lib/slugs';
+import { sha256Hex, stripNonEssentialMetadata } from '../lib/compression';
+import {
+  STATE_SCHEMA_VERSION,
+  computeNextEditionSequence,
+  mergeEditionsNonDestructive,
+  migratePersistedPayload,
+  reconstructMediaBlobUrl,
+} from '../lib/statePersistence';
+import { getMultiExplorerLinks } from '../lib/heliusClient';
+import { archivePreMintIpfsBundleToR2 } from '../lib/ipfsR2Archive';
+import { filterConfirmedWebhookTransactions } from '../lib/protocolSettlement';
+import type { LazyMintMetadata } from '../lib/lazyMintVoucher';
 import type { CreatorProfile, MarketplaceEdition } from '../types/marketplace';
 
 const TEST_EDITIONS: MarketplaceEdition[] = [
@@ -727,4 +739,267 @@ test('DOCS_PAGES provides 14 substantial grouped chapters including Guides, Trus
   assert.equal(combinedCorpus.includes('Residual after network'), false);
   assert.equal(combinedCorpus.includes('minus actual chain fees'), false);
   assert.equal(combinedCorpus.includes('all-in atomic transaction cap'), false);
+});
+
+test('migratePersistedPayload upgrades v1/v2/v3/corrupt shapes safely without losing valid user data or assuming arbitrary defaults', () => {
+  // Corrupt / null payload yields clean defaults
+  const corrupt = migratePersistedPayload('broken');
+  assert.equal(corrupt.version, STATE_SCHEMA_VERSION);
+  assert.equal(corrupt.uiPrefs.highestSequenceSeen, 0);
+  assert.equal(corrupt.marketFilters.sortBy, 'finest');
+
+  // Legacy v1/v2 payload with legacy property aliases, stale blob URL, and valid data
+  const legacyV2 = {
+    version: 2,
+    studio: {
+      name: 'Sunset Lithograph',
+      craftedBy: 'Studio X',
+      nftType: 'Art',
+      priceSol: 2.5,
+      customTraits: [{ trait_type: 'Medium', value: 'Ink' }],
+      uploadedMedia: {
+        url: 'blob:https://mintmarket.org/expired-blob-id',
+        mimeType: 'image/png',
+        byteSize: 12000,
+        width: 1000,
+        height: 1000,
+        aspectRatioLabel: '1:1',
+        aspectHint: '1:1',
+        fileName: 'art.png',
+        draftMediaId: 'draft-123',
+      },
+    },
+    filters: {
+      query: 'horizon',
+      selectedTypes: ['Art', 'INVALID_TYPE'],
+      sortBy: 'newest',
+      minPriceSol: 0.25, // invalid below floor -> safely clamped to default floor
+      maxPriceCapSol: 12,
+      unboundedMaxPrice: false,
+    },
+    portfolio: {
+      statusFilter: 'sold',
+      searchQuery: 'mm-004',
+    },
+    prefs: {
+      studioOptionalOpen: true,
+      customRpcUrl: 'https://mainnet.helius-rpc.com/?api-key=demo',
+      highestSequenceSeen: 7,
+    },
+    editions: [
+      TEST_EDITIONS[0],
+      { ...TEST_EDITIONS[1], imageUrl: 'blob:https://mintmarket.org/dead-cached' },
+    ],
+  };
+
+  const upgraded = migratePersistedPayload(legacyV2);
+  assert.equal(upgraded.version, STATE_SCHEMA_VERSION);
+  assert.equal(upgraded.migratedFromVersion, 2);
+  assert.equal(upgraded.studioConfig.name, 'Sunset Lithograph');
+  assert.equal(upgraded.studioConfig.uploadedMedia?.url, '');
+  assert.equal(upgraded.studioConfig.uploadedMedia?.draftMediaId, 'draft-123');
+  assert.deepEqual(upgraded.marketFilters.selectedTypes, ['Art']);
+  assert.equal(upgraded.marketFilters.minPriceSol, 1.0);
+  assert.equal(upgraded.marketFilters.maxPriceCapSol, 12);
+  assert.equal(upgraded.portfolioState.statusFilter, 'sold');
+  assert.equal(upgraded.uiPrefs.studioOptionalOpen, true);
+  assert.equal(upgraded.uiPrefs.highestSequenceSeen, 7);
+  // Stale blob edition dropped from cache while valid edition survives
+  assert.equal(upgraded.cachedEditions.length, 1);
+  assert.equal(upgraded.cachedEditions[0].id, TEST_EDITIONS[0].id);
+
+  // Explicit strip of orphan blob: URLs without bytes
+  const strippedBlob = reconstructMediaBlobUrl({
+    url: 'blob:https://mintmarket.org/stale',
+    localBlobUrl: 'blob:https://mintmarket.org/stale',
+    mimeType: 'image/png',
+    byteSize: 100,
+    width: 800,
+    height: 800,
+    aspectRatioLabel: '1:1',
+    aspectHint: '1:1',
+    fileName: 'stale.png',
+  });
+  assert.equal(strippedBlob?.url, '');
+  assert.equal(strippedBlob?.localBlobUrl, undefined);
+});
+
+test('computeNextEditionSequence and mergeEditionsNonDestructive preserve monotonic numbering and live state', () => {
+  assert.equal(computeNextEditionSequence([], [], 0), 1);
+  assert.equal(computeNextEditionSequence(TEST_EDITIONS, [], 0), 5);
+  // Even if catalog fetch returns empty temporarily, persisted watermark prevents sequence regression
+  assert.equal(computeNextEditionSequence([], [], 14), 15);
+  // Respects higher code inside selfMints
+  const highSelfMint: MarketplaceEdition = {
+    ...TEST_EDITIONS[0],
+    id: 'self-high',
+    code: 'MM-022',
+  };
+  assert.equal(computeNextEditionSequence(TEST_EDITIONS, [highSelfMint], 10), 23);
+
+  // Non-destructive merge updates status while retaining items missing from partial fetch
+  const existing = [TEST_EDITIONS[0], TEST_EDITIONS[1]];
+  const partialUpdate: MarketplaceEdition[] = [
+    { ...TEST_EDITIONS[1], status: 'minted' },
+    TEST_EDITIONS[2],
+  ];
+  const merged = mergeEditionsNonDestructive(existing, partialUpdate);
+  assert.equal(merged.length, 3);
+  assert.equal(merged.find((i) => i.id === TEST_EDITIONS[1].id)?.status, 'minted');
+  assert.ok(merged.some((i) => i.id === TEST_EDITIONS[0].id));
+  assert.ok(merged.some((i) => i.id === TEST_EDITIONS[2].id));
+});
+
+test('stripNonEssentialMetadata and sha256Hex produce deterministic normalized artwork hashes', async () => {
+  const svgA = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800"><!-- comment --><rect width="800" height="800"/></svg>';
+  const svgB = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800"><rect width="800" height="800"/></svg>';
+
+  const normA = stripNonEssentialMetadata(new TextEncoder().encode(svgA), 'image/svg+xml');
+  const normB = stripNonEssentialMetadata(new TextEncoder().encode(svgB), 'image/svg+xml');
+  const [hashA, hashB] = await Promise.all([sha256Hex(normA), sha256Hex(normB)]);
+  assert.equal(hashA, hashB);
+  assert.equal(hashA.length, 64);
+});
+
+test('getMultiExplorerLinks builds Solana Explorer, Solscan, and SolanaFM URLs for tx and address', () => {
+  const sig = '5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYjCJjBRnbJLgp8uirBgmQpjKhoR4tjF3ZpRzrFmBV6UjKdiSZkQUW';
+  const txLinks = getMultiExplorerLinks('tx', sig);
+  assert.equal(txLinks.solanaExplorer, `https://explorer.solana.com/tx/${sig}`);
+  assert.equal(txLinks.solscan, `https://solscan.io/tx/${sig}`);
+  assert.equal(txLinks.solanaFm, `https://solana.fm/tx/${sig}`);
+  assert.equal(txLinks.all.length, 3);
+  assert.deepEqual(
+    txLinks.all.map((item) => item.id),
+    ['solana-explorer', 'solscan', 'solana-fm']
+  );
+
+  const addr = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
+  const addrLinks = getMultiExplorerLinks('address', addr);
+  assert.equal(addrLinks.solanaExplorer, `https://explorer.solana.com/address/${addr}`);
+  assert.equal(addrLinks.solscan, `https://solscan.io/account/${addr}`);
+  assert.equal(addrLinks.solanaFm, `https://solana.fm/address/${addr}`);
+  assert.equal(addrLinks.all.length, 3);
+});
+
+test('archivePreMintIpfsBundleToR2 with dryRun returns deterministic CIDv1 URIs with zero R2 writes', async () => {
+  const samplePng = new Uint8Array([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+    0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
+    0x44, 0xae, 0x42, 0x60, 0x82,
+  ]);
+  const sampleMeta: LazyMintMetadata = {
+    name: 'Dry Run Horizon',
+    symbol: 'MM1',
+    description: '1-of-1 test metadata',
+    image: 'https://mintmarket.org/placeholder.png',
+    attributes: [{ trait_type: 'Edition', value: '1 of 1' }],
+    properties: {
+      category: 'image',
+      files: [{ uri: 'https://mintmarket.org/placeholder.png', type: 'image/png' }],
+    },
+  };
+
+  let fetchCalled = false;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    fetchCalled = true;
+    throw new Error('dryRun must not hit network or R2');
+  }) as typeof fetch;
+
+  try {
+    const res1 = await archivePreMintIpfsBundleToR2({
+      env: {},
+      listingId: '11111111-1111-4111-8111-111111111111',
+      imageBytes: samplePng,
+      imageMimeType: 'image/png',
+      metadata: sampleMeta,
+      dryRun: true,
+    });
+    const res2 = await archivePreMintIpfsBundleToR2({
+      env: {},
+      listingId: '11111111-1111-4111-8111-111111111111',
+      imageBytes: samplePng,
+      imageMimeType: 'image/png',
+      metadata: sampleMeta,
+      dryRun: true,
+    });
+
+    assert.equal(fetchCalled, false);
+    assert.equal(res1.storedInR2, false);
+    assert.match(res1.imageCid, /^(bafkrei|bafybei)[a-z2-7]+$/);
+    assert.match(res1.metadataCid, /^(bafkrei|bafybei)[a-z2-7]+$/);
+    assert.equal(res1.permanentImageUri, `https://mintmarket.org/ipfs/${res1.imageCid}`);
+    assert.equal(res1.permanentMetadataUri, `https://mintmarket.org/ipfs/${res1.metadataCid}`);
+    assert.equal(res1.imageCid, res2.imageCid);
+    assert.equal(res1.metadataCid, res2.metadataCid);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('filterConfirmedWebhookTransactions rejects failed, malformed, and duplicate signatures and extracts accountKeys', () => {
+  const validSig1 = '5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYjCJjBRnbJLgp8uirBgmQpjKhoR4tjF3ZpRzrFmBV6UjKdiSZkQUW';
+  const validSig2 = '4Nd1m7Q6k5x9vZpLq3YrTn8wK2bF7cE9hJ1mN4pQ6rS8tU2vW4xY6zA1bC3dE5fG7hJ9kL2mN4pQ6rS8tU2vW4xY';
+  const seen = new Set<string>();
+
+  const payload = [
+    // 1. Rejected: meta.err present
+    {
+      signature: validSig2,
+      meta: { err: { InstructionError: [0, 'Custom'] } },
+      accountData: [{ account: 'AccErrMeta' }],
+    },
+    // 2. Rejected: transactionError present
+    {
+      signature: validSig2,
+      transactionError: 'SimulationFailed',
+      accountData: [{ account: 'AccErrTx' }],
+    },
+    // 3. Rejected: top-level err present
+    {
+      signature: validSig2,
+      err: 'Dropped',
+      accountData: [{ account: 'AccErrTop' }],
+    },
+    // 4. Rejected: missing or short signature
+    {
+      signature: 'too-short',
+      accountData: [{ account: 'AccShort' }],
+    },
+    {
+      accountData: [{ account: 'AccMissing' }],
+    },
+    // 5. Accepted: valid confirmed tx
+    {
+      signature: validSig1,
+      accountData: [{ account: 'WalletA' }, { account: 'WalletB' }],
+      instructions: [{ accounts: ['WalletB', 'AssetC'] }],
+      nativeTransfers: [{ fromUserAccount: 'WalletA', toUserAccount: 'TreasuryD', amount: 1000 }],
+    },
+    // 6. Rejected: duplicate signature in same batch
+    {
+      signature: validSig1,
+      accountData: [{ account: 'WalletDuplicate' }],
+    },
+  ];
+
+  const accepted = filterConfirmedWebhookTransactions(payload, seen);
+  assert.equal(accepted.length, 1);
+  assert.equal(accepted[0].signature, validSig1);
+  assert.deepEqual(accepted[0].accountKeys.sort(), ['AssetC', 'TreasuryD', 'WalletA', 'WalletB']);
+
+  // Duplicate across subsequent webhook delivery is also rejected
+  const secondBatch = filterConfirmedWebhookTransactions(
+    [
+      { signature: validSig1, accountData: [{ account: 'WalletA' }] },
+      { signature: validSig2, accountData: [{ account: 'WalletZ' }] },
+    ],
+    seen
+  );
+  assert.equal(secondBatch.length, 1);
+  assert.equal(secondBatch[0].signature, validSig2);
+  assert.deepEqual(secondBatch[0].accountKeys, ['WalletZ']);
 });

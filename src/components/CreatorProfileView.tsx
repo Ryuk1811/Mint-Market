@@ -10,7 +10,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { fetchPublicCreatorPortfolioData } from '../lib/firestoreLedger';
-import { getSolanaExplorerAddressUrl, getSolanaExplorerTxUrl } from '../lib/heliusClient';
+import { ExplorerButtonGroup } from './ExplorerButtonGroup';
 import { getNftTypeMeta } from '../lib/nftTypes';
 import { getCreatorPath, getMarketFilterPath, getMarketListingPath } from '../lib/routes';
 import type { CreatorProfile, MarketplaceEdition } from '../types/marketplace';
@@ -221,15 +221,15 @@ export function CreatorProfileView({
 
             <div className="flex flex-wrap items-center gap-3 pt-1 font-heading text-xs text-[#4B4039]">
               {profile.walletAddress && (
-                <a
-                  href={getSolanaExplorerAddressUrl(profile.walletAddress)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#E8D8C3]/65 border border-[#FFF8EE]/70 text-[#1F1916] hover:border-[#D81B80]/55 transition-colors tabular-nums"
-                >
+                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#E8D8C3]/65 border border-[#FFF8EE]/70 text-[#1F1916] tabular-nums">
                   <span>Solana: {truncateAddress(profile.walletAddress, 4, 4)}</span>
-                  <ExternalLink size={11} />
-                </a>
+                  <ExplorerButtonGroup
+                    type="address"
+                    target={profile.walletAddress}
+                    variant="compact"
+                    titlePrefix="Verify creator wallet on"
+                  />
+                </div>
               )}
               {profile.websiteUrl && (
                 <a
@@ -437,15 +437,12 @@ export function CreatorProfileView({
                         Direct Wallet Mint
                       </div>
                       {edition.mintTxSignature && (
-                        <a
-                          href={getSolanaExplorerTxUrl(edition.mintTxSignature)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#E8D8C3]/75 text-[#1F1916] font-heading text-[11px] font-semibold hover:bg-[#98E2C6]/45"
-                        >
-                          <span>Explorer</span>
-                          <ExternalLink size={11} />
-                        </a>
+                        <ExplorerButtonGroup
+                          type="tx"
+                          target={edition.mintTxSignature}
+                          variant="compact"
+                          titlePrefix="Audit self-mint tx on"
+                        />
                       )}
                     </>
                   ) : (

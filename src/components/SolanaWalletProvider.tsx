@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -29,6 +30,7 @@ import {
 } from '../lib/heliusClient';
 import { buildSiwsStatement, verifyWalletMessageSignature } from '../lib/lazyMintVoucher';
 import { DEFAULT_MAINNET_RPC_URL } from '../lib/solanaConfig';
+import { loadPersistedAppState, savePersistedAppState } from '../lib/statePersistence';
 import type { AtomicEventEntry, WalletCoreAsset } from '../types/marketplace';
 import {
   MINT_MARKET_PLATFORM_NAME,
@@ -131,15 +133,89 @@ function SolanaSessionBridge({
     }
   }, [connection, connected, publicKey, rpcStatus.endpoint]);
 
+  const lastWalletRefreshRef = useRef<number>(0);
+
   useEffect(() => {
     if (!connected || !publicKey) {
       setSolBalance((prev) => (prev === null ? prev : null));
       setCoreAssets((prev) => (prev.length === 0 ? prev : []));
+      setDasSupported(false);
       setSiwsVerifiedAddress((prev) => (prev === null ? prev : null));
       return;
     }
+
+    lastWalletRefreshRef.current = Date.now();
     void refreshWalletData();
-  }, [connected, publicKey, refreshWalletData]);
+
+    let active = true;
+    let accountSubId: number | null = null;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const triggerThrottledRefresh = (minGapMs = 10_000) => {
+      if (!active) return;
+      const now = Date.now();
+      if (now - lastWalletRefreshRef.current < minGapMs) return;
+      lastWalletRefreshRef.current = now;
+      void refreshWalletData();
+    };
+
+    try {
+      accountSubId = connection.onAccountChange(
+        publicKey,
+        () => {
+          if (!active) return;
+          if (debounceTimer) clearTimeout(debounceTimer);
+          debounceTimer = setTimeout(() => {
+            triggerThrottledRefresh(2_500);
+          }, 700);
+        },
+        'confirmed'
+      );
+    } catch {
+      // HTTP-only RPC endpoints without WebSocket gracefully fall back to focus/visibility sync
+    }
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        triggerThrottledRefresh(10_000);
+      }
+    };
+
+    window.addEventListener('focus', onVisibilityOrFocus);
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+
+    return () => {
+      active = false;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      if (accountSubId !== null) {
+        try {
+          void connection.removeAccountChangeListener(accountSubId);
+        } catch {
+          // ignore cleanup error
+        }
+      }
+    };
+  }, [connected, publicKey, connection, refreshWalletData]);
+
+  // Real-time wallet disconnect listener (ensures immediate state sync if disconnected inside extension)
+  useEffect(() => {
+    const adapter = wallet?.adapter;
+    if (!adapter || typeof adapter.on !== 'function') return;
+
+    const handleDisconnect = () => {
+      setSolBalance(null);
+      setCoreAssets([]);
+      setDasSupported(false);
+      setSiwsVerifiedAddress(null);
+    };
+
+    adapter.on('disconnect', handleDisconnect);
+    return () => {
+      adapter.off('disconnect', handleDisconnect);
+    };
+  }, [wallet]);
 
   const verifyWalletOwnership = useCallback(
     async (onAtomicEvent?: (event: AtomicEventEntry) => void): Promise<boolean> => {
@@ -302,14 +378,21 @@ interface SolanaWalletProviderProps {
 const STATIC_CONNECTION_CONFIG = { commitment: 'confirmed' as const };
 
 export function SolanaWalletProvider({ children }: SolanaWalletProviderProps) {
-  const [rpcStatus, setRpcStatus] = useState<RpcStatusInfo>({
-    endpoint: DEFAULT_MAINNET_RPC_URL,
-    mode: 'mainnet-fallback',
-    label: 'Solana Network',
-    heliusActive: false,
+  const [rpcStatus, setRpcStatus] = useState<RpcStatusInfo>(() => {
+    const savedCustomRpc = loadPersistedAppState().uiPrefs.customRpcUrl;
+    if (savedCustomRpc) {
+      return buildRpcStatusFromCustomUrl(savedCustomRpc);
+    }
+    return {
+      endpoint: DEFAULT_MAINNET_RPC_URL,
+      mode: 'mainnet-fallback',
+      label: 'Solana Network',
+      heliusActive: false,
+    };
   });
 
   useEffect(() => {
+    if (loadPersistedAppState().uiPrefs.customRpcUrl) return;
     let active = true;
     void probeHeliusProxy().then((detected) => {
       if (active) setRpcStatus(detected);
@@ -320,10 +403,13 @@ export function SolanaWalletProvider({ children }: SolanaWalletProviderProps) {
   }, []);
 
   const handleSetCustomRpc = useCallback((url: string) => {
-    setRpcStatus(buildRpcStatusFromCustomUrl(url));
+    const next = buildRpcStatusFromCustomUrl(url);
+    savePersistedAppState({ uiPrefs: { customRpcUrl: next.endpoint } });
+    setRpcStatus(next);
   }, []);
 
   const handleResetRpc = useCallback(async () => {
+    savePersistedAppState({ uiPrefs: { customRpcUrl: null } });
     const detected = await probeHeliusProxy();
     setRpcStatus(detected);
   }, []);

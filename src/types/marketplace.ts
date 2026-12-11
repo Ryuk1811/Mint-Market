@@ -50,6 +50,9 @@ export interface UploadedMediaAsset {
   compressionCodec?: 'gzip' | 'none';
   savingsPercent?: number;
   sha256?: string;
+  dataBase64?: string;
+  localBlobUrl?: string;
+  draftMediaId?: string;
 }
 
 export interface MarketplaceEdition {

@@ -144,9 +144,11 @@ export async function archivePreMintIpfsBundleToR2(params: {
   metadata: LazyMintMetadata;
   originSite?: string;
   lifecycleStatus?: 'pending_finality' | 'minted';
+  dryRun?: boolean;
 }): Promise<ArchivedIpfsBundleResult> {
   const cleanSite = normalizeCanonicalSiteOrigin(params.originSite);
   const statusTag = params.lifecycleStatus ?? 'pending_finality';
+  const dryRun = Boolean(params.dryRun);
 
   // 1. Strip EXIF/XMP/PNG ancillary chunks/SVG comments before computing canonical CID
   const cleanImageBytes = stripNonEssentialMetadata(params.imageBytes, params.imageMimeType);
@@ -199,56 +201,62 @@ export async function archivePreMintIpfsBundleToR2(params: {
 
   const compressedMeta = await compressPayloadForStorage(compactJsonBytes, 'application/json');
 
-  // 3. Persist compressed CID objects in Cloudflare R2 `ipfs/{cid}` (skip duplicate writes if already minted)
-  const imageKey = `ipfs/${imageCid}`;
-  const metadataKey = `ipfs/${metadataCid}`;
+  // 3. Persist compressed CID objects in Cloudflare R2 `ipfs/{cid}` ONLY if not dryRun
+  let storedImage = false;
+  let storedMeta = false;
 
-  const existingImageHead = await headR2Object(params.env, imageKey).catch(() => ({
-    exists: false,
-    size: 0,
-    customMetadata: {} as Record<string, string>,
-  }));
+  if (!dryRun) {
+    const imageKey = `ipfs/${imageCid}`;
+    const metadataKey = `ipfs/${metadataCid}`;
 
-  let storedImage = existingImageHead.exists;
-  if (!existingImageHead.exists || existingImageHead.customMetadata['status'] !== 'minted') {
-    const putImg = await putCompressedR2Object({
+    const existingImageHead = await headR2Object(params.env, imageKey).catch(() => ({
+      exists: false,
+      size: 0,
+      customMetadata: {} as Record<string, string>,
+    }));
+
+    storedImage = existingImageHead.exists;
+    if (!existingImageHead.exists || existingImageHead.customMetadata['status'] !== 'minted') {
+      const putImg = await putCompressedR2Object({
+        env: params.env,
+        key: imageKey,
+        bytes: compressedImage.payload,
+        contentType: normalizedMime,
+        codec: compressedImage.codec,
+        customMetadata: {
+          cid: imageCid,
+          kind: 'image',
+          'listing-id': params.listingId,
+          status: statusTag,
+          sha256: imageSha256,
+          'raw-bytes': String(params.imageBytes.byteLength),
+          'stored-bytes': String(compressedImage.storedBytes),
+          codec: compressedImage.codec,
+        },
+      });
+      storedImage = putImg.stored;
+    }
+
+    const putMeta = await putCompressedR2Object({
       env: params.env,
-      key: imageKey,
-      bytes: compressedImage.payload,
-      contentType: normalizedMime,
-      codec: compressedImage.codec,
+      key: metadataKey,
+      bytes: compressedMeta.payload,
+      contentType: 'application/json',
+      codec: compressedMeta.codec,
       customMetadata: {
-        cid: imageCid,
-        kind: 'image',
+        cid: metadataCid,
+        kind: 'metadata',
+        'image-cid': imageCid,
         'listing-id': params.listingId,
         status: statusTag,
-        sha256: imageSha256,
-        'raw-bytes': String(params.imageBytes.byteLength),
-        'stored-bytes': String(compressedImage.storedBytes),
-        codec: compressedImage.codec,
+        sha256: metadataSha256,
+        'raw-bytes': String(compactJsonBytes.byteLength),
+        'stored-bytes': String(compressedMeta.storedBytes),
+        codec: compressedMeta.codec,
       },
     });
-    storedImage = putImg.stored;
+    storedMeta = putMeta.stored;
   }
-
-  const putMeta = await putCompressedR2Object({
-    env: params.env,
-    key: metadataKey,
-    bytes: compressedMeta.payload,
-    contentType: 'application/json',
-    codec: compressedMeta.codec,
-    customMetadata: {
-      cid: metadataCid,
-      kind: 'metadata',
-      'image-cid': imageCid,
-      'listing-id': params.listingId,
-      status: statusTag,
-      sha256: metadataSha256,
-      'raw-bytes': String(compactJsonBytes.byteLength),
-      'stored-bytes': String(compressedMeta.storedBytes),
-      codec: compressedMeta.codec,
-    },
-  });
 
   const totalRawBytes = params.imageBytes.byteLength + compactJsonBytes.byteLength;
   const totalStoredBytes = compressedImage.storedBytes + compressedMeta.storedBytes;
@@ -272,7 +280,7 @@ export async function archivePreMintIpfsBundleToR2(params: {
     totalRawBytes,
     totalStoredBytes,
     savingsPercent,
-    storedInR2: storedImage && putMeta.stored,
+    storedInR2: dryRun ? false : storedImage && storedMeta,
     compressedImagePayload: compressedImage.payload,
     compressedMetadataPayload: compressedMeta.payload,
   };
@@ -289,6 +297,8 @@ export async function finalizePermanentIpfsArchiveInR2(params: {
   permanentImageUri?: string;
   permanentMetadataUri?: string;
   mediaKey?: string | null;
+  inlineImageBytes?: Uint8Array;
+  inlineImageMimeType?: string;
   fallbackMetadata?: LazyMintMetadata;
   originSite?: string;
 }): Promise<{ permanentImageUri?: string; permanentMetadataUri?: string }> {
@@ -338,7 +348,25 @@ export async function finalizePermanentIpfsArchiveInR2(params: {
     }
   }
 
-  // Fallback reconstruction from staging media + metadata if needed
+  // Archive directly from verified inline post-finality bytes (Self-Mint zero pre-storage path)
+  if (params.inlineImageBytes && params.inlineImageBytes.byteLength > 0 && params.fallbackMetadata) {
+    const res = await archivePreMintIpfsBundleToR2({
+      env: params.env,
+      listingId: params.listingId,
+      imageBytes: params.inlineImageBytes,
+      imageMimeType: params.inlineImageMimeType || 'image/png',
+      metadata: params.fallbackMetadata,
+      originSite: params.originSite,
+      lifecycleStatus: 'minted',
+      dryRun: false,
+    });
+    return {
+      permanentImageUri: res.permanentImageUri,
+      permanentMetadataUri: res.permanentMetadataUri,
+    };
+  }
+
+  // Fallback reconstruction from staging media + metadata (Market-Buy finality path)
   if (params.mediaKey && params.fallbackMetadata) {
     const mediaObj = await getR2Object(params.env, params.mediaKey).catch(() => null);
     if (mediaObj) {
@@ -355,6 +383,7 @@ export async function finalizePermanentIpfsArchiveInR2(params: {
         metadata: params.fallbackMetadata,
         originSite: params.originSite,
         lifecycleStatus: 'minted',
+        dryRun: false,
       });
       return {
         permanentImageUri: res.permanentImageUri,

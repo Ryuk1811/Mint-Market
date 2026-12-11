@@ -1,6 +1,6 @@
 import type { AllowedMediaMime, AspectHint } from '../types/marketplace';
 
-export const MAX_MEDIA_BYTES = 2 * 1024 * 1024; // 2 MB strict ceiling
+export const MAX_MEDIA_BYTES = 5 * 1024 * 1024; // 5 MB strict ceiling
 export const MIN_MEDIA_DIMENSION_PX = 720; // 720p shortest-side baseline across all aspect ratios
 
 export const ALLOWED_MEDIA_MIME_SET = new Set<AllowedMediaMime>([

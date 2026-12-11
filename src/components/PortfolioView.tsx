@@ -7,10 +7,8 @@ import {
   Check,
   CheckCircle2,
   Copy,
-  ExternalLink,
   Eye,
   FileCode2,
-  Globe,
   Layers,
   Link2,
   LogIn,
@@ -26,16 +24,16 @@ import {
 import { formatAppError } from '../lib/errorCodes';
 import type { User } from '../lib/firebaseClient';
 import {
-  checkCreatorSlugAvailability,
   fetchCreatorProfileByUid,
   saveCreatorProfileWithSlug,
   verifyListingsParity,
   type ListingParityItemCheck,
 } from '../lib/firestoreLedger';
-import { getSolanaExplorerAddressUrl, getSolanaExplorerTxUrl } from '../lib/heliusClient';
+import { ExplorerButtonGroup } from './ExplorerButtonGroup';
 import { getNftTypeMeta } from '../lib/nftTypes';
 import { getCreatorPath, getMarketListingPath } from '../lib/routes';
-import { normalizeCreatorSlug, validateCreatorSlug } from '../lib/slugs';
+import { normalizeCreatorSlug } from '../lib/slugs';
+import { loadPersistedAppState, savePersistedAppState } from '../lib/statePersistence';
 import type {
   CreatorProfile,
   MarketplaceEdition,
@@ -84,8 +82,13 @@ export function PortfolioView({
   const { connected, publicKey } = useWallet();
   const { coreAssets, assetsLoading, refreshWalletData } = useSolanaSession();
 
-  const [statusFilter, setStatusFilter] = useState<PortfolioStatusFilter>('all');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [initialPersisted] = useState(() => loadPersistedAppState());
+  const [statusFilter, setStatusFilter] = useState<PortfolioStatusFilter>(
+    () => initialPersisted.portfolioState.statusFilter
+  );
+  const [searchQuery, setSearchQuery] = useState(
+    () => initialPersisted.portfolioState.searchQuery
+  );
   const [parityChecks, setParityChecks] = useState<Map<string, ListingParityItemCheck>>(
     () => new Map()
   );
@@ -95,16 +98,20 @@ export function PortfolioView({
   const [listingsError, setListingsError] = useState('');
   const [copiedWalletId, setCopiedWalletId] = useState<string | null>(null);
 
+  useEffect(() => {
+    savePersistedAppState({
+      portfolioState: {
+        statusFilter,
+        searchQuery,
+      },
+    });
+  }, [statusFilter, searchQuery]);
+
   // Public Sharable Creator Showcase State (/creator/:slug)
   const [profileLoading, setProfileLoading] = useState(false);
   const [savedProfile, setSavedProfile] = useState<CreatorProfile | null>(null);
   const [slugInput, setSlugInput] = useState('');
   const [displayNameInput, setDisplayNameInput] = useState('');
-  const [bioInput, setBioInput] = useState('');
-  const [websiteInput, setWebsiteInput] = useState('');
-  const [twitterInput, setTwitterInput] = useState('');
-  const [walletAddressInput, setWalletAddressInput] = useState('');
-  const [isPublicToggle, setIsPublicToggle] = useState(true);
   const [slugCheckState, setSlugCheckState] = useState<{
     checking: boolean;
     available?: boolean;
@@ -130,16 +137,10 @@ export function PortfolioView({
         setSavedProfile(prof);
         setSlugInput(prof.slug);
         setDisplayNameInput(prof.displayName);
-        setBioInput(prof.bio);
-        setWebsiteInput(prof.websiteUrl ?? '');
-        setTwitterInput(prof.twitterHandle ?? '');
-        setWalletAddressInput(prof.walletAddress ?? '');
-        setIsPublicToggle(prof.isPublic);
       } else {
         setDisplayNameInput(
           currentUser.displayName || currentUser.email?.split('@')[0] || ''
         );
-        setWalletAddressInput(publicKey?.toBase58() ?? '');
       }
       setProfileLoading(false);
     });
@@ -148,12 +149,6 @@ export function PortfolioView({
       active = false;
     };
   }, [currentUser?.uid, currentUser?.displayName, currentUser?.email]);
-
-  useEffect(() => {
-    if (publicKey && !walletAddressInput) {
-      setWalletAddressInput(publicKey.toBase58());
-    }
-  }, [publicKey, walletAddressInput]);
 
   const combinedSelfMints = useMemo(() => {
     return [...externalSelfMints].sort(
@@ -228,41 +223,26 @@ export function PortfolioView({
     [creatorListings, statusFilter, searchQuery]
   );
 
-  const handleCheckSlug = async (candidateRaw?: string) => {
-    const raw = candidateRaw ?? slugInput;
-    const validation = validateCreatorSlug(raw);
-    if (!validation.valid) {
-      setSlugCheckState({
-        checking: false,
-        available: false,
-        message: validation.reason,
-      });
-      return;
-    }
-    setSlugCheckState({ checking: true });
-    const res = await checkCreatorSlugAvailability(validation.normalized, currentUser?.uid);
-    setSlugCheckState({
-      checking: false,
-      available: res.available,
-      message: res.available
-        ? `mintmarket.org/creator/${res.normalized} is available.`
-        : res.reason,
-    });
-  };
-
   const handleSavePublicProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setProfileMessage(null);
     setSavingProfile(true);
     try {
+      const normalized = normalizeCreatorSlug(slugInput);
+      const fallbackDisplay =
+        displayNameInput.trim() ||
+        savedProfile?.displayName ||
+        (normalized
+          ? normalized.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+          : 'Creator');
       const saved = await saveCreatorProfileWithSlug({
         slug: slugInput,
-        displayName: displayNameInput,
-        bio: bioInput,
-        walletAddress: walletAddressInput,
-        websiteUrl: websiteInput,
-        twitterHandle: twitterInput,
-        isPublic: isPublicToggle,
+        displayName: fallbackDisplay,
+        bio: savedProfile?.bio ?? '',
+        walletAddress: savedProfile?.walletAddress || publicKey?.toBase58() || '',
+        websiteUrl: savedProfile?.websiteUrl ?? '',
+        twitterHandle: savedProfile?.twitterHandle ?? '',
+        isPublic: savedProfile?.isPublic ?? true,
       });
       setSavedProfile(saved);
       setSlugInput(saved.slug);
@@ -281,7 +261,11 @@ export function PortfolioView({
     } catch (err) {
       setProfileMessage({
         kind: 'err',
-        text: err instanceof Error ? err.message : 'Could not save public portfolio link.',
+        text: formatAppError(
+          err,
+          'MM-PRF-500',
+          'Could not save public portfolio link.'
+        ).display,
       });
     } finally {
       setSavingProfile(false);
@@ -837,6 +821,12 @@ export function PortfolioView({
                               <Copy size={12} />
                             )}
                           </button>
+                          <ExplorerButtonGroup
+                            type="address"
+                            target={item.beneficiaryAddress}
+                            variant="compact"
+                            titlePrefix="Verify payout wallet on"
+                          />
                         </div>
                       </td>
 
@@ -909,15 +899,12 @@ export function PortfolioView({
                                 <span>Metadata</span>
                               </a>
                               {item.mintTxSignature && (
-                                <a
-                                  href={getSolanaExplorerTxUrl(item.mintTxSignature)}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-heading text-[11px] font-semibold text-[#D81B80] hover:underline whitespace-nowrap shrink-0"
-                                >
-                                  <span>Transaction</span>
-                                  <ExternalLink size={11} />
-                                </a>
+                                <ExplorerButtonGroup
+                                  type="tx"
+                                  target={item.mintTxSignature}
+                                  variant="compact"
+                                  titlePrefix="Audit transaction on"
+                                />
                               )}
                             </>
                           )}
@@ -965,15 +952,15 @@ export function PortfolioView({
                     {work.code} &middot; {work.nftType}
                   </div>
                   {work.mintTxSignature && (
-                    <a
-                      href={getSolanaExplorerTxUrl(work.mintTxSignature)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 font-heading text-[11px] font-semibold text-[#D81B80] hover:underline"
-                    >
-                      <span>Explorer</span>
-                      <ExternalLink size={10} />
-                    </a>
+                    <div className="pt-1 flex items-center gap-1.5">
+                      <span className="font-heading text-[10px] text-[#6C5E54]">Tx:</span>
+                      <ExplorerButtonGroup
+                        type="tx"
+                        target={work.mintTxSignature}
+                        variant="compact"
+                        titlePrefix="Verify self-mint tx on"
+                      />
+                    </div>
                   )}
                 </div>
               </div>
@@ -998,15 +985,23 @@ export function PortfolioView({
           </h2>
 
           {connected && publicKey && (
-            <button
-              type="button"
-              disabled={assetsLoading}
-              onClick={() => void refreshWalletData()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E8D8C3]/70 hover:bg-[#98E2C6]/45 border border-[#FFF8EE]/70 font-heading text-[11px] font-semibold text-[#1F1916] cursor-pointer"
-            >
-              <RefreshCw size={12} className={assetsLoading ? 'animate-spin' : undefined} />
-              <span>{assetsLoading ? 'Loading...' : 'Refresh Wallet'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <ExplorerButtonGroup
+                type="address"
+                target={publicKey.toBase58()}
+                variant="compact"
+                titlePrefix="Verify connected wallet on"
+              />
+              <button
+                type="button"
+                disabled={assetsLoading}
+                onClick={() => void refreshWalletData()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E8D8C3]/70 hover:bg-[#98E2C6]/45 border border-[#FFF8EE]/70 font-heading text-[11px] font-semibold text-[#1F1916] cursor-pointer"
+              >
+                <RefreshCw size={12} className={assetsLoading ? 'animate-spin' : undefined} />
+                <span>{assetsLoading ? 'Loading...' : 'Refresh Wallet'}</span>
+              </button>
+            </div>
           )}
         </div>
 
@@ -1048,15 +1043,14 @@ export function PortfolioView({
                   <div className="font-heading text-[11px] text-[#6C5E54] tabular-nums">
                     {truncateAddress(asset.id, 4, 4)}
                   </div>
-                  <a
-                    href={getSolanaExplorerAddressUrl(asset.id)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 font-heading text-[11px] font-semibold text-[#D81B80] hover:underline"
-                  >
-                    <span>Explorer</span>
-                    <ExternalLink size={10} />
-                  </a>
+                  <div className="pt-1">
+                    <ExplorerButtonGroup
+                      type="address"
+                      target={asset.id}
+                      variant="compact"
+                      titlePrefix="Inspect artwork on"
+                    />
+                  </div>
                 </div>
               </div>
             ))}

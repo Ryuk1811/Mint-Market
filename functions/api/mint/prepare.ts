@@ -6,6 +6,7 @@ import {
   verifyEdgeActorOrChallenge,
 } from '../security/_helpers';
 import { gzipDecompressBytes } from '../../../src/lib/compression';
+import { base64ToBytes } from '../../../src/lib/e2eeCrypto';
 import {
   CANONICAL_SITE_ORIGIN,
   archivePreMintIpfsBundleToR2,
@@ -24,7 +25,7 @@ import {
   derivePlatformCosignerKeypair,
   resolveServerRpcEndpoint,
 } from '../../../src/lib/protocolSettlement';
-import { getR2Object, putCompressedR2Object, resolveR2Target } from '../../../src/lib/r2Storage';
+import { getR2Object, resolveR2Target } from '../../../src/lib/r2Storage';
 import { buildCorsHeaders } from '../../../src/lib/securityEdge';
 import {
   MIN_LISTING_LAMPORTS,
@@ -40,6 +41,8 @@ const PrepareMintSchema = z.object({
     .refine(isValidSolanaAddress, 'Enter a valid Solana wallet address.'),
   sha256: z.string().max(128).optional(),
   mediaObjectKey: z.string().max(200).optional(),
+  imageDataBase64: z.string().min(8).max(7_500_000).optional(),
+  imageMimeType: z.enum(['image/png', 'image/jpeg', 'image/svg+xml']).optional(),
   originSite: z.string().url().optional(),
   metadata: LazyMintMetadataSchema,
   voucher: LazyMintVoucherSchema.optional(),
@@ -89,6 +92,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     env,
     pathname: '/api/mint/prepare',
     corsHeaders: guard.corsHeaders,
+    maxBodyBytes: 4 * 1024 * 1024,
   });
   if (!bodyState.ok) return bodyState.response;
 
@@ -147,33 +151,15 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
     if (env.MINT_MARKET_DB) {
       const row = await env.MINT_MARKET_DB.prepare(
-        'SELECT status, buyer_pubkey FROM lazy_listings WHERE listing_id = ? LIMIT 1'
+        'SELECT status FROM lazy_listings WHERE listing_id = ? LIMIT 1'
       )
         .bind(data.listingId)
-        .first<{ status?: string; buyer_pubkey?: string }>();
+        .first<{ status?: string }>();
       if (row && (row.status === 'minted' || row.status === 'cancelled')) {
         return bodyState.respondJson(
           { ok: false, error: `This 1-of-1 listing is already ${row.status}.` },
           409
         );
-      }
-      if (
-        row &&
-        row.status === 'settling' &&
-        row.buyer_pubkey &&
-        row.buyer_pubkey !== data.buyerOrCreatorPubkey
-      ) {
-        return bodyState.respondJson(
-          { ok: false, error: 'Another collector is currently settling this 1-of-1 listing.' },
-          409
-        );
-      }
-      if (row && row.status === 'listed') {
-        await env.MINT_MARKET_DB.prepare(
-          `UPDATE lazy_listings SET status = 'settling', buyer_pubkey = ? WHERE listing_id = ? AND status = 'listed'`
-        )
-          .bind(data.buyerOrCreatorPubkey, data.listingId)
-          .run();
       }
     }
   } else if (!sha) {
@@ -234,30 +220,45 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     );
   }
 
-  const mediaKey =
-    data.mediaObjectKey ||
-    extractR2KeyFromUrl(data.metadata.image) ||
-    extractR2KeyFromUrl(data.metadata.properties?.files?.[0]?.uri);
+  let rawMediaBytes: Uint8Array | null = null;
+  let mediaMimeType: string = data.imageMimeType || 'image/png';
 
-  if (!mediaKey) {
-    return bodyState.respondJson(
-      { ok: false, error: 'Artwork file is unavailable. Please re-upload and try again.' },
-      400
-    );
+  if (data.imageDataBase64) {
+    try {
+      rawMediaBytes = base64ToBytes(data.imageDataBase64);
+    } catch {
+      return bodyState.respondJson(
+        { ok: false, error: 'Artwork file data could not be read.' },
+        400
+      );
+    }
+  } else {
+    const mediaKey =
+      data.mediaObjectKey ||
+      extractR2KeyFromUrl(data.metadata.image) ||
+      extractR2KeyFromUrl(data.metadata.properties?.files?.[0]?.uri);
+
+    if (!mediaKey) {
+      return bodyState.respondJson(
+        { ok: false, error: 'Artwork file is unavailable. Please re-upload and try again.' },
+        400
+      );
+    }
+
+    const r2Media = await getR2Object(env, mediaKey);
+    if (!r2Media) {
+      return bodyState.respondJson(
+        { ok: false, error: 'Artwork file is unavailable. Please re-upload and try again.' },
+        404
+      );
+    }
+
+    rawMediaBytes =
+      r2Media.contentEncoding === 'gzip'
+        ? await gzipDecompressBytes(r2Media.bytes)
+        : r2Media.bytes;
+    mediaMimeType = r2Media.contentType || mediaMimeType;
   }
-
-  const r2Media = await getR2Object(env, mediaKey);
-  if (!r2Media) {
-    return bodyState.respondJson(
-      { ok: false, error: 'Artwork file is unavailable. Please re-upload and try again.' },
-      404
-    );
-  }
-
-  const rawMediaBytes =
-    r2Media.contentEncoding === 'gzip'
-      ? await gzipDecompressBytes(r2Media.bytes)
-      : r2Media.bytes;
 
   const originSite = normalizeCanonicalSiteOrigin(
     data.originSite || env.SITE_ORIGIN || CANONICAL_SITE_ORIGIN
@@ -267,31 +268,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     env,
     listingId: data.listingId,
     imageBytes: rawMediaBytes,
-    imageMimeType: r2Media.contentType || 'image/png',
+    imageMimeType: mediaMimeType,
     metadata: data.metadata,
     originSite,
     lifecycleStatus: 'pending_finality',
+    dryRun: true,
   });
-
-  if (data.mode === 'market-buy') {
-    const stagingMetaKey = `metadata/${data.listingId}.json`;
-    const existingMetaObj = await getR2Object(env, stagingMetaKey).catch(() => null);
-    if (existingMetaObj) {
-      await putCompressedR2Object({
-        env,
-        key: stagingMetaKey,
-        bytes: existingMetaObj.bytes,
-        contentType: 'application/json',
-        codec: existingMetaObj.contentEncoding === 'gzip' ? 'gzip' : 'none',
-        customMetadata: {
-          ...existingMetaObj.customMetadata,
-          'listing-id': data.listingId,
-          'staged-image-cid': archived.imageCid,
-          'staged-metadata-cid': archived.metadataCid,
-        },
-      }).catch(() => undefined);
-    }
-  }
 
   const cosignerKp = await derivePlatformCosignerKeypair(cosignerSecret);
 

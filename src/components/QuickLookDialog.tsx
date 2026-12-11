@@ -4,11 +4,10 @@ import {
   AlertCircle,
   ArrowUpRight,
   Check,
-  ExternalLink,
   ShoppingBag,
   X,
 } from 'lucide-react';
-import { getSolanaExplorerAddressUrl, getSolanaExplorerTxUrl } from '../lib/heliusClient';
+import { ExplorerButtonGroup } from './ExplorerButtonGroup';
 import { getNftTypeMeta } from '../lib/nftTypes';
 import { getCreatorPath, getMarketListingPath } from '../lib/routes';
 import type { MarketplaceEdition } from '../types/marketplace';
@@ -159,9 +158,15 @@ export function QuickLookDialog({
                 {edition.sidenote}
               </p>
 
-              <div className="space-y-1 text-xs font-heading text-[#4B4039] pt-1 border-t border-[#1F1916]/10">
-                <div>
-                  Payout: {truncateAddress(edition.beneficiaryAddress, 6, 6)}
+              <div className="space-y-1.5 text-xs font-heading text-[#4B4039] pt-1 border-t border-[#1F1916]/10">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>Payout: {truncateAddress(edition.beneficiaryAddress, 6, 6)}</span>
+                  <ExplorerButtonGroup
+                    type="address"
+                    target={edition.beneficiaryAddress}
+                    variant="compact"
+                    titlePrefix="Verify payout wallet on"
+                  />
                 </div>
                 <div>Published: {edition.publishedAtLabel}</div>
                 <div>
@@ -196,28 +201,28 @@ export function QuickLookDialog({
               )}
 
               {(edition.mintTxSignature || edition.mintedAssetAddress) && (
-                <div className="flex flex-wrap items-center gap-4 font-heading text-xs pt-0.5">
+                <div className="space-y-1.5 font-heading text-xs pt-1 border-t border-[#1F1916]/10">
                   {edition.mintTxSignature && (
-                    <a
-                      href={getSolanaExplorerTxUrl(edition.mintTxSignature)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-[#D81B80] hover:underline"
-                    >
-                      <span>View Transaction</span>
-                      <ExternalLink size={12} />
-                    </a>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[#4B4039] font-medium">Transaction:</span>
+                      <ExplorerButtonGroup
+                        type="tx"
+                        target={edition.mintTxSignature}
+                        variant="compact"
+                        titlePrefix="Verify transaction on"
+                      />
+                    </div>
                   )}
                   {edition.mintedAssetAddress && (
-                    <a
-                      href={getSolanaExplorerAddressUrl(edition.mintedAssetAddress)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-[#1F1916] hover:underline"
-                    >
-                      <span>View Collectible</span>
-                      <ExternalLink size={12} />
-                    </a>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[#4B4039] font-medium">Collectible:</span>
+                      <ExplorerButtonGroup
+                        type="address"
+                        target={edition.mintedAssetAddress}
+                        variant="compact"
+                        titlePrefix="Inspect collectible on"
+                      />
+                    </div>
                   )}
                 </div>
               )}

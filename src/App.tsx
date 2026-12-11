@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Component,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ErrorInfo,
+  type ReactNode,
+} from 'react';
 import { MotionConfig } from 'motion/react';
 import { Provider as SpectrumProvider, lightTheme } from '@adobe/react-spectrum';
 import { useWallet } from '@solana/wallet-adapter-react';
@@ -11,6 +20,14 @@ import {
   fetchPersistedListingsAndEvents,
   persistAtomicEvent,
 } from './lib/firestoreLedger';
+import {
+  computeNextEditionSequence,
+  hydrateUploadedMediaFromVault,
+  loadPersistedAppState,
+  mergeEditionsNonDestructive,
+  savePersistedAppState,
+  scanHighestEditionSequence,
+} from './lib/statePersistence';
 import { ThemeProvider as PrimerThemeProvider } from '@primer/react';
 import {
   MINT_MARKET_PLATFORM_NAME,
@@ -110,28 +127,102 @@ function upsertJsonLdScript(data: Record<string, unknown>): void {
   }
 }
 
+interface AppErrorBoundaryState {
+  hasError: boolean;
+}
+
+class AppErrorBoundary extends Component<{ children: ReactNode }, AppErrorBoundaryState> {
+  state: AppErrorBoundaryState = { hasError: false };
+
+  static getDerivedStateFromError(): AppErrorBoundaryState {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('[MintMarket ErrorBoundary]', error.message, info.componentStack);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="mm-canvas-backdrop min-h-screen flex items-center justify-center p-6">
+          <div className="mm-glass-card rounded-2xl max-w-md w-full p-8 text-center space-y-4">
+            <h1 className="font-heading text-xl font-bold text-[#1F1916]">
+              Something interrupted this view
+            </h1>
+            <p className="font-body text-xs sm:text-sm text-[#4B4039] leading-relaxed">
+              Your local draft, filters, and settings are safely preserved in your browser.
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => this.setState({ hasError: false })}
+                className="px-5 py-2.5 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs font-semibold cursor-pointer shadow-sm hover:brightness-105"
+              >
+                Recover View
+              </button>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="px-5 py-2.5 rounded-xl bg-[#1F1916] text-[#FFF9FB] font-heading text-xs font-semibold cursor-pointer"
+              >
+                Reload Page
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 function MarketplaceShell() {
   const { connected, publicKey } = useWallet();
   const { walletModalOpen, openWalletModal, closeWalletModal, coreAssets } =
     useSolanaSession();
+
+  const [initialPersisted] = useState(() => loadPersistedAppState());
+  const studioHydratedRef = useRef(false);
 
   const [route, setRoute] = useState<AppRoute>(() =>
     parseAppRoute(window.location.pathname, window.location.search)
   );
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [isSignedIn, setIsSignedIn] = useState(false);
-  const [userName, setUserName] = useState('collector.atelier');
+  const [userName, setUserName] = useState('');
   const [signInModalOpen, setSignInModalOpen] = useState(false);
 
-  const [editions, setEditions] = useState<MarketplaceEdition[]>(INITIAL_EDITIONS);
+  const [editions, setEditions] = useState<MarketplaceEdition[]>(() =>
+    initialPersisted.cachedEditions.length > 0
+      ? mergeEditionsNonDestructive(INITIAL_EDITIONS, initialPersisted.cachedEditions)
+      : INITIAL_EDITIONS
+  );
   const [holdings, setHoldings] = useState<MarketplaceEdition[]>(INITIAL_HOLDINGS);
-  const [selfMints, setSelfMints] = useState<MarketplaceEdition[]>([]);
+  const [selfMints, setSelfMints] = useState<MarketplaceEdition[]>(
+    () => initialPersisted.cachedSelfMints
+  );
   const [, setActivity] = useState<ActivityEntry[]>(INITIAL_ACTIVITY);
-  const [, setAtomicEvents] = useState<AtomicEventEntry[]>([]);
-  const [studioConfig, setStudioConfig] = useState<MintStudioConfig>(DEFAULT_STUDIO_CONFIG);
+  const [atomicEvents, setAtomicEvents] = useState<AtomicEventEntry[]>(
+    () => initialPersisted.cachedAtomicEvents
+  );
+  const [highestSequenceSeen, setHighestSequenceSeen] = useState<number>(
+    () => initialPersisted.uiPrefs.highestSequenceSeen
+  );
+  const [studioConfig, setStudioConfig] = useState<MintStudioConfig>(() => ({
+    ...DEFAULT_STUDIO_CONFIG,
+    ...initialPersisted.studioConfig,
+  }));
   const [quickLookEdition, setQuickLookEdition] = useState<MarketplaceEdition | null>(null);
   const [checkoutEdition, setCheckoutEdition] = useState<MarketplaceEdition | null>(null);
-  const [pendingBuyEdition, setPendingBuyEdition] = useState<MarketplaceEdition | null>(null);
+  const [pendingBuyEdition, setPendingBuyEdition] = useState<MarketplaceEdition | null>(() => {
+    if (!initialPersisted.pendingBuyEditionId) return null;
+    return (
+      initialPersisted.cachedEditions.find(
+        (item) => item.id === initialPersisted.pendingBuyEditionId
+      ) ?? null
+    );
+  });
   const [routeListing, setRouteListing] = useState<MarketplaceEdition | null>(null);
   const [routeListingLoading, setRouteListingLoading] = useState(false);
   const [routeCreatorData, setRouteCreatorData] = useState<{
@@ -198,6 +289,61 @@ function MarketplaceShell() {
     [navigateUrl]
   );
 
+  // Hydrate staged local artwork binary & blob preview from IndexedDB vault on mount
+  useEffect(() => {
+    const initialMedia = initialPersisted.studioConfig.uploadedMedia;
+    if (!initialMedia || studioHydratedRef.current) {
+      studioHydratedRef.current = true;
+      return;
+    }
+    let active = true;
+    void hydrateUploadedMediaFromVault(initialMedia)
+      .then((hydrated) => {
+        if (!active) return;
+        studioHydratedRef.current = true;
+        if (!hydrated) return;
+        setStudioConfig((prev) => {
+          if (
+            prev.uploadedMedia &&
+            prev.uploadedMedia.draftMediaId !== initialMedia.draftMediaId
+          ) {
+            return prev;
+          }
+          return {
+            ...prev,
+            uploadedMedia: hydrated,
+          };
+        });
+      })
+      .catch(() => {
+        studioHydratedRef.current = true;
+      });
+    return () => {
+      active = false;
+    };
+  }, [initialPersisted.studioConfig.uploadedMedia]);
+
+  // Keep studio draft strictly inside browser storage until Publish or Self Mint
+  useEffect(() => {
+    savePersistedAppState({ studioConfig });
+  }, [studioConfig]);
+
+  // Keep cached editions, self-mints, monotonic sequence watermark, events, and buy intent synced
+  useEffect(() => {
+    const scannedMax = scanHighestEditionSequence(editions, selfMints);
+    const nextWatermark = Math.max(highestSequenceSeen, scannedMax, editions.length);
+    if (nextWatermark > highestSequenceSeen) {
+      setHighestSequenceSeen(nextWatermark);
+    }
+    savePersistedAppState({
+      cachedEditions: editions,
+      cachedSelfMints: selfMints,
+      cachedAtomicEvents: atomicEvents,
+      pendingBuyEditionId: pendingBuyEdition?.id ?? null,
+      uiPrefs: { highestSequenceSeen: nextWatermark },
+    });
+  }, [editions, selfMints, atomicEvents, pendingBuyEdition?.id, highestSequenceSeen]);
+
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setCurrentUser(user);
@@ -206,59 +352,78 @@ function MarketplaceShell() {
         setUserName(user.displayName || user.email?.split('@')[0] || 'Collector');
       } else {
         setIsSignedIn(false);
-        setUserName('collector.atelier');
+        setUserName('');
         setSelfMints([]);
       }
     });
     return () => unsubscribe();
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    void fetchPersistedListingsAndEvents().then(({ listings, events }) => {
-      if (!active) return;
-      if (listings.length > 0) {
+  const ledgerSyncInFlightRef = useRef(false);
+  const lastLedgerSyncMsRef = useRef(0);
+
+  const reconcileRemoteLedger = useCallback(
+    async (force = false) => {
+      const now = Date.now();
+      if (ledgerSyncInFlightRef.current) return;
+      if (!force && now - lastLedgerSyncMsRef.current < 8_000) return;
+
+      ledgerSyncInFlightRef.current = true;
+      lastLedgerSyncMsRef.current = now;
+      try {
+        const [{ listings, events }, mine, mints] = await Promise.all([
+          fetchPersistedListingsAndEvents(),
+          currentUser?.uid ? fetchCreatorListings(currentUser.uid) : Promise.resolve([]),
+          currentUser?.uid ? fetchCreatorSelfMints(currentUser.uid) : Promise.resolve([]),
+        ]);
+
         const validListings = listings.filter((item) => item.priceSol >= 1);
-        if (validListings.length > 0) {
-          setEditions((prev) => {
-            const seen = new Set(validListings.map((l) => l.id));
-            return [...validListings, ...prev.filter((item) => !seen.has(item.id))];
+        const combinedRemote = [...validListings, ...mine];
+        if (combinedRemote.length > 0) {
+          setEditions((prev) => mergeEditionsNonDestructive(prev, combinedRemote));
+        }
+
+        if (mints.length > 0) {
+          setSelfMints((prev) => mergeEditionsNonDestructive(prev, mints));
+        }
+
+        if (events.length > 0) {
+          setAtomicEvents((prev) => {
+            const seen = new Set(events.map((e) => e.id));
+            return [...events, ...prev.filter((e) => !seen.has(e.id))].slice(0, 60);
           });
         }
+      } finally {
+        ledgerSyncInFlightRef.current = false;
       }
-      if (events.length > 0) {
-        setAtomicEvents((prev) => {
-          const seen = new Set(events.map((e) => e.id));
-          return [...events, ...prev.filter((e) => !seen.has(e.id))];
-        });
-      }
-    });
-
-    return () => {
-      active = false;
-    };
-  }, []);
+    },
+    [currentUser?.uid]
+  );
 
   useEffect(() => {
-    if (!currentUser?.uid) return;
-    let active = true;
+    void reconcileRemoteLedger(true);
 
-    void fetchCreatorListings(currentUser.uid).then((mine) => {
-      if (!active || mine.length === 0) return;
-      setEditions((prev) => {
-        const seen = new Set(mine.map((l) => l.id));
-        return [...mine, ...prev.filter((item) => !seen.has(item.id))];
-      });
-    });
-    void fetchCreatorSelfMints(currentUser.uid).then((mints) => {
-      if (!active) return;
-      setSelfMints(mints);
-    });
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void reconcileRemoteLedger(false);
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void reconcileRemoteLedger(false);
+      }
+    }, 30_000);
+
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
 
     return () => {
-      active = false;
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
     };
-  }, [currentUser?.uid]);
+  }, [reconcileRemoteLedger]);
 
   // Resolve individual listing detail route (/market/:slug)
   const matchedRouteEdition = useMemo(() => {
@@ -385,12 +550,21 @@ function MarketplaceShell() {
 
   // Auto-resume queued purchase intent once user finishes connecting their Solana wallet
   const pubkeyStr = publicKey ? publicKey.toBase58() : null;
+  const walletModalWasOpenRef = useRef(false);
   useEffect(() => {
-    if (!pendingBuyEdition) return;
+    if (walletModalOpen) {
+      walletModalWasOpenRef.current = true;
+    }
+
+    if (!pendingBuyEdition) {
+      if (!walletModalOpen) walletModalWasOpenRef.current = false;
+      return;
+    }
 
     if (connected && pubkeyStr) {
       const target = pendingBuyEdition;
       setPendingBuyEdition(null);
+      walletModalWasOpenRef.current = false;
       closeWalletModal();
 
       const isMinted = target.status === 'minted' || Boolean(target.mintedAssetAddress);
@@ -402,7 +576,8 @@ function MarketplaceShell() {
       return;
     }
 
-    if (!walletModalOpen && !connected) {
+    if (walletModalWasOpenRef.current && !walletModalOpen && !connected) {
+      walletModalWasOpenRef.current = false;
       setPendingBuyEdition(null);
     }
   }, [connected, pubkeyStr, walletModalOpen, pendingBuyEdition, ownedIds, closeWalletModal]);
@@ -432,7 +607,13 @@ function MarketplaceShell() {
       }
       return [event, ...prev].slice(0, 60);
     });
-    void persistAtomicEvent(event);
+    const hasConfirmedChainProof =
+      event.kind !== 'ATOMIC_BUY_MINT' && event.kind !== 'SELF_MINT'
+        ? true
+        : Boolean(event.txSignature);
+    if (event.stage === 'committed' && hasConfirmedChainProof) {
+      void persistAtomicEvent(event);
+    }
   }, []);
 
   const handleRequestAtomicBuy = useCallback(
@@ -680,7 +861,11 @@ function MarketplaceShell() {
                       onChangeConfig={setStudioConfig}
                       onLazyListed={handleLazyListed}
                       onSelfMinted={handleSelfMinted}
-                      nextSequenceNumber={editions.length + 1}
+                      nextSequenceNumber={computeNextEditionSequence(
+                        editions,
+                        selfMints,
+                        highestSequenceSeen
+                      )}
                       onNavigate={handleSelectTab}
                       onNavigateUrl={navigateUrl}
                       onAtomicEvent={handleAtomicEvent}
@@ -783,7 +968,9 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <SolanaWalletProvider>
-        <MarketplaceShell />
+        <AppErrorBoundary>
+          <MarketplaceShell />
+        </AppErrorBoundary>
       </SolanaWalletProvider>
     </MotionConfig>
   );
