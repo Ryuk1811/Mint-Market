@@ -495,9 +495,15 @@ export const onRequest: PagesFunction<PagesEnv> = async ({
   headers.set('Content-Signal', CONTENT_SIGNAL_HEADER);
   headers.set('X-Robots-Tag', seo.robotsContent);
   headers.set('Link', buildDiscoveryLinkHeader(origin, strippedMd.pathname));
+  const isDynamicCatalogRoute =
+    route.kind === 'market' ||
+    route.kind === 'listing' ||
+    route.kind === 'creator' ||
+    route.kind === 'portfolio';
+
   headers.set(
     'Cache-Control',
-    seo.statusCode === 200 && route.kind !== 'portfolio'
+    seo.statusCode === 200 && !isDynamicCatalogRoute
       ? 'public, max-age=60, s-maxage=300, stale-while-revalidate=600'
       : 'no-store'
   );

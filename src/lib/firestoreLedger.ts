@@ -156,9 +156,17 @@ export async function publishAuthOnlyListingToBackend(
     throw new Error('Artwork details are incomplete.');
   }
 
+  let activeCreatorSlug = edition.creatorSlug;
+  if (!activeCreatorSlug) {
+    const profile = await fetchCreatorProfileByUid(user.uid).catch(() => null);
+    if (profile?.slug) activeCreatorSlug = profile.slug;
+  }
+
   const resp = await secureApiJson<{
     ok?: boolean;
     error?: string;
+    slug?: string;
+    edition?: MarketplaceEdition;
     voucher?: MarketplaceEdition['voucher'];
     creatorSignatureBase58?: string;
     creatorPubkey?: string;
@@ -184,6 +192,11 @@ export async function publishAuthOnlyListingToBackend(
       metadataUri: edition.metadataUri,
       metadata: edition.metadataPayload,
       mediaObjectKey: edition.mediaObjectKey,
+      imageWidth: edition.imageWidth,
+      imageHeight: edition.imageHeight,
+      imageMimeType: edition.imageMimeType,
+      aspect: edition.aspect,
+      creatorSlug: activeCreatorSlug,
       rawBytes: edition.rawBytes,
       storedBytes: edition.storedBytes,
       compressionCodec: edition.compressionCodec,
@@ -198,25 +211,26 @@ export async function publishAuthOnlyListingToBackend(
     throw new Error(payload.error || 'Could not publish this listing.');
   }
 
-  const listingSlug = getListingSlug(edition);
-  let activeCreatorSlug = edition.creatorSlug;
-  if (!activeCreatorSlug) {
-    const profile = await fetchCreatorProfileByUid(user.uid).catch(() => null);
-    if (profile?.slug) activeCreatorSlug = profile.slug;
-  }
+  const listingSlug = payload.slug || getListingSlug(edition);
+  const resolvedMediaKey = payload.mediaObjectKey ?? edition.mediaObjectKey;
+  const resolvedImageUrl =
+    edition.permanentImageUri ||
+    (resolvedMediaKey ? `/api/storage?key=${encodeURIComponent(resolvedMediaKey)}` : edition.imageUrl);
 
   const sealedEdition: MarketplaceEdition = {
     ...edition,
+    ...(payload.edition ?? {}),
     slug: listingSlug,
     creatorSlug: activeCreatorSlug,
     creatorUid: user.uid,
     creatorPubkey: payload.creatorPubkey ?? payload.voucher.creator,
+    imageUrl: resolvedImageUrl,
     voucher: payload.voucher,
     creatorSignatureBase58: payload.creatorSignatureBase58,
     artworkMarkerPubkey: payload.artworkMarkerPubkey,
     listingMarkerPubkey: payload.listingMarkerPubkey,
     storageBucket: payload.storageBucket ?? edition.storageBucket ?? 'mintmarket',
-    mediaObjectKey: payload.mediaObjectKey ?? edition.mediaObjectKey,
+    mediaObjectKey: resolvedMediaKey,
     metadataObjectKey: payload.metadataObjectKey ?? `metadata/${edition.id}.json`,
     storageState: payload.storageState ?? 'active_r2',
   };
@@ -228,13 +242,14 @@ export async function publishAuthOnlyListingToBackend(
         ...sealedEdition,
         creatorUid: user.uid,
         status: 'listed',
+        createdAtIso: sealedEdition.publishedAtIso,
         updatedAtIso: new Date().toISOString(),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       })
     );
   } catch (err) {
-    console.warn('Firestore Auth-only listing mirror skipped:', err);
+    console.warn('Firestore listing mirror could not be written:', err);
   }
 
   return sealedEdition;
@@ -243,14 +258,22 @@ export async function publishAuthOnlyListingToBackend(
 export async function persistLazyListing(
   edition: MarketplaceEdition
 ): Promise<MarketplaceEdition> {
-  const idToken = await getFirebaseIdToken();
-  let nextEdition = { ...edition };
+  const user = auth.currentUser;
+  const idToken = user ? await user.getIdToken().catch(() => null) : null;
+  let nextEdition: MarketplaceEdition = { ...edition };
+  let activeCreatorSlug = nextEdition.creatorSlug;
+  if (!activeCreatorSlug && user) {
+    const profile = await fetchCreatorProfileByUid(user.uid).catch(() => null);
+    if (profile?.slug) activeCreatorSlug = profile.slug;
+  }
 
   // 1. Sync listing record to backend storage
   if (edition.voucher && edition.metadataPayload && edition.creatorSignatureBase58) {
     const resp = await secureApiJson<{
       ok?: boolean;
       error?: string;
+      slug?: string;
+      edition?: MarketplaceEdition;
       storageBucket?: string;
       mediaObjectKey?: string;
       metadataObjectKey?: string;
@@ -266,6 +289,11 @@ export async function persistLazyListing(
         metadata: edition.metadataPayload,
         creatorSignatureBase58: edition.creatorSignatureBase58,
         mediaObjectKey: edition.mediaObjectKey,
+        imageWidth: edition.imageWidth,
+        imageHeight: edition.imageHeight,
+        imageMimeType: edition.imageMimeType,
+        aspect: edition.aspect,
+        creatorSlug: activeCreatorSlug,
         rawBytes: edition.rawBytes,
         storedBytes: edition.storedBytes,
         compressionCodec: edition.compressionCodec,
@@ -279,6 +307,9 @@ export async function persistLazyListing(
     }
     nextEdition = {
       ...nextEdition,
+      ...(resJson.edition ?? {}),
+      slug: resJson.slug || nextEdition.slug || getListingSlug(nextEdition),
+      creatorSlug: activeCreatorSlug,
       storageBucket: resJson.storageBucket ?? nextEdition.storageBucket ?? 'mintmarket',
       mediaObjectKey: resJson.mediaObjectKey ?? nextEdition.mediaObjectKey,
       metadataObjectKey: resJson.metadataObjectKey ?? `metadata/${edition.id}.json`,
@@ -289,15 +320,11 @@ export async function persistLazyListing(
   }
 
   // 2. Persist user ownership & parity metadata to Firestore `lazy_listings/{id}`
-  const user = auth.currentUser;
   if (!user) return nextEdition;
 
   nextEdition.creatorUid = user.uid;
   nextEdition.slug = nextEdition.slug || getListingSlug(nextEdition);
-  if (!nextEdition.creatorSlug) {
-    const profile = await fetchCreatorProfileByUid(user.uid).catch(() => null);
-    if (profile?.slug) nextEdition.creatorSlug = profile.slug;
-  }
+  if (activeCreatorSlug) nextEdition.creatorSlug = activeCreatorSlug;
 
   try {
     await setDoc(
@@ -305,6 +332,7 @@ export async function persistLazyListing(
       stripUndefinedFields({
         ...nextEdition,
         creatorUid: user.uid,
+        createdAtIso: nextEdition.publishedAtIso,
         updatedAtIso: new Date().toISOString(),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -657,7 +685,22 @@ export async function fetchPersistedListingsAndEvents(): Promise<{
       }
     });
   } catch {
-    // Ignore read errors if rules restrict or offline
+    try {
+      const listingsSnap = await getDocs(
+        query(collection(db, LISTINGS_COLLECTION), limit(60))
+      );
+      listingsSnap.forEach((docSnap) => {
+        const d = docSnap.data() as MarketplaceEdition;
+        if (d?.id && d?.title && typeof d.priceSol === 'number') {
+          listings.push({
+            ...d,
+            slug: d.slug || getListingSlug(d),
+          });
+        }
+      });
+    } catch {
+      // Ignore read errors if rules restrict or offline
+    }
   }
 
   try {
@@ -675,6 +718,99 @@ export async function fetchPersistedListingsAndEvents(): Promise<{
   }
 
   return { listings, events };
+}
+
+function normalizeBackendListingItem(
+  rawItem: MarketplaceEdition & {
+    voucher?: MarketplaceEdition['voucher'];
+    metadata?: {
+      description?: string;
+      image?: string;
+    };
+    creatorSignatureBase58?: string;
+    createdAtIso?: string;
+  }
+): MarketplaceEdition | null {
+  if (rawItem?.id && rawItem?.title && typeof rawItem.priceSol === 'number' && rawItem.priceSol > 0) {
+    return {
+      ...rawItem,
+      slug: rawItem.slug || getListingSlug(rawItem),
+    };
+  }
+  if (rawItem?.voucher?.listingId && rawItem?.voucher?.name) {
+    const v = rawItem.voucher;
+    const publishedAtIso = rawItem.createdAtIso || new Date().toISOString();
+    const mediaKey = rawItem.mediaObjectKey;
+    return {
+      id: v.listingId,
+      slug: rawItem.slug || getListingSlug({ id: v.listingId, title: v.name }),
+      code: rawItem.code || `MM-${v.listingId.slice(0, 6).toUpperCase()}`,
+      title: v.name,
+      craftedBy: v.craftedBy || 'Independent Artist',
+      nftType: v.nftType || 'Art',
+      sidenote: rawItem.metadata?.description || rawItem.sidenote || '',
+      priceSol: (v.priceLamports ?? 1_000_000_000) / 1_000_000_000,
+      imageUrl:
+        rawItem.permanentImageUri ||
+        rawItem.imageUrl ||
+        (mediaKey ? `/api/storage?key=${encodeURIComponent(mediaKey)}` : rawItem.metadata?.image || ''),
+      permanentImageUri: rawItem.permanentImageUri,
+      permanentMetadataUri: rawItem.permanentMetadataUri,
+      imageWidth: rawItem.imageWidth,
+      imageHeight: rawItem.imageHeight,
+      imageMimeType: rawItem.imageMimeType,
+      aspect: rawItem.aspect || '1:1',
+      publishedAtIso,
+      publishedAtLabel: publishedAtIso.slice(0, 10),
+      protocol: 'solana',
+      beneficiaryAddress: v.beneficiary || '',
+      listingMode: 'lazy-voucher',
+      status: rawItem.status || 'listed',
+      royaltyBps: 0,
+      supplyCap: 1,
+      creatorPubkey: v.creator,
+      creatorUid: rawItem.creatorUid,
+      creatorSlug: rawItem.creatorSlug,
+      metadataUri: v.metadataUri,
+      voucher: v,
+      creatorSignatureBase58: rawItem.creatorSignatureBase58,
+      storageBucket: rawItem.storageBucket,
+      mediaObjectKey: mediaKey,
+      metadataObjectKey: rawItem.metadataObjectKey,
+      storageState: rawItem.storageState,
+      sha256: rawItem.sha256 || v.sha256,
+      artworkMarkerPubkey: rawItem.artworkMarkerPubkey,
+      listingMarkerPubkey: rawItem.listingMarkerPubkey,
+    };
+  }
+  return null;
+}
+
+export async function fetchBackendListings(): Promise<MarketplaceEdition[]> {
+  try {
+    const serverResp = await fetch('/api/listings', { cache: 'no-store' });
+    if (!serverResp.ok) return [];
+    const json = (await serverResp.json()) as {
+      listings?: Array<
+        MarketplaceEdition & {
+          metadata?: {
+            description?: string;
+            image?: string;
+          };
+          createdAtIso?: string;
+        }
+      >;
+    };
+    if (!Array.isArray(json?.listings)) return [];
+    return json.listings
+      .map((item) => normalizeBackendListingItem(item))
+      .filter(
+        (item): item is MarketplaceEdition =>
+          item !== null && item.status !== 'cancelled' && item.priceSol >= 1
+      );
+  } catch {
+    return [];
+  }
 }
 
 export async function fetchListingBySlug(slug: string): Promise<MarketplaceEdition | null> {
@@ -709,78 +845,14 @@ export async function fetchListingBySlug(slug: string): Promise<MarketplaceEditi
       }
     }
   } catch {
-    // Fallback gracefully
+    // Fallback gracefully to backend listings endpoint below
   }
 
-  // Fallback to active backend listings endpoint
-  try {
-    const serverResp = await fetch('/api/listings', { cache: 'no-store' });
-    if (serverResp.ok) {
-      const json = (await serverResp.json()) as {
-        listings?: Array<
-          MarketplaceEdition & {
-            voucher?: {
-              listingId?: string;
-              name?: string;
-              craftedBy?: string;
-              nftType?: MarketplaceEdition['nftType'];
-              beneficiary?: string;
-              creator?: string;
-              metadataUri?: string;
-              priceLamports?: number;
-            };
-            metadata?: {
-              description?: string;
-              image?: string;
-            };
-            createdAtIso?: string;
-          }
-        >;
-      };
-      if (Array.isArray(json?.listings)) {
-        for (const rawItem of json.listings) {
-          const item: MarketplaceEdition | null =
-            rawItem?.id && rawItem?.title
-              ? rawItem
-              : rawItem?.voucher?.listingId && rawItem?.voucher?.name
-                ? {
-                    id: rawItem.voucher.listingId,
-                    slug: getListingSlug({
-                      id: rawItem.voucher.listingId,
-                      title: rawItem.voucher.name,
-                    }),
-                    code: `MM-${rawItem.voucher.listingId.slice(0, 6).toUpperCase()}`,
-                    title: rawItem.voucher.name,
-                    craftedBy: rawItem.voucher.craftedBy || 'Independent Artist',
-                    nftType: rawItem.voucher.nftType || 'Art',
-                    sidenote: rawItem.metadata?.description || '',
-                    priceSol: (rawItem.voucher.priceLamports ?? 1_000_000_000) / 1_000_000_000,
-                    imageUrl: rawItem.metadata?.image || '',
-                    aspect: '1:1',
-                    publishedAtIso: rawItem.createdAtIso || new Date().toISOString(),
-                    publishedAtLabel: (rawItem.createdAtIso || new Date().toISOString()).slice(0, 10),
-                    protocol: 'solana',
-                    beneficiaryAddress: rawItem.voucher.beneficiary || '',
-                    listingMode: 'lazy-voucher',
-                    status: rawItem.status || 'listed',
-                    royaltyBps: 0,
-                    supplyCap: 1,
-                    creatorPubkey: rawItem.voucher.creator,
-                    metadataUri: rawItem.voucher.metadataUri,
-                  }
-                : null;
-
-          if (item && matchesListingSlug(item, clean)) {
-            return { ...item, slug: item.slug || getListingSlug(item) };
-          }
-        }
-      }
-    }
-  } catch {
-    // Non-fatal
-  }
-
-  return null;
+  const backendListings = await fetchBackendListings();
+  const match = backendListings.find(
+    (item) => matchesListingSlug(item, clean) || item.id.toLowerCase() === clean
+  );
+  return match ? { ...match, slug: match.slug || getListingSlug(match) } : null;
 }
 
 export async function persistCreatorSelfMint(

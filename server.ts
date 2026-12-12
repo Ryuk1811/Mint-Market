@@ -147,6 +147,8 @@ const UPLOAD_STORAGE_DIR = path.join(os.tmpdir(), 'mintmarket-uploads');
 function getServerRuntimeEnv() {
   return {
     SITE_ORIGIN: process.env.SITE_ORIGIN,
+    FIREBASE_PROJECT_ID: process.env.FIREBASE_PROJECT_ID,
+    FIREBASE_WEB_API_KEY: process.env.FIREBASE_WEB_API_KEY,
     HELIUS_API_KEY: process.env.HELIUS_API_KEY,
     SOLANA_RPC_URL: process.env.SOLANA_RPC_URL,
     SOLANA_RPC_FALLBACK_URL: process.env.SOLANA_RPC_FALLBACK_URL,
@@ -156,6 +158,9 @@ function getServerRuntimeEnv() {
     R2_S3_ENDPOINT: process.env.R2_S3_ENDPOINT,
     R2_BUCKET_NAME: process.env.R2_BUCKET_NAME,
     R2_PUBLIC_BASE_URL: process.env.R2_PUBLIC_BASE_URL,
+    R2_STAGE_ENCRYPTION_KEY: process.env.R2_STAGE_ENCRYPTION_KEY,
+    E2EE_MASTER_SECRET: process.env.E2EE_MASTER_SECRET,
+    MARKETPLACE_COSIGNER_SECRET: process.env.MARKETPLACE_COSIGNER_SECRET,
   };
 }
 
@@ -186,11 +191,18 @@ interface StoredListingRecord {
   metadata: z.infer<typeof LazyMintMetadataSchema>;
   creatorSignatureBase58: string;
   creatorUid?: string;
+  creatorSlug?: string;
   status: 'listed' | 'minted' | 'cancelled';
   storageBucket: string;
   mediaObjectKey: string | null;
   metadataObjectKey: string;
   storageState: 'active_r2' | 'purged_sold' | 'purged_cancelled';
+  imageWidth?: number;
+  imageHeight?: number;
+  imageMimeType?: MarketplaceEdition['imageMimeType'];
+  aspect?: MarketplaceEdition['aspect'];
+  artworkMarkerPubkey?: string;
+  listingMarkerPubkey?: string;
   rawBytes?: number;
   storedBytes?: number;
   compressionCodec?: 'gzip' | 'none';
@@ -212,6 +224,11 @@ const inMemoryClaimedSha256 = new Set<string>();
 const inMemorySettlingLocks = new Map<string, { buyerPubkey: string; expiresAtMs: number }>();
 
 function storedRecordToEdition(rec: StoredListingRecord): MarketplaceEdition {
+  const imageUrl =
+    rec.permanentImageUri ||
+    (rec.mediaObjectKey
+      ? `/api/storage?key=${encodeURIComponent(rec.mediaObjectKey)}`
+      : rec.metadata.image);
   return {
     id: rec.voucher.listingId,
     slug: getListingSlug({ id: rec.voucher.listingId, title: rec.voucher.name }),
@@ -219,13 +236,17 @@ function storedRecordToEdition(rec: StoredListingRecord): MarketplaceEdition {
     title: rec.voucher.name,
     craftedBy: rec.voucher.craftedBy,
     creatorUid: rec.creatorUid,
+    creatorSlug: rec.creatorSlug,
     nftType: rec.voucher.nftType as NftType,
     sidenote: rec.metadata.description || '',
     priceSol: rec.voucher.priceLamports / 1_000_000_000,
-    imageUrl: rec.permanentImageUri || rec.metadata.image,
+    imageUrl,
     permanentImageUri: rec.permanentImageUri,
     permanentMetadataUri: rec.permanentMetadataUri,
-    aspect: '1:1',
+    imageWidth: rec.imageWidth,
+    imageHeight: rec.imageHeight,
+    imageMimeType: rec.imageMimeType ?? rec.metadata.properties?.files?.[0]?.type,
+    aspect: rec.aspect ?? '1:1',
     publishedAtIso: rec.createdAtIso,
     publishedAtLabel: rec.createdAtIso.slice(0, 10),
     protocol: 'solana',
@@ -236,7 +257,19 @@ function storedRecordToEdition(rec: StoredListingRecord): MarketplaceEdition {
     supplyCap: 1,
     creatorPubkey: rec.voucher.creator,
     metadataUri: rec.voucher.metadataUri,
+    voucher: rec.voucher,
+    creatorSignatureBase58: rec.creatorSignatureBase58,
+    storageBucket: rec.storageBucket,
+    mediaObjectKey: rec.mediaObjectKey ?? undefined,
+    metadataObjectKey: rec.metadataObjectKey,
+    storageState: rec.storageState,
+    rawBytes: rec.rawBytes,
+    storedBytes: rec.storedBytes,
+    compressionCodec: rec.compressionCodec,
+    savingsPercent: rec.savingsPercent,
     sha256: rec.sha256,
+    artworkMarkerPubkey: rec.artworkMarkerPubkey,
+    listingMarkerPubkey: rec.listingMarkerPubkey,
     mintedAssetAddress: rec.mintedAssetAddress,
     mintTxSignature: rec.mintTxSignature,
     buyerPubkey: rec.buyerPubkey,
@@ -247,12 +280,15 @@ function storedRecordToEdition(rec: StoredListingRecord): MarketplaceEdition {
 
 let ephemeralDevCosignerSecret: string | null = null;
 function resolveCosignerSecret(): string | null {
-  const configured = process.env.MARKETPLACE_COSIGNER_SECRET?.trim();
+  const configured =
+    process.env.MARKETPLACE_COSIGNER_SECRET?.trim() ||
+    process.env.E2EE_MASTER_SECRET?.trim();
   if (configured) return configured;
+  if (process.env.NODE_ENV === 'production') {
+    return null;
+  }
   if (!ephemeralDevCosignerSecret) {
-    ephemeralDevCosignerSecret =
-      process.env.E2EE_MASTER_SECRET?.trim() ||
-      crypto.randomBytes(32).toString('hex');
+    ephemeralDevCosignerSecret = crypto.randomBytes(32).toString('hex');
   }
   return ephemeralDevCosignerSecret;
 }
@@ -271,6 +307,11 @@ const SignedVoucherSubmitSchema = z.object({
   metadata: LazyMintMetadataSchema,
   creatorSignatureBase58: z.string().min(64).max(256),
   mediaObjectKey: z.string().max(180).optional(),
+  imageWidth: z.number().int().positive().optional(),
+  imageHeight: z.number().int().positive().optional(),
+  imageMimeType: z.enum(['image/png', 'image/jpeg', 'image/svg+xml']).optional(),
+  aspect: z.enum(['4:3', '3:4', '1:1']).optional(),
+  creatorSlug: z.string().max(100).optional(),
   rawBytes: z.number().int().nonnegative().optional(),
   storedBytes: z.number().int().nonnegative().optional(),
   compressionCodec: z.enum(['gzip', 'none']).optional(),
@@ -294,6 +335,11 @@ const AuthOnlyListingSubmitSchema = z.object({
   metadataUri: z.string().url().refine((u) => u.startsWith('https://')),
   metadata: LazyMintMetadataSchema,
   mediaObjectKey: z.string().max(180).optional(),
+  imageWidth: z.number().int().positive().optional(),
+  imageHeight: z.number().int().positive().optional(),
+  imageMimeType: z.enum(['image/png', 'image/jpeg', 'image/svg+xml']).optional(),
+  aspect: z.enum(['4:3', '3:4', '1:1']).optional(),
+  creatorSlug: z.string().max(100).optional(),
   rawBytes: z.number().int().nonnegative().optional(),
   storedBytes: z.number().int().nonnegative().optional(),
   compressionCodec: z.enum(['gzip', 'none']).optional(),
@@ -1007,46 +1053,67 @@ export function createApiRouter() {
 
       const safeFileName = `${crypto.randomUUID()}.${ext}`;
       const objectKey = `media/${safeFileName}`;
+      const r2Target = resolveR2Target(process.env);
+      const isProdRuntime = process.env.NODE_ENV === 'production';
 
       let storedInR2 = false;
-      let storageBucket = process.env.R2_BUCKET_NAME || 'mintmarket';
-      try {
-        const r2Put = await putCompressedR2Object({
-          env: process.env,
-          key: objectKey,
-          bytes: compressed.payload,
-          contentType: mimeType,
-          codec: compressed.codec,
-          customMetadata: {
-            'creator-uid': creatorUid,
-            sha256: compressed.sha256,
-            'raw-bytes': String(compressed.rawBytes),
-            'stored-bytes': String(compressed.storedBytes),
+      let storageBucket = r2Target.bucketName;
+      if (r2Target.mode !== 'unconfigured') {
+        try {
+          const r2Put = await putCompressedR2Object({
+            env: process.env,
+            key: objectKey,
+            bytes: compressed.payload,
+            contentType: mimeType,
             codec: compressed.codec,
-          },
-        });
-        storedInR2 = r2Put.stored;
-        storageBucket = r2Put.bucket;
-      } catch {
-        // Fall back to local disk storage in development if R2 network call fails
-      }
+            customMetadata: {
+              'creator-uid': creatorUid,
+              sha256: compressed.sha256,
+              'raw-bytes': String(compressed.rawBytes),
+              'stored-bytes': String(compressed.storedBytes),
+              codec: compressed.codec,
+            },
+          });
+          storedInR2 = r2Put.stored;
+          storageBucket = r2Put.bucket;
+        } catch {
+          storedInR2 = false;
+        }
 
-      if (!storedInR2) {
+        if (!storedInR2) {
+          await respondJson(
+            {
+              ok: false,
+              error: 'Artwork storage is temporarily unavailable. Please try again.',
+            },
+            503
+          );
+          return;
+        }
+      } else if (isProdRuntime) {
+        await respondJson(
+          {
+            ok: false,
+            error: 'Artwork storage is not configured for production.',
+          },
+          503
+        );
+        return;
+      } else {
         await ensureUploadDir();
         const targetPath = path.join(UPLOAD_STORAGE_DIR, safeFileName);
         await fs.writeFile(targetPath, Buffer.from(storedBytesInput));
+        storageBucket = 'local-dev';
       }
 
-      const url = storedInR2
-        ? `/api/storage?key=${encodeURIComponent(objectKey)}`
-        : `/api/media/${safeFileName}`;
+      const url = `/api/storage?key=${encodeURIComponent(objectKey)}`;
 
       await respondJson(
         {
           ok: true,
           url,
           objectKey,
-          storageBucket: storedInR2 ? storageBucket : 'local-tmp',
+          storageBucket,
           mimeType,
           byteSize: compressed.rawBytes,
           rawBytes: compressed.rawBytes,
@@ -1087,6 +1154,39 @@ export function createApiRouter() {
     try {
       const obj = await getR2Object(process.env, key);
       if (!obj) {
+        if (
+          resolveR2Target(process.env).mode === 'unconfigured' &&
+          process.env.NODE_ENV !== 'production' &&
+          key.startsWith('media/')
+        ) {
+          const localName = key.slice('media/'.length);
+          if (/^[a-zA-Z0-9-]+\.(png|jpg|svg)$/.test(localName)) {
+            try {
+              const localBytes = await fs.readFile(path.join(UPLOAD_STORAGE_DIR, localName));
+              const ext = localName.split('.').pop();
+              const contentType =
+                ext === 'png'
+                  ? 'image/png'
+                  : ext === 'jpg'
+                    ? 'image/jpeg'
+                    : 'image/svg+xml; charset=utf-8';
+              res.setHeader('Content-Type', contentType);
+              res.setHeader('X-Content-Type-Options', 'nosniff');
+              res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+              res.setHeader('Access-Control-Allow-Origin', '*');
+              if (ext === 'svg') {
+                res.setHeader(
+                  'Content-Security-Policy',
+                  "default-src 'none'; script-src 'none'; object-src 'none'; style-src 'unsafe-inline'; sandbox"
+                );
+              }
+              res.send(localBytes);
+              return;
+            } catch {
+              // Fall through to 404
+            }
+          }
+        }
         res.status(404).json({ ok: false, error: 'Artwork file was not found or was removed.' });
         return;
       }
@@ -1222,22 +1322,36 @@ export function createApiRouter() {
     );
     const metadataKey = `metadata/${id}.json`;
 
-    try {
-      await putCompressedR2Object({
-        env: process.env,
-        key: metadataKey,
-        bytes: compressed.payload,
-        contentType: 'application/json',
-        codec: compressed.codec,
-        customMetadata: {
-          'listing-id': id,
-          sha256: compressed.sha256,
-          'raw-bytes': String(compressed.rawBytes),
-          'stored-bytes': String(compressed.storedBytes),
-        },
-      });
-    } catch {
-      // Non-fatal in case R2 unreachable offline
+    const r2Target = resolveR2Target(process.env);
+    if (r2Target.mode !== 'unconfigured' || process.env.NODE_ENV === 'production') {
+      try {
+        const putRes = await putCompressedR2Object({
+          env: process.env,
+          key: metadataKey,
+          bytes: compressed.payload,
+          contentType: 'application/json',
+          codec: compressed.codec,
+          customMetadata: {
+            'listing-id': id,
+            sha256: compressed.sha256,
+            'raw-bytes': String(compressed.rawBytes),
+            'stored-bytes': String(compressed.storedBytes),
+          },
+        });
+        if (!putRes.stored) {
+          res.status(503).json({
+            ok: false,
+            error: 'Artwork storage is temporarily unavailable. Please try again.',
+          });
+          return;
+        }
+      } catch {
+        res.status(503).json({
+          ok: false,
+          error: 'Artwork storage is temporarily unavailable. Please try again.',
+        });
+        return;
+      }
     }
 
     res.status(201).json({
@@ -1253,7 +1367,12 @@ export function createApiRouter() {
   });
 
   router.get('/metadata', async (req: Request, res: Response) => {
-    const id = typeof req.query.id === 'string' ? req.query.id.trim() : 'mm-001';
+    const id = typeof req.query.id === 'string' ? req.query.id.trim() : '';
+    if (!id || !/^[a-zA-Z0-9_-]+$/.test(id)) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(400).json({ ok: false, error: 'Invalid or missing artwork metadata id.' });
+      return;
+    }
 
     const pointer = inMemoryOriginPointers.get(id);
     if (pointer && pointer.storageState !== 'active_r2') {
@@ -1263,21 +1382,19 @@ export function createApiRouter() {
       return;
     }
 
-    if (/^[a-zA-Z0-9_-]+$/.test(id)) {
-      try {
-        const obj = await getR2Object(process.env, `metadata/${id}.json`);
-        if (obj) {
-          const decoded =
-            obj.contentEncoding === 'gzip' ? await gzipDecompressBytes(obj.bytes) : obj.bytes;
-          res.setHeader('Content-Type', 'application/json; charset=utf-8');
-          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-          res.setHeader('Access-Control-Allow-Origin', '*');
-          res.send(Buffer.from(decoded));
-          return;
-        }
-      } catch {
-        // Fallback cleanly below
+    try {
+      const obj = await getR2Object(process.env, `metadata/${id}.json`);
+      if (obj) {
+        const decoded =
+          obj.contentEncoding === 'gzip' ? await gzipDecompressBytes(obj.bytes) : obj.bytes;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.send(Buffer.from(decoded));
+        return;
       }
+    } catch {
+      // Check in-memory listing/metadata stores below
     }
 
     const stored = inMemoryMetadata.get(id);
@@ -1296,23 +1413,9 @@ export function createApiRouter() {
       return;
     }
 
-    const name = ((req.query.n as string) || 'Mint Market 1-of-1').slice(0, 32);
-    const nftType = ((req.query.t as string) || 'Art').slice(0, 24);
-    const craftedBy = ((req.query.c as string) || 'Mint Market Studio').slice(0, 48);
-    const site = resolveRequestOrigin(req);
-
-    res.json(
-      buildPurgedOriginPointerMetadata({
-        listingId: id,
-        name,
-        symbol: 'MM1',
-        craftedBy,
-        nftType,
-        beneficiaryAddress: 'So11111111111111111111111111111111111111112',
-        originSite: site,
-        storageState: 'purged_sold',
-      })
-    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.status(404).json({ ok: false, error: 'Artwork metadata not found.' });
   });
 
   router.get('/listings', async (_req: Request, res: Response) => {
@@ -1480,50 +1583,69 @@ export function createApiRouter() {
       'application/json'
     );
 
-    const bucketName = process.env.R2_BUCKET_NAME || 'mintmarket';
-    try {
-      await putCompressedR2Object({
-        env: process.env,
-        key: metadataObjectKey,
-        bytes: compressedMeta.payload,
-        contentType: 'application/json',
-        codec: compressedMeta.codec,
-        customMetadata: {
-          'listing-id': id,
-          'creator-uid': creatorUid,
-          sha256: sha256 || compressedMeta.sha256,
-        },
-      });
-    } catch (err) {
-      console.warn('Metadata R2 upload skipped or failed, persisting to database ledger:', err);
+    const r2Target = resolveR2Target(process.env);
+    const bucketName = r2Target.bucketName;
+    if (r2Target.mode !== 'unconfigured' || process.env.NODE_ENV === 'production') {
+      let metaPutOk = false;
+      try {
+        const metaPut = await putCompressedR2Object({
+          env: process.env,
+          key: metadataObjectKey,
+          bytes: compressedMeta.payload,
+          contentType: 'application/json',
+          codec: compressedMeta.codec,
+          customMetadata: {
+            'listing-id': id,
+            'creator-uid': creatorUid,
+            sha256: sha256 || compressedMeta.sha256,
+          },
+        });
+        metaPutOk = metaPut.stored;
+      } catch {
+        metaPutOk = false;
+      }
+      if (!metaPutOk) {
+        res.status(503).json({
+          ok: false,
+          error: 'Artwork storage is temporarily unavailable. Please try again.',
+        });
+        return;
+      }
     }
 
+    const createdAtIso = new Date().toISOString();
     inMemoryMetadata.set(id, metadata);
-    inMemoryListings.set(id, {
+    const createdRec: StoredListingRecord = {
       voucher,
       metadata,
       creatorSignatureBase58,
       creatorUid,
+      creatorSlug: parsed.data.creatorSlug,
       status: 'listed',
       storageBucket: bucketName,
       mediaObjectKey,
       metadataObjectKey,
       storageState: 'active_r2',
+      imageWidth: parsed.data.imageWidth,
+      imageHeight: parsed.data.imageHeight,
+      imageMimeType: parsed.data.imageMimeType ?? metadata.properties?.files?.[0]?.type,
+      aspect: parsed.data.aspect ?? '1:1',
+      artworkMarkerPubkey,
+      listingMarkerPubkey,
       rawBytes: (parsed.data.rawBytes ?? 0) + compressedMeta.rawBytes,
       storedBytes: (parsed.data.storedBytes ?? 0) + compressedMeta.storedBytes,
       compressionCodec: parsed.data.compressionCodec ?? compressedMeta.codec,
       savingsPercent: parsed.data.savingsPercent ?? compressedMeta.savingsPercent,
       sha256: sha256 ?? compressedMeta.sha256,
-      createdAtIso: new Date().toISOString(),
-    });
+      createdAtIso,
+    };
+    inMemoryListings.set(id, createdRec);
 
-    const createdRec = inMemoryListings.get(id);
-    if (createdRec) {
-      void upsertEdgeListingSnapshotToR2(
-        getServerRuntimeEnv(),
-        storedRecordToEdition(createdRec)
-      ).catch(() => undefined);
-    }
+    const createdEdition = storedRecordToEdition(createdRec);
+    await upsertEdgeListingSnapshotToR2(
+      getServerRuntimeEnv(),
+      createdEdition
+    ).catch(() => undefined);
 
     const pinnedSite = normalizeCanonicalSiteOrigin(
       process.env.SITE_ORIGIN || resolveRequestOrigin(req) || CANONICAL_SITE_ORIGIN
@@ -1543,6 +1665,8 @@ export function createApiRouter() {
       ok: true,
       id,
       listingId: id,
+      slug: createdEdition.slug,
+      edition: createdEdition,
       status: 'listed',
       verified: true,
       voucher,
@@ -2073,7 +2197,8 @@ export function createApiRouter() {
     const pointerBeneficiary =
       existing?.voucher.beneficiary ??
       cachedMeta?.properties?.creators?.[0]?.address ??
-      'So11111111111111111111111111111111111111112';
+      buyerPubkey ??
+      '';
 
     inMemoryOriginPointers.set(listingId, {
       listingId,
@@ -2105,7 +2230,7 @@ export function createApiRouter() {
         permanentMetadataUri: archived.permanentMetadataUri,
       };
       inMemoryListings.set(listingId, updatedRec);
-      void upsertEdgeListingSnapshotToR2(
+      await upsertEdgeListingSnapshotToR2(
         getServerRuntimeEnv(),
         storedRecordToEdition(updatedRec)
       ).catch(() => undefined);

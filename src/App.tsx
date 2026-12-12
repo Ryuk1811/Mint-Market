@@ -14,6 +14,7 @@ import { useWallet } from '@solana/wallet-adapter-react';
 import { auth, logOut, onAuthStateChanged, type User } from './lib/firebaseClient';
 import {
   cancelAndPurgeListing,
+  fetchBackendListings,
   fetchCreatorListings,
   fetchCreatorSelfMints,
   fetchListingBySlug,
@@ -384,14 +385,15 @@ function MarketplaceShell() {
       ledgerSyncInFlightRef.current = true;
       lastLedgerSyncMsRef.current = now;
       try {
-        const [{ listings, events }, mine, mints] = await Promise.all([
+        const [{ listings, events }, backendListings, mine, mints] = await Promise.all([
           fetchPersistedListingsAndEvents(),
+          fetchBackendListings(),
           currentUser?.uid ? fetchCreatorListings(currentUser.uid) : Promise.resolve([]),
           currentUser?.uid ? fetchCreatorSelfMints(currentUser.uid) : Promise.resolve([]),
         ]);
 
         const validListings = listings.filter((item) => item.priceSol >= 1);
-        const combinedRemote = [...validListings, ...mine];
+        const combinedRemote = [...backendListings, ...validListings, ...mine];
         if (combinedRemote.length > 0) {
           setEditions((prev) => mergeEditionsNonDestructive(prev, combinedRemote));
         }

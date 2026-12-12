@@ -9,6 +9,7 @@ import { compressPayloadForStorage } from '../../src/lib/compression';
 import { base64ToBytes } from '../../src/lib/e2eeCrypto';
 import { verifyFirebaseBearerToken } from '../../src/lib/firebaseAuthServer';
 import {
+  d1RowToMarketplaceEdition,
   fetchEdgeListings,
   upsertEdgeListingSnapshotToR2,
 } from '../../src/lib/firestoreRestEdge';
@@ -55,6 +56,11 @@ const SignedVoucherSubmitSchema = z.object({
   metadata: LazyMintMetadataSchema,
   creatorSignatureBase58: z.string().min(64).max(256),
   mediaObjectKey: z.string().max(180).optional(),
+  imageWidth: z.number().int().positive().optional(),
+  imageHeight: z.number().int().positive().optional(),
+  imageMimeType: z.enum(['image/png', 'image/jpeg', 'image/svg+xml']).optional(),
+  aspect: z.enum(['4:3', '3:4', '1:1']).optional(),
+  creatorSlug: z.string().max(100).optional(),
   rawBytes: z.number().int().nonnegative().optional(),
   storedBytes: z.number().int().nonnegative().optional(),
   compressionCodec: z.enum(['gzip', 'none']).optional(),
@@ -78,6 +84,11 @@ const AuthOnlyListingSubmitSchema = z.object({
   metadataUri: z.string().url().refine((u) => u.startsWith('https://')),
   metadata: LazyMintMetadataSchema,
   mediaObjectKey: z.string().max(180).optional(),
+  imageWidth: z.number().int().positive().optional(),
+  imageHeight: z.number().int().positive().optional(),
+  imageMimeType: z.enum(['image/png', 'image/jpeg', 'image/svg+xml']).optional(),
+  aspect: z.enum(['4:3', '3:4', '1:1']).optional(),
+  creatorSlug: z.string().max(100).optional(),
   rawBytes: z.number().int().nonnegative().optional(),
   storedBytes: z.number().int().nonnegative().optional(),
   compressionCodec: z.enum(['gzip', 'none']).optional(),
@@ -177,15 +188,24 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { results } = await env.MINT_MARKET_DB.prepare(
     `SELECT listing_id, creator_pubkey, name, metadata_uri, metadata_json,
             price_lamports, royalty_bps, collection_address, nonce,
-            expires_at_unix, creator_signature, status, created_at
+            expires_at_unix, creator_signature, status, minted_asset_address,
+            mint_tx_signature, buyer_pubkey, created_at, minted_at
      FROM lazy_listings
      WHERE status = 'listed' AND expires_at_unix > unixepoch()
      ORDER BY created_at DESC
      LIMIT 100`
-  ).all();
+  ).all<Record<string, unknown>>();
+
+  const normalizedD1 = (results ?? [])
+    .map(d1RowToMarketplaceEdition)
+    .filter((item): item is MarketplaceEdition => item !== null);
 
   return Response.json(
-    { ok: true, listings: edgeEditions.length > 0 ? edgeEditions : results, records: results, configured: true },
+    {
+      ok: true,
+      listings: edgeEditions.length > 0 ? edgeEditions : normalizedD1,
+      configured: true,
+    },
     {
       headers: {
         'Cache-Control': 'no-store',
@@ -396,6 +416,10 @@ export const onRequestPost: PagesFunction<Env> = async ({
 
   const publishedAtIso = new Date().toISOString();
   const listingSlug = getListingSlug({ id: voucher.listingId, title: voucher.name });
+  const storageBucket = env.R2_BUCKET_NAME || 'mintmarket';
+  const resolvedImageUrl = mediaObjectKey
+    ? `/api/storage?key=${encodeURIComponent(mediaObjectKey)}`
+    : metadata.image;
   const seoSnapshot: MarketplaceEdition = {
     id: voucher.listingId,
     slug: listingSlug,
@@ -403,40 +427,49 @@ export const onRequestPost: PagesFunction<Env> = async ({
     title: voucher.name,
     craftedBy: voucher.craftedBy,
     creatorUid,
+    creatorSlug: parsed.data.creatorSlug,
     nftType: voucher.nftType,
     sidenote: metadata.description || '',
     priceSol: voucher.priceLamports / 1_000_000_000,
-    imageUrl: metadata.image,
-    aspect: '1:1',
+    imageUrl: resolvedImageUrl,
+    imageWidth: parsed.data.imageWidth,
+    imageHeight: parsed.data.imageHeight,
+    imageMimeType: parsed.data.imageMimeType ?? metadata.properties?.files?.[0]?.type,
+    aspect: parsed.data.aspect ?? '1:1',
     publishedAtIso,
     publishedAtLabel: publishedAtIso.slice(0, 10),
     protocol: 'solana',
     beneficiaryAddress: voucher.beneficiary,
-    listingMode: parsed.data.mode === 'auth-listing' ? 'lazy-voucher' : 'on-chain',
+    listingMode: 'lazy-voucher',
     status: 'listed',
     royaltyBps: 0,
     supplyCap: 1,
     creatorPubkey: voucher.creator,
     metadataUri: voucher.metadataUri,
+    voucher,
+    creatorSignatureBase58,
+    storageBucket,
+    mediaObjectKey: mediaObjectKey ?? undefined,
+    metadataObjectKey: metadataKey,
+    storageState: 'active_r2',
     sha256: sha256 || compressedMeta.sha256,
     artworkMarkerPubkey,
     listingMarkerPubkey,
     updatedAtIso: publishedAtIso,
   };
 
+  await upsertEdgeListingSnapshotToR2(env, seoSnapshot);
+
   const pinnedOrigin = normalizeCanonicalSiteOrigin(
     env.SITE_ORIGIN || CANONICAL_SITE_ORIGIN
   );
   const listingPath = `/market/${encodeURIComponent(listingSlug)}`;
   waitUntil(
-    Promise.allSettled([
-      upsertEdgeListingSnapshotToR2(env, seoSnapshot),
-      submitIndexNowBatch({
-        hostOrigin: pinnedOrigin,
-        key: env.INDEXNOW_KEY,
-        urls: ['/market', listingPath, '/sitemap-listings.xml', '/feed.xml'],
-      }),
-    ]).then(() => undefined)
+    submitIndexNowBatch({
+      hostOrigin: pinnedOrigin,
+      key: env.INDEXNOW_KEY,
+      urls: ['/market', listingPath, '/sitemap-listings.xml', '/feed.xml'],
+    }).catch(() => undefined)
   );
 
   return bodyState.respondJson(
@@ -444,10 +477,12 @@ export const onRequestPost: PagesFunction<Env> = async ({
       ok: true,
       verified: true,
       listingId: voucher.listingId,
+      slug: listingSlug,
+      edition: seoSnapshot,
       voucher,
       metadata,
       creatorSignatureBase58,
-      storageBucket: env.R2_BUCKET_NAME || 'mintmarket',
+      storageBucket,
       mediaObjectKey,
       metadataObjectKey: metadataKey,
       storageState: 'active_r2',
@@ -513,16 +548,26 @@ export const onRequestPatch: PagesFunction<Env> = async ({
   let storedCreatorPubkey: string | undefined;
   let storedMetaJson: string | undefined;
   let storedStatus: string | undefined;
+  let storedPriceLamports: number | undefined;
 
   if (env.MINT_MARKET_DB) {
     const row = await env.MINT_MARKET_DB.prepare(
-      'SELECT status, creator_pubkey, metadata_json FROM lazy_listings WHERE listing_id = ? LIMIT 1'
+      'SELECT status, creator_pubkey, metadata_json, price_lamports FROM lazy_listings WHERE listing_id = ? LIMIT 1'
     )
       .bind(listingId)
-      .first<{ status?: string; creator_pubkey?: string; metadata_json?: string }>();
+      .first<{
+        status?: string;
+        creator_pubkey?: string;
+        metadata_json?: string;
+        price_lamports?: number;
+      }>();
     storedStatus = row?.status;
     storedCreatorPubkey = row?.creator_pubkey;
     storedMetaJson = row?.metadata_json;
+    storedPriceLamports =
+      typeof row?.price_lamports === 'number' && row.price_lamports > 0
+        ? row.price_lamports
+        : undefined;
     if (!mediaKey && storedMetaJson) {
       try {
         const parsedMeta = JSON.parse(storedMetaJson) as { image?: string };
@@ -744,7 +789,10 @@ export const onRequestPatch: PagesFunction<Env> = async ({
         ? (nftTypeAttr as MarketplaceEdition['nftType'])
         : 'Art',
     sidenote: patchedMeta?.description || '',
-    priceSol: MIN_LISTING_PRICE_SOL,
+    priceSol:
+      storedPriceLamports && storedPriceLamports > 0
+        ? storedPriceLamports / 1_000_000_000
+        : MIN_LISTING_PRICE_SOL,
     imageUrl: archived.permanentImageUri || patchedMeta?.image || '',
     permanentImageUri: archived.permanentImageUri,
     permanentMetadataUri: archived.permanentMetadataUri,
@@ -764,15 +812,14 @@ export const onRequestPatch: PagesFunction<Env> = async ({
     updatedAtIso: purgedAtIso,
   };
 
+  await upsertEdgeListingSnapshotToR2(env, seoPatchSnapshot);
+
   waitUntil(
-    Promise.allSettled([
-      upsertEdgeListingSnapshotToR2(env, seoPatchSnapshot),
-      submitIndexNowBatch({
-        hostOrigin: pinnedSite,
-        key: env.INDEXNOW_KEY,
-        urls: ['/market', updatedSlug, '/sitemap-listings.xml', '/feed.xml'],
-      }),
-    ]).then(() => undefined)
+    submitIndexNowBatch({
+      hostOrigin: pinnedSite,
+      key: env.INDEXNOW_KEY,
+      urls: ['/market', updatedSlug, '/sitemap-listings.xml', '/feed.xml'],
+    }).catch(() => undefined)
   );
 
   return bodyState.respondJson({

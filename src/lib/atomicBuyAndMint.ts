@@ -416,15 +416,14 @@ export async function persistMetadataRecordToBackend(
   metadata: LazyMintMetadata,
   authToken?: string
 ): Promise<void> {
-  try {
-    const idToken = authToken ?? (await getFirebaseIdToken());
-    await secureApiJson('/api/metadata', {
-      method: 'POST',
-      headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
-      body: { id: listingId, metadata },
-    });
-  } catch {
-    // Non-fatal fallback
+  const idToken = authToken ?? (await getFirebaseIdToken());
+  const resp = await secureApiJson<{ ok?: boolean; error?: string }>('/api/metadata', {
+    method: 'POST',
+    headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
+    body: { id: listingId, metadata },
+  });
+  if (!resp.ok || !resp.data?.ok) {
+    throw new Error(resp.data?.error || 'Could not save artwork metadata.');
   }
 }
 

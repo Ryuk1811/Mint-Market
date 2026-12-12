@@ -152,35 +152,53 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const url = new URL(request.url);
-  const id = (url.searchParams.get('id') ?? 'mm-001').trim();
+  const id = (url.searchParams.get('id') ?? '').trim();
   const pinnedSite = normalizeCanonicalSiteOrigin(env.SITE_ORIGIN || CANONICAL_SITE_ORIGIN);
 
-  if (id && /^[a-zA-Z0-9_-]+$/.test(id)) {
-    const obj = await getR2Object(env, `metadata/${id}.json`);
-    if (obj) {
-      const decoded =
-        obj.contentEncoding === 'gzip' ? await gzipDecompressBytes(obj.bytes) : obj.bytes;
-      const copy = new Uint8Array(decoded.byteLength);
-      copy.set(decoded);
-      return new Response(copy.buffer, {
+  if (!id || !/^[a-zA-Z0-9_-]+$/.test(id)) {
+    return Response.json(
+      { ok: false, error: 'Invalid or missing artwork metadata id.' },
+      {
+        status: 400,
         headers: {
-          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
           'X-Content-Type-Options': 'nosniff',
-          'Cache-Control': 'public, max-age=31536000, immutable',
           'Access-Control-Allow-Origin': '*',
         },
-      });
-    }
+      }
+    );
   }
 
-  if (id && env.MINT_MARKET_DB) {
+  const obj = await getR2Object(env, `metadata/${id}.json`);
+  if (obj) {
+    const decoded =
+      obj.contentEncoding === 'gzip' ? await gzipDecompressBytes(obj.bytes) : obj.bytes;
+    const copy = new Uint8Array(decoded.byteLength);
+    copy.set(decoded);
+    return new Response(copy.buffer, {
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'public, max-age=31536000, immutable',
+        'Access-Control-Allow-Origin': '*',
+      },
+    });
+  }
+
+  if (env.MINT_MARKET_DB) {
     const row = await env.MINT_MARKET_DB.prepare(
-      'SELECT status, name, metadata_json, minted_asset_address, mint_tx_signature FROM lazy_listings WHERE listing_id = ? LIMIT 1'
+      `SELECT status, name, creator_pubkey, collection_address, metadata_json,
+              minted_asset_address, mint_tx_signature
+       FROM lazy_listings
+       WHERE listing_id = ?
+       LIMIT 1`
     )
       .bind(id)
       .first<{
         status: string;
         name: string;
+        creator_pubkey?: string;
+        collection_address?: string;
         metadata_json: string;
         minted_asset_address?: string;
         mint_tx_signature?: string;
@@ -198,18 +216,34 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     }
 
     if (row && (row.status === 'minted' || row.status === 'cancelled')) {
+      let parsedMeta: z.infer<typeof LazyMintMetadataSchema> | undefined;
+      try {
+        parsedMeta = JSON.parse(row.metadata_json) as z.infer<typeof LazyMintMetadataSchema>;
+      } catch {
+        parsedMeta = undefined;
+      }
+      const craftedByAttr = parsedMeta?.attributes?.find((a) => a.trait_type === 'Crafted By')?.value;
+      const nftTypeAttr = parsedMeta?.attributes?.find((a) => a.trait_type === 'Type')?.value;
+      const beneficiary =
+        row.collection_address?.trim() ||
+        parsedMeta?.properties?.creators?.[0]?.address ||
+        row.creator_pubkey?.trim() ||
+        '';
+
       return Response.json(
         buildPurgedOriginPointerMetadata({
           listingId: id,
-          name: row.name,
-          symbol: 'MM1',
-          craftedBy: 'Mint Market Creator',
-          nftType: 'Art',
-          beneficiaryAddress: 'So11111111111111111111111111111111111111112',
-          originSite: pinnedSite,
+          name: parsedMeta?.name || row.name,
+          symbol: parsedMeta?.symbol || 'MM1',
+          craftedBy: typeof craftedByAttr === 'string' && craftedByAttr.trim() ? craftedByAttr : 'Independent Artist',
+          nftType: typeof nftTypeAttr === 'string' && nftTypeAttr.trim() ? nftTypeAttr : 'Art',
+          beneficiaryAddress: beneficiary,
+          originSite: parsedMeta?.origin_provenance?.site || pinnedSite,
+          sha256: parsedMeta?.origin_provenance?.sha256,
           storageState: row.status === 'minted' ? 'purged_sold' : 'purged_cancelled',
           txSignature: row.mint_tx_signature,
           mintedAssetAddress: row.minted_asset_address,
+          permanentImageUri: parsedMeta?.origin_provenance?.permanent_image_uri,
         }),
         {
           headers: {
@@ -222,25 +256,13 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     }
   }
 
-  const name = url.searchParams.get('n')?.slice(0, 32) ?? 'Mint Market 1-of-1';
-  const nftType = url.searchParams.get('t')?.slice(0, 24) ?? 'Art';
-  const craftedBy = url.searchParams.get('c')?.slice(0, 48) ?? 'Mint Market Studio';
-
   return Response.json(
-    buildPurgedOriginPointerMetadata({
-      listingId: id,
-      name,
-      symbol: 'MM1',
-      craftedBy,
-      nftType,
-      beneficiaryAddress: 'So11111111111111111111111111111111111111112',
-      originSite: pinnedSite,
-      storageState: 'purged_sold',
-    }),
+    { ok: false, error: 'Artwork metadata not found.' },
     {
+      status: 404,
       headers: {
+        'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
-        'Cache-Control': 'public, max-age=3600',
         'Access-Control-Allow-Origin': '*',
       },
     }

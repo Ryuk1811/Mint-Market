@@ -14,7 +14,12 @@ import type {
   MarketplaceEdition,
   NftType,
 } from '../types/marketplace';
-import { NFT_TYPE_VALUES } from './lazyMintVoucher';
+import {
+  NFT_TYPE_VALUES,
+  type LazyMintMetadata,
+  type LazyMintVoucher,
+} from './lazyMintVoucher';
+import { extractR2KeyFromUrl } from './optionBHandoff';
 import { getR2Object, putCompressedR2Object, type R2RuntimeEnv } from './r2Storage';
 import { compressPayloadForStorage, gzipDecompressBytes } from './compression';
 import {
@@ -119,6 +124,201 @@ function asAspectHint(v: unknown): MarketplaceEdition['aspect'] {
   return '1:1';
 }
 
+function asStorageState(v: unknown): MarketplaceEdition['storageState'] {
+  if (
+    v === 'active_r2' ||
+    v === 'purged_sold' ||
+    v === 'purged_cancelled' ||
+    v === 'uncompressed_seed'
+  ) {
+    return v;
+  }
+  return undefined;
+}
+
+function asVoucher(v: unknown): LazyMintVoucher | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const rec = v as Record<string, unknown>;
+  const listingId = asOptString(rec.listingId);
+  const creator = asOptString(rec.creator);
+  const beneficiary = asOptString(rec.beneficiary);
+  const metadataUri = asOptString(rec.metadataUri);
+  const name = asOptString(rec.name);
+  const craftedBy = asOptString(rec.craftedBy);
+  const nonce = asOptString(rec.nonce);
+  const priceLamports = Number(rec.priceLamports ?? 0);
+  const expiresAtUnix = Number(rec.expiresAtUnix ?? 0);
+  if (
+    !listingId ||
+    !creator ||
+    !beneficiary ||
+    !metadataUri ||
+    !name ||
+    !craftedBy ||
+    !nonce ||
+    !Number.isFinite(priceLamports) ||
+    priceLamports <= 0 ||
+    !Number.isFinite(expiresAtUnix) ||
+    expiresAtUnix <= 0
+  ) {
+    return undefined;
+  }
+  const issuerRole =
+    rec.issuerRole === 'platform' || rec.issuerRole === 'creator'
+      ? rec.issuerRole
+      : undefined;
+  return {
+    version: 1,
+    network: 'mainnet-beta',
+    protocol: 'solana',
+    listingId,
+    creator,
+    beneficiary,
+    nftType: asNftType(rec.nftType),
+    craftedBy,
+    metadataUri,
+    name,
+    priceLamports: Math.round(priceLamports),
+    royaltyBps: 0,
+    supplyCap: 1,
+    nonce,
+    expiresAtUnix: Math.round(expiresAtUnix),
+    ...(issuerRole ? { issuerRole } : {}),
+    ...(asOptString(rec.sha256) ? { sha256: asOptString(rec.sha256) } : {}),
+  };
+}
+
+export function d1RowToMarketplaceEdition(
+  row: Record<string, unknown>
+): MarketplaceEdition | null {
+  const id = asString(row.listing_id).trim();
+  const rawPriceLamports = Number(row.price_lamports ?? 0);
+  const priceSol =
+    Number.isFinite(rawPriceLamports) && rawPriceLamports > 0
+      ? rawPriceLamports / 1_000_000_000
+      : 0;
+  if (!id || priceSol <= 0) return null;
+
+  let parsedMeta: Partial<LazyMintMetadata> | undefined;
+  if (typeof row.metadata_json === 'string' && row.metadata_json.trim()) {
+    try {
+      parsedMeta = JSON.parse(row.metadata_json) as Partial<LazyMintMetadata>;
+    } catch {
+      parsedMeta = undefined;
+    }
+  }
+
+  const title = asString(row.name, asString(parsedMeta?.name)).trim();
+  if (!title) return null;
+
+  const craftedByAttr = parsedMeta?.attributes?.find(
+    (a) => a.trait_type === 'Crafted By'
+  )?.value;
+  const nftTypeAttr = parsedMeta?.attributes?.find(
+    (a) => a.trait_type === 'Type'
+  )?.value;
+  const craftedBy =
+    typeof craftedByAttr === 'string' && craftedByAttr.trim()
+      ? craftedByAttr.trim()
+      : 'Independent Artist';
+  const nftType = asNftType(nftTypeAttr);
+
+  const creatorPubkey = asOptString(row.creator_pubkey);
+  const collectionAddress = asOptString(row.collection_address);
+  const metaCreator = asOptString(parsedMeta?.properties?.creators?.[0]?.address);
+  const beneficiaryAddress = collectionAddress || metaCreator || creatorPubkey || '';
+
+  const metadataUri = asOptString(row.metadata_uri);
+  const nonce = asOptString(row.nonce);
+  const expiresAtUnix = Number(row.expires_at_unix ?? 0);
+  const creatorSignatureBase58 = asOptString(row.creator_signature);
+  const sha256 = asOptString(parsedMeta?.origin_provenance?.sha256);
+
+  const permanentImageUri = asOptString(parsedMeta?.origin_provenance?.permanent_image_uri);
+  const rawMetaImage = asOptString(parsedMeta?.image) || '';
+  const mediaObjectKey = extractR2KeyFromUrl(rawMetaImage) ?? undefined;
+  const imageUrl =
+    permanentImageUri ||
+    (mediaObjectKey ? `/api/storage?key=${encodeURIComponent(mediaObjectKey)}` : rawMetaImage);
+
+  const rawStatus = asString(row.status, 'listed');
+  const status: MarketplaceEdition['status'] =
+    rawStatus === 'minted' || rawStatus === 'cancelled' || rawStatus === 'settling'
+      ? rawStatus
+      : 'listed';
+
+  const publishedAtIso = asString(row.created_at, new Date().toISOString());
+  const voucher =
+    creatorPubkey &&
+    beneficiaryAddress &&
+    metadataUri &&
+    nonce &&
+    Number.isFinite(expiresAtUnix) &&
+    expiresAtUnix > 0
+      ? ({
+          version: 1,
+          network: 'mainnet-beta',
+          protocol: 'solana',
+          listingId: id,
+          creator: creatorPubkey,
+          beneficiary: beneficiaryAddress,
+          nftType,
+          craftedBy,
+          metadataUri,
+          name: title,
+          priceLamports: Math.round(rawPriceLamports),
+          royaltyBps: 0,
+          supplyCap: 1,
+          nonce,
+          expiresAtUnix: Math.round(expiresAtUnix),
+          ...(creatorPubkey !== beneficiaryAddress ? { issuerRole: 'platform' as const } : {}),
+          ...(sha256 ? { sha256 } : {}),
+        } satisfies LazyMintVoucher)
+      : undefined;
+
+  return {
+    id,
+    slug: getListingSlug({ id, title }),
+    code: `MM-${id.slice(0, 6).toUpperCase()}`,
+    title,
+    craftedBy,
+    nftType,
+    sidenote: asString(parsedMeta?.description),
+    priceSol,
+    imageUrl,
+    permanentImageUri,
+    imageMimeType: asAllowedMime(parsedMeta?.properties?.files?.[0]?.type),
+    aspect: '1:1',
+    curatorScore: 80,
+    publishedAtIso,
+    publishedAtLabel: publishedAtIso.slice(0, 10),
+    protocol: 'solana',
+    beneficiaryAddress,
+    listingMode: 'lazy-voucher',
+    status,
+    royaltyBps: 0,
+    supplyCap: 1,
+    creatorPubkey,
+    metadataUri,
+    voucher,
+    creatorSignatureBase58,
+    mediaObjectKey,
+    metadataObjectKey: `metadata/${id}.json`,
+    storageBucket: 'mintmarket',
+    storageState:
+      status === 'minted'
+        ? 'purged_sold'
+        : status === 'cancelled'
+          ? 'purged_cancelled'
+          : 'active_r2',
+    sha256,
+    mintedAssetAddress: asOptString(row.minted_asset_address),
+    mintTxSignature: asOptString(row.mint_tx_signature),
+    buyerPubkey: asOptString(row.buyer_pubkey),
+    updatedAtIso: asOptString(row.minted_at) ?? publishedAtIso,
+  };
+}
+
 function docToMarketplaceEdition(doc: FirestoreDocument): MarketplaceEdition | null {
   if (!doc.fields) return null;
   const raw = decodeFirestoreFields(doc.fields);
@@ -139,6 +339,16 @@ function docToMarketplaceEdition(doc: FirestoreDocument): MarketplaceEdition | n
     raw.publishedAtIso,
     asString(raw.createdAtIso, doc.createTime ?? new Date().toISOString())
   );
+  const voucher = asVoucher(raw.voucher);
+  const creatorSignatureBase58 = asOptString(raw.creatorSignatureBase58);
+  const mediaObjectKey =
+    asOptString(raw.mediaObjectKey) ?? extractR2KeyFromUrl(asOptString(raw.imageUrl)) ?? undefined;
+  const permanentImageUri = asOptString(raw.permanentImageUri);
+  const rawImageUrl = asString(raw.imageUrl);
+  const imageUrl =
+    permanentImageUri ||
+    rawImageUrl ||
+    (mediaObjectKey ? `/api/storage?key=${encodeURIComponent(mediaObjectKey)}` : '');
 
   return {
     id,
@@ -151,8 +361,8 @@ function docToMarketplaceEdition(doc: FirestoreDocument): MarketplaceEdition | n
     nftType: asNftType(raw.nftType),
     sidenote: asString(raw.sidenote),
     priceSol,
-    imageUrl: asString(raw.imageUrl),
-    permanentImageUri: asOptString(raw.permanentImageUri),
+    imageUrl,
+    permanentImageUri,
     permanentMetadataUri: asOptString(raw.permanentMetadataUri),
     imageWidth: typeof raw.imageWidth === 'number' ? raw.imageWidth : undefined,
     imageHeight: typeof raw.imageHeight === 'number' ? raw.imageHeight : undefined,
@@ -173,8 +383,16 @@ function docToMarketplaceEdition(doc: FirestoreDocument): MarketplaceEdition | n
     mintedAssetAddress: asOptString(raw.mintedAssetAddress),
     mintTxSignature: asOptString(raw.mintTxSignature),
     buyerPubkey: asOptString(raw.buyerPubkey),
-    creatorPubkey: asOptString(raw.creatorPubkey),
-    metadataUri: asOptString(raw.metadataUri),
+    creatorPubkey: asOptString(raw.creatorPubkey) ?? voucher?.creator,
+    metadataUri: asOptString(raw.metadataUri) ?? voucher?.metadataUri,
+    voucher,
+    creatorSignatureBase58,
+    storageBucket: asOptString(raw.storageBucket),
+    mediaObjectKey,
+    metadataObjectKey: asOptString(raw.metadataObjectKey),
+    storageState: asStorageState(raw.storageState),
+    artworkMarkerPubkey: asOptString(raw.artworkMarkerPubkey),
+    listingMarkerPubkey: asOptString(raw.listingMarkerPubkey),
     selfMintOverheadLamports:
       typeof raw.selfMintOverheadLamports === 'number'
         ? raw.selfMintOverheadLamports
@@ -310,49 +528,17 @@ export async function fetchEdgeListings(
   if (env?.MINT_MARKET_DB) {
     try {
       const rows = await env.MINT_MARKET_DB.prepare(
-        `SELECT listing_id, creator_pubkey, creator_uid, collection_address, title, nft_type,
-                sidenote, price_sol, metadata_json, status, mint_tx_signature,
-                minted_asset_address, permanent_image_uri, permanent_metadata_uri,
-                created_at, minted_at
+        `SELECT listing_id, creator_pubkey, name, metadata_uri, metadata_json,
+                price_lamports, royalty_bps, collection_address, nonce,
+                expires_at_unix, creator_signature, status, minted_asset_address,
+                mint_tx_signature, buyer_pubkey, created_at, minted_at
          FROM lazy_listings
          WHERE status != 'cancelled'
          ORDER BY created_at DESC
          LIMIT 200`
       ).all<Record<string, unknown>>();
       const mapped = (rows.results ?? [])
-        .map((row): MarketplaceEdition | null => {
-          const id = asString(row.listing_id);
-          const title = asString(row.title).trim();
-          const priceSol = Number(row.price_sol ?? 0);
-          if (!id || !title || priceSol <= 0) return null;
-          const publishedAtIso = asString(row.created_at, new Date().toISOString());
-          return {
-            id,
-            slug: getListingSlug({ id, title }),
-            code: `MM-${id.slice(0, 6).toUpperCase()}`,
-            title,
-            craftedBy: asString(row.crafted_by, 'Independent Artist'),
-            creatorUid: asOptString(row.creator_uid),
-            nftType: asNftType(row.nft_type),
-            sidenote: asString(row.sidenote),
-            priceSol,
-            imageUrl: asOptString(row.permanent_image_uri) || '',
-            permanentImageUri: asOptString(row.permanent_image_uri),
-            permanentMetadataUri: asOptString(row.permanent_metadata_uri),
-            aspect: '1:1',
-            curatorScore: 80,
-            publishedAtIso,
-            publishedAtLabel: publishedAtIso.slice(0, 10),
-            protocol: 'solana',
-            beneficiaryAddress: asString(row.creator_pubkey),
-            listingMode: 'lazy-voucher',
-            status: row.status === 'minted' ? 'minted' : 'listed',
-            royaltyBps: 0,
-            supplyCap: 1,
-            mintedAssetAddress: asOptString(row.minted_asset_address),
-            mintTxSignature: asOptString(row.mint_tx_signature),
-          };
-        })
+        .map(d1RowToMarketplaceEdition)
         .filter((x): x is MarketplaceEdition => x !== null)
         .slice(0, limit);
       if (mapped.length > 0) return mapped;
@@ -372,7 +558,7 @@ export async function fetchEdgeListings(
   }
 
   // Tier 3: Firestore REST API
-  const docs = await runCollectionQuery(
+  let docs = await runCollectionQuery(
     projectId,
     {
       from: [{ collectionId: 'lazy_listings' }],
@@ -382,12 +568,24 @@ export async function fetchEdgeListings(
     env?.FIREBASE_WEB_API_KEY
   );
 
+  if (docs.length === 0) {
+    docs = await runCollectionQuery(
+      projectId,
+      {
+        from: [{ collectionId: 'lazy_listings' }],
+        limit,
+      },
+      env?.FIREBASE_WEB_API_KEY
+    );
+  }
+
   return docs
     .map(docToMarketplaceEdition)
     .filter(
       (item): item is MarketplaceEdition =>
         item !== null && item.status !== 'cancelled'
-    );
+    )
+    .sort((a, b) => (Date.parse(b.publishedAtIso || '') || 0) - (Date.parse(a.publishedAtIso || '') || 0));
 }
 
 export async function fetchEdgeListingBySlug(

@@ -282,11 +282,13 @@ function sanitizeUserErrorText(raw: string, fallbackMessage: string): string {
     .replace(/\bEd25519\b/gi, 'listing')
     .replace(/\bHelius\b/gi, 'network')
     .replace(/\bSIWS\b/gi, 'wallet verification')
+    .replace(/\bfirestore\b/gi, 'catalog')
+    .replace(/\be2ee\b/gi, 'secure session')
     .trim();
 
   if (
     !cleaned ||
-    /gzip|marker|cosign|program\b|firestore|e2ee|hmac|app\s*check|versionedtransaction|lamport|base64|base58|on-curve|mime\b|parity|master\s*secret|\brpc\b|signer|voucher|payload|escrow|metaplex|\bipfs\b/i.test(
+    /master\s*secret|node_modules|stack\s*trace|private\s*key|jwt\b|process\.env/i.test(
       cleaned
     )
   ) {

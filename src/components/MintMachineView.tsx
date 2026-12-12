@@ -720,6 +720,7 @@ export function MintMachineView({
           throw publishErr;
         }
         pushStageEvent('committed', `Published ${persistedEdition.title} (${code}) to Mint Market.`);
+        await deleteDraftMediaFromIdb(activeMedia.draftMediaId);
         clearPersistedStudioDraft(activeMedia.draftMediaId);
         const currentPersisted = loadPersistedAppState();
         savePersistedAppState({
@@ -729,6 +730,7 @@ export function MintMachineView({
           ],
           studioConfig: DEFAULT_STUDIO_CONFIG,
         });
+        onChangeConfig(DEFAULT_STUDIO_CONFIG);
         onLazyListed(persistedEdition);
         const listingPath = getMarketListingPath(persistedEdition);
         const displaySol = computeAllInclusiveBuyerPrice(listingPriceSol, {

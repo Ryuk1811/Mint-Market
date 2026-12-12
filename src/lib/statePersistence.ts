@@ -456,7 +456,17 @@ export function mergeEditionsNonDestructive(
   for (const item of incoming) {
     if (item && typeof item.id === 'string' && item.id) {
       const prev = mergedMap.get(item.id);
-      mergedMap.set(item.id, prev ? { ...prev, ...item } : item);
+      if (prev) {
+        const cleanIncoming: Partial<MarketplaceEdition> = {};
+        for (const [k, v] of Object.entries(item)) {
+          if (v !== undefined) {
+            (cleanIncoming as Record<string, unknown>)[k] = v;
+          }
+        }
+        mergedMap.set(item.id, { ...prev, ...cleanIncoming } as MarketplaceEdition);
+      } else {
+        mergedMap.set(item.id, item);
+      }
     }
   }
   return Array.from(mergedMap.values()).sort((a, b) => {
