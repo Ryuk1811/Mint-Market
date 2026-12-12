@@ -116,6 +116,12 @@ export function MintMachineView({
     refreshWalletData,
   } = useSolanaSession();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const artworkStageRef = useRef<HTMLDivElement | null>(null);
+  const titleWrapRef = useRef<HTMLDivElement | null>(null);
+  const craftedByWrapRef = useRef<HTMLDivElement | null>(null);
+  const sidenoteWrapRef = useRef<HTMLDivElement | null>(null);
+  const beneficiaryInputRef = useRef<HTMLInputElement | null>(null);
+  const priceInputRef = useRef<HTMLInputElement | null>(null);
 
   const [optionalOpen, setOptionalOpen] = useState<boolean>(
     () => loadPersistedAppState().uiPrefs.studioOptionalOpen
@@ -467,7 +473,41 @@ export function MintMachineView({
     }
 
     setFieldErrors(errors);
-    if (Object.keys(errors).length > 0) {
+    const orderedErrorKeys: Array<keyof typeof errors> = [
+      'media',
+      'name',
+      'craftedBy',
+      'sidenote',
+      'beneficiaryAddress',
+      'priceSol',
+    ];
+    const firstInvalidKey = orderedErrorKeys.find((k) => Boolean(errors[k]));
+    if (firstInvalidKey) {
+      const errorCount = orderedErrorKeys.filter((k) => Boolean(errors[k])).length;
+      const firstMessage = errors[firstInvalidKey]!;
+      setActionError(
+        errorCount > 1
+          ? `${firstMessage} (${errorCount - 1} other field${errorCount > 2 ? 's' : ''} also need attention.)`
+          : firstMessage
+      );
+      if (firstInvalidKey === 'media') {
+        artworkStageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } else if (firstInvalidKey === 'beneficiaryAddress') {
+        beneficiaryInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        beneficiaryInputRef.current?.focus();
+      } else if (firstInvalidKey === 'priceSol') {
+        priceInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        priceInputRef.current?.focus();
+      } else {
+        const wrapEl =
+          firstInvalidKey === 'name'
+            ? titleWrapRef.current
+            : firstInvalidKey === 'craftedBy'
+              ? craftedByWrapRef.current
+              : sidenoteWrapRef.current;
+        wrapEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        wrapEl?.querySelector<HTMLElement>('input, textarea')?.focus();
+      }
       return;
     }
 
@@ -902,6 +942,7 @@ export function MintMachineView({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-[clamp(1.25rem,2.4vw,1.75rem)] items-start">
         {/* Left Stage: Artwork Upload & Live Canvas Preview (tidally locked on desktop scroll) */}
         <div
+          ref={artworkStageRef}
           data-testid="mint-machine-artwork-stage"
           style={{ top: 'var(--mm-nav-clearance, 4.5rem)' }}
           className="lg:col-span-7 lg:sticky lg:self-start flex flex-col gap-5"
@@ -1058,7 +1099,7 @@ export function MintMachineView({
               Artwork Details
             </h2>
 
-            <div>
+            <div ref={titleWrapRef}>
               <TextField
                 label="Title"
                 maxLength={32}
@@ -1076,7 +1117,7 @@ export function MintMachineView({
               )}
             </div>
 
-            <div>
+            <div ref={craftedByWrapRef}>
               <TextField
                 label="Creator"
                 maxLength={64}
@@ -1140,7 +1181,7 @@ export function MintMachineView({
               <p className="font-body text-[11px] text-[#4B4039]">{activeTypeMeta.tagline}</p>
             </div>
 
-            <div>
+            <div ref={sidenoteWrapRef}>
               <TextArea
                 label="Description"
                 maxLength={1000}
@@ -1337,6 +1378,7 @@ export function MintMachineView({
                 )}
               </div>
               <input
+                ref={beneficiaryInputRef}
                 id="beneficiary-address-input"
                 type="text"
                 placeholder="Enter Solana wallet address"
@@ -1384,6 +1426,7 @@ export function MintMachineView({
                   }`}
                 >
                   <input
+                    ref={priceInputRef}
                     id="listing-price-input"
                     data-testid="listing-price-input"
                     type="text"

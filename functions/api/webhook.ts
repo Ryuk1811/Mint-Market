@@ -1,1 +1,1 @@
-export { onRequestPost } from './webhook/solana';
+export { onRequestGet, onRequestPost } from './webhook/solana';

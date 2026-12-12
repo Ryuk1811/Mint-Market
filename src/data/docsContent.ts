@@ -542,8 +542,8 @@ We use collected information strictly to run Mint Market safely and reliably:
 Mint Market relies on trusted cloud and blockchain providers solely to deliver sign-in, media delivery, and Solana connectivity:
 
 1. **Google Firebase:** Provides email and Google sign-in along with live listing status, creator profile handles, and order history.
-2. **Cloud Media & Edge Storage:** Temporarily holds pre-sale listing images prior to sale or cancellation, and serves archived provenance images for collected 1-of-1 pieces.
-3. **Solana Network Nodes:** Broadcasts user-approved transactions, checks SOL balances, and calculates live network fees.
+2. **Cloud Media & Edge Storage (Cloudflare R2):** Temporarily holds encrypted pre-sale listing images prior to sale or cancellation, and serves archived provenance images for collected 1-of-1 pieces.
+3. **Solana Network Nodes & Helius RPC Infrastructure:** Broadcasts user-approved transactions, verifies transaction finality and balances, and calculates live network priority fees.
 
 ---
 
@@ -636,7 +636,9 @@ Owning a Mint Market 1-of-1 collectible gives you the verified Solana edition pl
 
 Nullminds respects the intellectual property rights of creators worldwide and enforces takedown procedures aligned with the **Copyright Act, 1957 (India)**, the **IT (Intermediary Guidelines) Rules, 2021**, and the **U.S. Digital Millennium Copyright Act (17 U.S.C. § 512)**.
 
-### Filing a Takedown Notice
+### Designated DMCA & IP Grievance Agent · Filing a Takedown Notice
+- **Designated DMCA & Copyright Agent:** Trust & Legal Desk, Nullminds — **[nullminds@outlook.com](mailto:nullminds@outlook.com)** (Udaipur, Rajasthan, India).
+
 If you believe a listing on Mint Market infringes your copyright, send a written notice to **[nullminds@outlook.com](mailto:nullminds@outlook.com)** with the subject \`IP / DMCA Takedown Notice\` including:
 
 1. Your full name, mailing address, phone number, and email address (plus organization or authority if acting on behalf of a rights-holder).

@@ -14,6 +14,37 @@
 export const STRICT_SVG_CSP =
   "default-src 'none'; script-src 'none'; object-src 'none'; style-src 'none'; img-src 'self' data:; sandbox";
 
+export function buildEdgeHtmlCspHeader(upgradeInsecure: boolean): string {
+  const directives = [
+    "default-src 'self'",
+    "frame-ancestors 'self' https://aistudio.google.com https://*.google.com",
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com https://www.gstatic.com https://www.google.com https://www.googletagmanager.com https://www.google-analytics.com https://www.clarity.ms https://*.clarity.ms https://recaptcha.net https://*.recaptcha.net https://cdn.ui.porsche.com",
+    "script-src-attr 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.ui.porsche.com",
+    "font-src 'self' https://fonts.gstatic.com data: https://cdn.ui.porsche.com",
+    "img-src 'self' data: blob: https:",
+    "connect-src 'self' https://*.google.com https://*.googleapis.com https://www.googletagmanager.com https://*.google-analytics.com https://*.clarity.ms https://c.bing.com https://*.firebaseio.com https://*.identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.solana.com https://*.helius-rpc.com https://*.helius.xyz https://*.extrnode.com https://*.r2.cloudflarestorage.com https://*.cloudflare.com wss://*.solana.com wss://*.helius-rpc.com",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+  ];
+  if (upgradeInsecure) {
+    directives.push('upgrade-insecure-requests');
+  }
+  return directives.join('; ');
+}
+
+export function timingSafeEqualStrings(a: string, b: string): boolean {
+  const bytesA = new TextEncoder().encode(a);
+  const bytesB = new TextEncoder().encode(b);
+  const maxLen = Math.max(bytesA.length, bytesB.length);
+  let diff = bytesA.length ^ bytesB.length;
+  for (let i = 0; i < maxLen; i++) {
+    diff |= (bytesA[i] ?? 0) ^ (bytesB[i] ?? 0);
+  }
+  return diff === 0;
+}
+
 const DEFAULT_ALLOWED_ORIGINS = [
   'https://mintmarket.org',
   'https://www.mintmarket.org',
@@ -586,7 +617,9 @@ export function extractClientIp(request: Request): string {
 export function applySecurityHeadersToResponse(resp: Response, corsHeaders?: Record<string, string>): Response {
   const headers = new Headers(resp.headers);
   headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('X-Frame-Options', 'SAMEORIGIN');
   headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  headers.set('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
   headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   headers.set('Cache-Control', headers.get('Cache-Control') || 'no-store');
   if (corsHeaders) {

@@ -39,8 +39,10 @@ export function SignInDialog({ open, onClose, onSuccess }: SignInDialogProps) {
     setLoading(true);
     try {
       const user = await signInWithGoogle();
-      onSuccess?.(user);
-      onClose();
+      if (user) {
+        onSuccess?.(user);
+        onClose();
+      }
     } catch (err: unknown) {
       setError(formatAppError(err, 'MM-AUTH-401', 'Google sign-in failed.').display);
     } finally {

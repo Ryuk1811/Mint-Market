@@ -13,7 +13,7 @@ import {
   deriveDeterministicMarkerKeypair,
   derivePlatformCosignerKeypair,
   inspectAndAuditAtomicTransaction,
-  resolveServerRpcEndpoint,
+  resolveServerRpcEndpoints,
 } from '../../../src/lib/protocolSettlement';
 import { buildCorsHeaders } from '../../../src/lib/securityEdge';
 
@@ -65,8 +65,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   });
   if (!guard.ok) return guard.response;
 
-  const cosignerSecret =
-    env.MARKETPLACE_COSIGNER_SECRET?.trim() || env.E2EE_MASTER_SECRET?.trim();
+  const cosignerSecret = env.MARKETPLACE_COSIGNER_SECRET?.trim();
   if (!cosignerSecret) {
     return Response.json(
       { ok: false, error: 'Minting service is temporarily unavailable. Please try again later.' },
@@ -131,8 +130,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const expectedMarkerPubkeys = Array.from(
     new Set(markerKeypairs.map((k) => k.publicKey.toBase58()))
   );
-  const rpcUrl = resolveServerRpcEndpoint(env);
-  const markerCheck = await checkMarkersAvailableOnChain(rpcUrl, expectedMarkerPubkeys);
+  const rpcEndpoints = resolveServerRpcEndpoints(env);
+  const markerCheck = await checkMarkersAvailableOnChain(rpcEndpoints, expectedMarkerPubkeys);
   if (!markerCheck.available) {
     return bodyState.respondJson(
       {

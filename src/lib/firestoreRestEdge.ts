@@ -232,7 +232,17 @@ export function d1RowToMarketplaceEdition(
   const nonce = asOptString(row.nonce);
   const expiresAtUnix = Number(row.expires_at_unix ?? 0);
   const creatorSignatureBase58 = asOptString(row.creator_signature);
-  const sha256 = asOptString(parsedMeta?.origin_provenance?.sha256);
+  const sha256 =
+    asOptString(row.sha256) ?? asOptString(parsedMeta?.origin_provenance?.sha256);
+  const creatorUid = asOptString(row.creator_uid);
+  const creatorSlug = asOptString(row.creator_slug);
+  const imageWidth =
+    typeof row.image_width === 'number' && row.image_width > 0 ? row.image_width : undefined;
+  const imageHeight =
+    typeof row.image_height === 'number' && row.image_height > 0 ? row.image_height : undefined;
+  const aspect = asAspectHint(row.aspect);
+  const artworkMarkerPubkey = asOptString(row.artwork_marker_pubkey);
+  const listingMarkerPubkey = asOptString(row.listing_marker_pubkey);
 
   const permanentImageUri = asOptString(parsedMeta?.origin_provenance?.permanent_image_uri);
   const rawMetaImage = asOptString(parsedMeta?.image) || '';
@@ -282,13 +292,17 @@ export function d1RowToMarketplaceEdition(
     code: `MM-${id.slice(0, 6).toUpperCase()}`,
     title,
     craftedBy,
+    ...(creatorUid ? { creatorUid } : {}),
+    ...(creatorSlug ? { creatorSlug } : {}),
     nftType,
     sidenote: asString(parsedMeta?.description),
     priceSol,
     imageUrl,
     permanentImageUri,
+    ...(imageWidth ? { imageWidth } : {}),
+    ...(imageHeight ? { imageHeight } : {}),
     imageMimeType: asAllowedMime(parsedMeta?.properties?.files?.[0]?.type),
-    aspect: '1:1',
+    aspect,
     curatorScore: 80,
     publishedAtIso,
     publishedAtLabel: publishedAtIso.slice(0, 10),
@@ -312,6 +326,8 @@ export function d1RowToMarketplaceEdition(
           ? 'purged_cancelled'
           : 'active_r2',
     sha256,
+    ...(artworkMarkerPubkey ? { artworkMarkerPubkey } : {}),
+    ...(listingMarkerPubkey ? { listingMarkerPubkey } : {}),
     mintedAssetAddress: asOptString(row.minted_asset_address),
     mintTxSignature: asOptString(row.mint_tx_signature),
     buyerPubkey: asOptString(row.buyer_pubkey),
@@ -528,10 +544,11 @@ export async function fetchEdgeListings(
   if (env?.MINT_MARKET_DB) {
     try {
       const rows = await env.MINT_MARKET_DB.prepare(
-        `SELECT listing_id, creator_pubkey, name, metadata_uri, metadata_json,
+        `SELECT listing_id, creator_pubkey, creator_uid, creator_slug, name, metadata_uri, metadata_json,
                 price_lamports, royalty_bps, collection_address, nonce,
                 expires_at_unix, creator_signature, status, minted_asset_address,
-                mint_tx_signature, buyer_pubkey, created_at, minted_at
+                mint_tx_signature, buyer_pubkey, sha256, image_width, image_height, aspect,
+                artwork_marker_pubkey, listing_marker_pubkey, created_at, minted_at
          FROM lazy_listings
          WHERE status != 'cancelled'
          ORDER BY created_at DESC

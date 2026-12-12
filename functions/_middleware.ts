@@ -13,6 +13,7 @@ import {
 } from '../src/lib/firestoreRestEdge';
 import { resolveIndexNowKey } from '../src/lib/indexNow';
 import { parseAppRoute, stripMarkdownTwinSuffix } from '../src/lib/routes';
+import { buildEdgeHtmlCspHeader } from '../src/lib/securityEdge';
 import {
   CONTENT_SIGNAL_HEADER,
   buildCategoriesSitemapXml,
@@ -490,7 +491,11 @@ export const onRequest: PagesFunction<PagesEnv> = async ({
   const headers = new Headers(rewritten.headers);
   headers.set('Content-Type', 'text/html; charset=utf-8');
   headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('X-Frame-Options', 'SAMEORIGIN');
   headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  headers.set('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
+  headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  headers.set('Content-Security-Policy', buildEdgeHtmlCspHeader(url.protocol === 'https:'));
   headers.set('Vary', 'Accept');
   headers.set('Content-Signal', CONTENT_SIGNAL_HEADER);
   headers.set('X-Robots-Tag', seo.robotsContent);

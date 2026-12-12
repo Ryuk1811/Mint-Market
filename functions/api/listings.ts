@@ -10,6 +10,7 @@ import { base64ToBytes } from '../../src/lib/e2eeCrypto';
 import { verifyFirebaseBearerToken } from '../../src/lib/firebaseAuthServer';
 import {
   d1RowToMarketplaceEdition,
+  fetchEdgeListingBySlug,
   fetchEdgeListings,
   upsertEdgeListingSnapshotToR2,
 } from '../../src/lib/firestoreRestEdge';
@@ -33,7 +34,7 @@ import {
   checkFirestoreSha256Exists,
   checkMarkersAvailableOnChain,
   deriveDeterministicMarkerKeypair,
-  resolveServerRpcEndpoint,
+  resolveServerRpcEndpoints,
   signPlatformLazyMintVoucher,
   verifyTransactionSettlementOnChain,
 } from '../../src/lib/protocolSettlement';
@@ -117,25 +118,8 @@ const SettlePatchSchema = z.object({
   metadata: LazyMintMetadataSchema.optional(),
 });
 
-let ephemeralEdgeDevSecret: string | null = null;
-function resolveEdgeCosignerSecret(env: Env, request: Request): string | null {
-  const explicit =
-    env.MARKETPLACE_COSIGNER_SECRET?.trim() || env.E2EE_MASTER_SECRET?.trim();
-  if (explicit) return explicit;
-  try {
-    const host = new URL(request.url).hostname;
-    const isLocalDev =
-      env.NODE_ENV !== 'production' && (host === 'localhost' || host === '127.0.0.1');
-    if (!isLocalDev) return null;
-  } catch {
-    return null;
-  }
-  if (!ephemeralEdgeDevSecret) {
-    const bytes = new Uint8Array(32);
-    crypto.getRandomValues(bytes);
-    ephemeralEdgeDevSecret = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-  }
-  return ephemeralEdgeDevSecret;
+function resolveEdgeCosignerSecret(env: Env): string | null {
+  return env.MARKETPLACE_COSIGNER_SECRET?.trim() || null;
 }
 
 function randomNonceBase58(): string {
@@ -186,10 +170,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   }
 
   const { results } = await env.MINT_MARKET_DB.prepare(
-    `SELECT listing_id, creator_pubkey, name, metadata_uri, metadata_json,
+    `SELECT listing_id, creator_pubkey, creator_uid, creator_slug, name, metadata_uri, metadata_json,
             price_lamports, royalty_bps, collection_address, nonce,
             expires_at_unix, creator_signature, status, minted_asset_address,
-            mint_tx_signature, buyer_pubkey, created_at, minted_at
+            mint_tx_signature, buyer_pubkey, sha256, image_width, image_height, aspect,
+            artwork_marker_pubkey, listing_marker_pubkey, created_at, minted_at
      FROM lazy_listings
      WHERE status = 'listed' AND expires_at_unix > unixepoch()
      ORDER BY created_at DESC
@@ -259,8 +244,8 @@ export const onRequestPost: PagesFunction<Env> = async ({
   }
 
   const creatorUid = authRes.user.uid;
-  const cosignerSecret = resolveEdgeCosignerSecret(env, request);
-  const rpcUrl = resolveServerRpcEndpoint(env);
+  const cosignerSecret = resolveEdgeCosignerSecret(env);
+  const rpcEndpoints = resolveServerRpcEndpoints(env);
 
   let voucher: z.infer<typeof LazyMintVoucherSchema>;
   let creatorSignatureBase58: string;
@@ -349,7 +334,7 @@ export const onRequestPost: PagesFunction<Env> = async ({
     listingMarkerPubkey = listKp.publicKey.toBase58();
     markers.push(listingMarkerPubkey);
 
-    const markerAvail = await checkMarkersAvailableOnChain(rpcUrl, markers);
+    const markerAvail = await checkMarkersAvailableOnChain(rpcEndpoints, markers);
     if (!markerAvail.available) {
       return bodyState.respondJson(
         {
@@ -381,7 +366,7 @@ export const onRequestPost: PagesFunction<Env> = async ({
     },
   });
 
-  if (!metaPut.stored && metaPut.mode !== 'unconfigured') {
+  if (!metaPut.stored) {
     return bodyState.respondJson(
       {
         ok: false,
@@ -391,17 +376,25 @@ export const onRequestPost: PagesFunction<Env> = async ({
     );
   }
 
+  const effectiveSha256 = sha256 || compressedMeta.sha256;
+  const cleanCreatorSlug = parsed.data.creatorSlug?.trim() || undefined;
+  const resolvedAspect = parsed.data.aspect ?? '1:1';
+
   if (env.MINT_MARKET_DB) {
     await env.MINT_MARKET_DB.prepare(
       `INSERT INTO lazy_listings (
-        listing_id, creator_pubkey, name, metadata_uri, metadata_json,
+        listing_id, creator_pubkey, creator_uid, creator_slug, name, metadata_uri, metadata_json,
         price_lamports, royalty_bps, collection_address, nonce,
-        expires_at_unix, creator_signature, status
-      ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'listed')`
+        expires_at_unix, creator_signature, status,
+        sha256, image_width, image_height, aspect,
+        artwork_marker_pubkey, listing_marker_pubkey
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'listed', ?, ?, ?, ?, ?, ?)`
     )
       .bind(
         voucher.listingId,
         voucher.creator,
+        creatorUid,
+        cleanCreatorSlug ?? null,
         voucher.name,
         voucher.metadataUri,
         JSON.stringify(metadata),
@@ -409,7 +402,13 @@ export const onRequestPost: PagesFunction<Env> = async ({
         voucher.beneficiary,
         voucher.nonce,
         voucher.expiresAtUnix,
-        creatorSignatureBase58
+        creatorSignatureBase58,
+        effectiveSha256 ?? null,
+        parsed.data.imageWidth ?? null,
+        parsed.data.imageHeight ?? null,
+        resolvedAspect,
+        artworkMarkerPubkey ?? null,
+        listingMarkerPubkey ?? null
       )
       .run();
   }
@@ -427,7 +426,7 @@ export const onRequestPost: PagesFunction<Env> = async ({
     title: voucher.name,
     craftedBy: voucher.craftedBy,
     creatorUid,
-    creatorSlug: parsed.data.creatorSlug,
+    ...(cleanCreatorSlug ? { creatorSlug: cleanCreatorSlug } : {}),
     nftType: voucher.nftType,
     sidenote: metadata.description || '',
     priceSol: voucher.priceLamports / 1_000_000_000,
@@ -546,34 +545,103 @@ export const onRequestPatch: PagesFunction<Env> = async ({
   const metaKey = `metadata/${listingId}.json`;
   let mediaKey = explicitMediaKey || null;
   let storedCreatorPubkey: string | undefined;
+  let storedCreatorUidFromDb: string | undefined;
+  let storedCreatorSlug: string | undefined;
   let storedMetaJson: string | undefined;
   let storedStatus: string | undefined;
   let storedPriceLamports: number | undefined;
+  let storedAspect: MarketplaceEdition['aspect'] | undefined;
+  let storedWidth: number | undefined;
+  let storedHeight: number | undefined;
+  let storedSha256: string | undefined;
+  let storedArtworkMarkerPubkey: string | undefined;
+  let storedListingMarkerPubkey: string | undefined;
+  let storedCreatedAtIso: string | undefined;
 
   if (env.MINT_MARKET_DB) {
     const row = await env.MINT_MARKET_DB.prepare(
-      'SELECT status, creator_pubkey, metadata_json, price_lamports FROM lazy_listings WHERE listing_id = ? LIMIT 1'
+      `SELECT status, creator_pubkey, creator_uid, creator_slug, metadata_json, price_lamports,
+              sha256, image_width, image_height, aspect, artwork_marker_pubkey, listing_marker_pubkey,
+              created_at
+       FROM lazy_listings WHERE listing_id = ? LIMIT 1`
     )
       .bind(listingId)
       .first<{
         status?: string;
         creator_pubkey?: string;
+        creator_uid?: string;
+        creator_slug?: string;
         metadata_json?: string;
         price_lamports?: number;
+        sha256?: string;
+        image_width?: number;
+        image_height?: number;
+        aspect?: string;
+        artwork_marker_pubkey?: string;
+        listing_marker_pubkey?: string;
+        created_at?: string;
       }>();
     storedStatus = row?.status;
     storedCreatorPubkey = row?.creator_pubkey;
+    storedCreatorUidFromDb = row?.creator_uid || undefined;
+    storedCreatorSlug = row?.creator_slug || undefined;
     storedMetaJson = row?.metadata_json;
     storedPriceLamports =
       typeof row?.price_lamports === 'number' && row.price_lamports > 0
         ? row.price_lamports
         : undefined;
+    storedAspect =
+      row?.aspect === '4:3' || row?.aspect === '3:4' || row?.aspect === '1:1'
+        ? row.aspect
+        : undefined;
+    storedWidth = typeof row?.image_width === 'number' ? row.image_width : undefined;
+    storedHeight = typeof row?.image_height === 'number' ? row.image_height : undefined;
+    storedSha256 = row?.sha256 || undefined;
+    storedArtworkMarkerPubkey = row?.artwork_marker_pubkey || undefined;
+    storedListingMarkerPubkey = row?.listing_marker_pubkey || undefined;
+    if (row?.created_at) {
+      const parsedCreatedMs = Date.parse(row.created_at);
+      storedCreatedAtIso = Number.isFinite(parsedCreatedMs)
+        ? new Date(parsedCreatedMs).toISOString()
+        : undefined;
+    }
     if (!mediaKey && storedMetaJson) {
       try {
         const parsedMeta = JSON.parse(storedMetaJson) as { image?: string };
         mediaKey = extractR2KeyFromUrl(parsedMeta.image);
       } catch {
         // ignore
+      }
+    }
+  }
+
+  let remoteEdition: MarketplaceEdition | null = null;
+  if (!storedStatus || !storedMetaJson) {
+    remoteEdition = await fetchEdgeListingBySlug(
+      env.FIREBASE_PROJECT_ID || 'mintmarket1',
+      listingId,
+      env
+    ).catch(() => null);
+    if (remoteEdition) {
+      storedStatus = storedStatus ?? remoteEdition.status;
+      storedCreatorPubkey = storedCreatorPubkey ?? remoteEdition.creatorPubkey;
+      storedCreatorUidFromDb = storedCreatorUidFromDb ?? remoteEdition.creatorUid;
+      storedCreatorSlug = storedCreatorSlug ?? remoteEdition.creatorSlug;
+      storedPriceLamports =
+        storedPriceLamports ?? Math.round(remoteEdition.priceSol * 1_000_000_000);
+      storedAspect = storedAspect ?? remoteEdition.aspect;
+      storedWidth = storedWidth ?? remoteEdition.imageWidth;
+      storedHeight = storedHeight ?? remoteEdition.imageHeight;
+      storedSha256 = storedSha256 ?? remoteEdition.sha256;
+      storedArtworkMarkerPubkey =
+        storedArtworkMarkerPubkey ?? remoteEdition.artworkMarkerPubkey;
+      storedListingMarkerPubkey =
+        storedListingMarkerPubkey ?? remoteEdition.listingMarkerPubkey;
+      storedCreatedAtIso = storedCreatedAtIso ?? remoteEdition.publishedAtIso;
+      if (!mediaKey) {
+        mediaKey =
+          remoteEdition.mediaObjectKey ??
+          extractR2KeyFromUrl(remoteEdition.imageUrl);
       }
     }
   }
@@ -590,8 +658,9 @@ export const onRequestPatch: PagesFunction<Env> = async ({
     size: 0,
     customMetadata: {} as Record<string, string>,
   }));
-  const storedCreatorUid = stagedMetaHead.customMetadata['creator-uid'];
-  const effectiveSha = sha256?.trim().toLowerCase() || stagedMetaHead.customMetadata['sha256'];
+  const storedCreatorUid = storedCreatorUidFromDb || stagedMetaHead.customMetadata['creator-uid'];
+  const effectiveSha =
+    sha256?.trim().toLowerCase() || storedSha256 || stagedMetaHead.customMetadata['sha256'];
 
   if (status === 'minted') {
     if (!mintTxSignature) {
@@ -601,7 +670,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({
       );
     }
 
-    const cosignerSecret = resolveEdgeCosignerSecret(env, request);
+    const cosignerSecret = resolveEdgeCosignerSecret(env);
     const expectedMarkerPubkeys: string[] = [];
     if (cosignerSecret) {
       if (effectiveSha) {
@@ -613,8 +682,8 @@ export const onRequestPatch: PagesFunction<Env> = async ({
       }
     }
 
-    const rpcUrl = resolveServerRpcEndpoint(env);
-    const settlement = await verifyTransactionSettlementOnChain(rpcUrl, mintTxSignature, {
+    const rpcEndpoints = resolveServerRpcEndpoints(env);
+    const settlement = await verifyTransactionSettlementOnChain(rpcEndpoints, mintTxSignature, {
       expectedAssetAddress: mintedAssetAddress,
       expectedBuyerPubkey: buyerPubkey,
       expectedMarkerPubkeys: expectedMarkerPubkeys.length > 0 ? expectedMarkerPubkeys : undefined,
@@ -759,7 +828,8 @@ export const onRequestPatch: PagesFunction<Env> = async ({
       .run();
   }
 
-  const resolvedTitle = parsedMetaNameFallback(storedMetaJson) ?? listingId;
+  const resolvedTitle =
+    parsedMetaNameFallback(storedMetaJson) ?? remoteEdition?.title ?? listingId;
   const updatedSlug = `/market/${encodeURIComponent(
     getListingSlug({
       id: listingId,
@@ -777,34 +847,45 @@ export const onRequestPatch: PagesFunction<Env> = async ({
   const patchedMeta = submittedMetadata ?? parsedStoredMeta;
   const nftTypeAttr = patchedMeta?.attributes?.find((a) => a.trait_type === 'Type')?.value;
   const craftedByAttr = patchedMeta?.attributes?.find((a) => a.trait_type === 'Crafted By')?.value;
+  const preservedPublishedIso = storedCreatedAtIso || purgedAtIso;
   const seoPatchSnapshot: MarketplaceEdition = {
     id: listingId,
     slug: getListingSlug({ id: listingId, title: resolvedTitle }),
-    code: `MM-${listingId.slice(0, 6).toUpperCase()}`,
+    code: remoteEdition?.code || `MM-${listingId.slice(0, 6).toUpperCase()}`,
     title: patchedMeta?.name || resolvedTitle,
-    craftedBy: typeof craftedByAttr === 'string' ? craftedByAttr : 'Independent Artist',
+    craftedBy:
+      typeof craftedByAttr === 'string'
+        ? craftedByAttr
+        : remoteEdition?.craftedBy || 'Independent Artist',
     creatorUid: storedCreatorUid,
+    ...(storedCreatorSlug ? { creatorSlug: storedCreatorSlug } : {}),
     nftType:
       typeof nftTypeAttr === 'string' && (NFT_TYPE_VALUES as readonly string[]).includes(nftTypeAttr)
         ? (nftTypeAttr as MarketplaceEdition['nftType'])
-        : 'Art',
-    sidenote: patchedMeta?.description || '',
+        : remoteEdition?.nftType || 'Art',
+    sidenote: patchedMeta?.description || remoteEdition?.sidenote || '',
     priceSol:
       storedPriceLamports && storedPriceLamports > 0
         ? storedPriceLamports / 1_000_000_000
         : MIN_LISTING_PRICE_SOL,
-    imageUrl: archived.permanentImageUri || patchedMeta?.image || '',
+    imageUrl: archived.permanentImageUri || patchedMeta?.image || remoteEdition?.imageUrl || '',
     permanentImageUri: archived.permanentImageUri,
     permanentMetadataUri: archived.permanentMetadataUri,
-    aspect: '1:1',
-    publishedAtIso: purgedAtIso,
-    publishedAtLabel: purgedAtIso.slice(0, 10),
+    ...(storedWidth ? { imageWidth: storedWidth } : {}),
+    ...(storedHeight ? { imageHeight: storedHeight } : {}),
+    aspect: storedAspect ?? '1:1',
+    publishedAtIso: preservedPublishedIso,
+    publishedAtLabel: preservedPublishedIso.slice(0, 10),
     protocol: 'solana',
-    beneficiaryAddress: storedCreatorPubkey || buyerPubkey || '',
-    listingMode: 'lazy-voucher',
+    beneficiaryAddress:
+      remoteEdition?.beneficiaryAddress || storedCreatorPubkey || buyerPubkey || '',
+    listingMode: remoteEdition?.listingMode || 'lazy-voucher',
     status,
     royaltyBps: 0,
     supplyCap: 1,
+    ...(effectiveSha ? { sha256: effectiveSha } : {}),
+    ...(storedArtworkMarkerPubkey ? { artworkMarkerPubkey: storedArtworkMarkerPubkey } : {}),
+    ...(storedListingMarkerPubkey ? { listingMarkerPubkey: storedListingMarkerPubkey } : {}),
     mintedAssetAddress,
     mintTxSignature,
     buyerPubkey,

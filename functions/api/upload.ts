@@ -20,7 +20,7 @@ import {
   checkFirestoreSha256Exists,
   checkMarkersAvailableOnChain,
   deriveDeterministicMarkerKeypair,
-  resolveServerRpcEndpoint,
+  resolveServerRpcEndpoints,
 } from '../../src/lib/protocolSettlement';
 import { putCompressedR2Object, resolveR2Target } from '../../src/lib/r2Storage';
 import { buildCorsHeaders, sanitizeAndValidateSvg } from '../../src/lib/securityEdge';
@@ -236,9 +236,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       'artwork',
       compressed.sha256
     );
-    const rpcUrl = resolveServerRpcEndpoint(env);
+    const rpcEndpoints = resolveServerRpcEndpoints(env);
     try {
-      const markerCheck = await checkMarkersAvailableOnChain(rpcUrl, [
+      const markerCheck = await checkMarkersAvailableOnChain(rpcEndpoints, [
         markerKp.publicKey.toBase58(),
       ]);
       if (!markerCheck.available) {

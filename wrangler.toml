@@ -5,9 +5,14 @@ pages_build_output_dir = "dist"
 
 [vars]
 APP_NAME = "Mint Market"
+SITE_ORIGIN = "https://mintmarket.org"
+CLOUDFLARE_ACCOUNT_ID = "919b7c4e1fe039ec438619251e1c2fcc"
 R2_BUCKET_NAME = "mintmarket"
+R2_S3_ENDPOINT = "https://919b7c4e1fe039ec438619251e1c2fcc.r2.cloudflarestorage.com"
 FIREBASE_PROJECT_ID = "mintmarket1"
 SOLANA_NETWORK = "mainnet-beta"
+SOLANA_RPC_FALLBACK_URL = "https://solana-mainnet.rpc.extrnode.com"
+HELIUS_WEBHOOK_ID = "0a5b1bb0-6a78-41a4-9a36-f0346d819801"
 MARKETPLACE_FEE_BPS = "810"
 MARKETPLACE_TREASURY_ADDRESS = "98iB5m7uiZgjnSaLSovHS4qyNpzrZdzgCdFLegTNZqWa"
 

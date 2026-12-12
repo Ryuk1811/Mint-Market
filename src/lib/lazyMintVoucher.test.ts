@@ -31,8 +31,11 @@ import {
   deriveDeterministicMarkerKeypair,
   derivePlatformCosignerKeypair,
   inspectAndAuditAtomicTransaction,
+  resolveServerRpcEndpoints,
   signPlatformLazyMintVoucher,
+  validateCosignerSecretSeed32Bytes,
 } from './protocolSettlement';
+import { timingSafeEqualStrings } from './securityEdge';
 import {
   DEFAULT_MARKETPLACE_FEE_BPS,
   NATIVE_MARKER_RENT_LAMPORTS,
@@ -390,3 +393,33 @@ test('SIWS domain-bound statement verifies against wallet Ed25519 signature', as
   );
   assert.equal(ok, true);
 });
+
+test('validateCosignerSecretSeed32Bytes validates 32-byte hex/base64 seeds and resolveServerRpcEndpoints builds failover order', () => {
+  const hexSeed = 'a'.repeat(64);
+  const b64Seed = `${'A'.repeat(43)}=`;
+  assert.deepEqual(validateCosignerSecretSeed32Bytes(hexSeed), {
+    valid32ByteSeed: true,
+    byteLength: 32,
+    format: 'hex',
+  });
+  assert.deepEqual(validateCosignerSecretSeed32Bytes(b64Seed), {
+    valid32ByteSeed: true,
+    byteLength: 32,
+    format: 'base64',
+  });
+  assert.equal(validateCosignerSecretSeed32Bytes('weak-passphrase').valid32ByteSeed, false);
+
+  const endpoints = resolveServerRpcEndpoints({
+    HELIUS_API_KEY: 'demo-key-123',
+    SOLANA_RPC_FALLBACK_URL: 'https://solana-mainnet.rpc.extrnode.com',
+  });
+  assert.equal(endpoints[0]?.provider, 'helius');
+  assert.equal(endpoints[0]?.supportsDas, true);
+  assert.equal(endpoints[1]?.provider, 'fallback');
+  assert.equal(endpoints[endpoints.length - 1]?.provider, 'public');
+
+  assert.equal(timingSafeEqualStrings('abc123', 'abc123'), true);
+  assert.equal(timingSafeEqualStrings('abc123', 'abc124'), false);
+  assert.equal(timingSafeEqualStrings('abc123', 'abc12'), false);
+});
+

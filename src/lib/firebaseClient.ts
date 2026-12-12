@@ -8,10 +8,12 @@ import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
 import {
   createUserWithEmailAndPassword,
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   updateProfile,
   type User,
@@ -22,13 +24,13 @@ import { registerClientAppCheck } from './secureApiClient';
 
 // Public Firebase Web App configuration for mintmarket1
 const firebaseConfig = {
-  apiKey: 'AIzaSyD3vkXS2jgYL6PaxJ3iFJXBP3o5uvNFrRU',
-  authDomain: 'mintmarket1.firebaseapp.com',
-  projectId: 'mintmarket1',
-  storageBucket: 'mintmarket1.firebasestorage.app',
-  messagingSenderId: '235083914014',
-  appId: '1:235083914014:web:5d934ae6adeee432e0070f',
-  measurementId: 'G-653PEMW99Y',
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyD3vkXS2jgYL6PaxJ3iFJXBP3o5uvNFrRU',
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'mintmarket1.firebaseapp.com',
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'mintmarket1',
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'mintmarket1.firebasestorage.app',
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '235083914014',
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || '1:235083914014:web:5d934ae6adeee432e0070f',
+  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || 'G-653PEMW99Y',
 };
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
@@ -92,10 +94,45 @@ export async function syncUserProfile(user: User): Promise<void> {
   }
 }
 
-export async function signInWithGoogle(): Promise<User> {
-  const result = await signInWithPopup(auth, googleProvider);
-  void syncUserProfile(result.user);
-  return result.user;
+let redirectConsumedPromise: Promise<User | null> | null = null;
+export async function consumeGoogleRedirectSignIn(): Promise<User | null> {
+  if (typeof window === 'undefined') return null;
+  if (!redirectConsumedPromise) {
+    redirectConsumedPromise = getRedirectResult(auth)
+      .then(async (result) => {
+        if (result?.user) {
+          await syncUserProfile(result.user);
+          return result.user;
+        }
+        return null;
+      })
+      .catch(() => null);
+  }
+  return redirectConsumedPromise;
+}
+
+if (typeof window !== 'undefined') {
+  void consumeGoogleRedirectSignIn();
+}
+
+export async function signInWithGoogle(): Promise<User | null> {
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    await syncUserProfile(result.user);
+    return result.user;
+  } catch (err: unknown) {
+    const code =
+      err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment' ||
+      code === 'auth/cancelled-popup-request'
+    ) {
+      await signInWithRedirect(auth, googleProvider);
+      return null;
+    }
+    throw err;
+  }
 }
 
 export async function signInWithEmail(email: string, password: string): Promise<User> {

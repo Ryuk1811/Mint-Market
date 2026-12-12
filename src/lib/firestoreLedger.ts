@@ -72,35 +72,31 @@ export async function linkVerifiedWalletToUser(
 ): Promise<void> {
   const user = auth.currentUser;
   if (!user) return;
+  let encryptedWalletProof = null;
   try {
-    let encryptedWalletProof = null;
-    try {
-      encryptedWalletProof = await encryptVaultJson({
-        secretMaterial: `USER_WALLET:${user.uid}`,
-        contextId: user.uid,
-        data: {
-          walletAddress,
-          siwsSignature,
-          verifiedAtIso: new Date().toISOString(),
-        },
-      });
-    } catch {
-      encryptedWalletProof = null;
-    }
-
-    await setDoc(
-      doc(db, USERS_COLLECTION, user.uid),
-      {
-        verifiedWalletAddress: walletAddress,
-        ...(encryptedWalletProof ? { encryptedWalletProof } : { siwsSignature }),
-        siwsVerifiedAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+    encryptedWalletProof = await encryptVaultJson({
+      secretMaterial: `USER_WALLET:${user.uid}`,
+      contextId: user.uid,
+      data: {
+        walletAddress,
+        siwsSignature,
+        verifiedAtIso: new Date().toISOString(),
       },
-      { merge: true }
-    );
-  } catch (err) {
-    console.warn('Could not persist linked wallet to Firestore user profile:', err);
+    });
+  } catch {
+    encryptedWalletProof = null;
   }
+
+  await setDoc(
+    doc(db, USERS_COLLECTION, user.uid),
+    {
+      verifiedWalletAddress: walletAddress,
+      ...(encryptedWalletProof ? { encryptedWalletProof } : { siwsSignature }),
+      siwsVerifiedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
 }
 
 function stripUndefinedFields<T extends Record<string, unknown>>(obj: T): T {
@@ -156,10 +152,10 @@ export async function publishAuthOnlyListingToBackend(
     throw new Error('Artwork details are incomplete.');
   }
 
-  let activeCreatorSlug = edition.creatorSlug;
+  let activeCreatorSlug = edition.creatorSlug?.trim() || undefined;
   if (!activeCreatorSlug) {
     const profile = await fetchCreatorProfileByUid(user.uid).catch(() => null);
-    if (profile?.slug) activeCreatorSlug = profile.slug;
+    if (profile?.slug?.trim()) activeCreatorSlug = profile.slug.trim();
   }
 
   const resp = await secureApiJson<{
@@ -196,7 +192,7 @@ export async function publishAuthOnlyListingToBackend(
       imageHeight: edition.imageHeight,
       imageMimeType: edition.imageMimeType,
       aspect: edition.aspect,
-      creatorSlug: activeCreatorSlug,
+      ...(activeCreatorSlug ? { creatorSlug: activeCreatorSlug } : {}),
       rawBytes: edition.rawBytes,
       storedBytes: edition.storedBytes,
       compressionCodec: edition.compressionCodec,
@@ -221,7 +217,8 @@ export async function publishAuthOnlyListingToBackend(
     ...edition,
     ...(payload.edition ?? {}),
     slug: listingSlug,
-    creatorSlug: activeCreatorSlug,
+    sidenote: (payload.edition?.sidenote || edition.sidenote || edition.title).trim(),
+    ...(activeCreatorSlug ? { creatorSlug: activeCreatorSlug } : {}),
     creatorUid: user.uid,
     creatorPubkey: payload.creatorPubkey ?? payload.voucher.creator,
     imageUrl: resolvedImageUrl,
@@ -234,23 +231,22 @@ export async function publishAuthOnlyListingToBackend(
     metadataObjectKey: payload.metadataObjectKey ?? `metadata/${edition.id}.json`,
     storageState: payload.storageState ?? 'active_r2',
   };
-
-  try {
-    await setDoc(
-      doc(db, LISTINGS_COLLECTION, sealedEdition.id),
-      stripUndefinedFields({
-        ...sealedEdition,
-        creatorUid: user.uid,
-        status: 'listed',
-        createdAtIso: sealedEdition.publishedAtIso,
-        updatedAtIso: new Date().toISOString(),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      })
-    );
-  } catch (err) {
-    console.warn('Firestore listing mirror could not be written:', err);
+  if (!activeCreatorSlug) {
+    delete sealedEdition.creatorSlug;
   }
+
+  await setDoc(
+    doc(db, LISTINGS_COLLECTION, sealedEdition.id),
+    stripUndefinedFields({
+      ...sealedEdition,
+      creatorUid: user.uid,
+      status: 'listed',
+      createdAtIso: sealedEdition.publishedAtIso,
+      updatedAtIso: new Date().toISOString(),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
 
   return sealedEdition;
 }
@@ -261,10 +257,10 @@ export async function persistLazyListing(
   const user = auth.currentUser;
   const idToken = user ? await user.getIdToken().catch(() => null) : null;
   let nextEdition: MarketplaceEdition = { ...edition };
-  let activeCreatorSlug = nextEdition.creatorSlug;
+  let activeCreatorSlug = nextEdition.creatorSlug?.trim() || undefined;
   if (!activeCreatorSlug && user) {
     const profile = await fetchCreatorProfileByUid(user.uid).catch(() => null);
-    if (profile?.slug) activeCreatorSlug = profile.slug;
+    if (profile?.slug?.trim()) activeCreatorSlug = profile.slug.trim();
   }
 
   // 1. Sync listing record to backend storage
@@ -293,7 +289,7 @@ export async function persistLazyListing(
         imageHeight: edition.imageHeight,
         imageMimeType: edition.imageMimeType,
         aspect: edition.aspect,
-        creatorSlug: activeCreatorSlug,
+        ...(activeCreatorSlug ? { creatorSlug: activeCreatorSlug } : {}),
         rawBytes: edition.rawBytes,
         storedBytes: edition.storedBytes,
         compressionCodec: edition.compressionCodec,
@@ -309,7 +305,7 @@ export async function persistLazyListing(
       ...nextEdition,
       ...(resJson.edition ?? {}),
       slug: resJson.slug || nextEdition.slug || getListingSlug(nextEdition),
-      creatorSlug: activeCreatorSlug,
+      ...(activeCreatorSlug ? { creatorSlug: activeCreatorSlug } : {}),
       storageBucket: resJson.storageBucket ?? nextEdition.storageBucket ?? 'mintmarket',
       mediaObjectKey: resJson.mediaObjectKey ?? nextEdition.mediaObjectKey,
       metadataObjectKey: resJson.metadataObjectKey ?? `metadata/${edition.id}.json`,
@@ -324,42 +320,42 @@ export async function persistLazyListing(
 
   nextEdition.creatorUid = user.uid;
   nextEdition.slug = nextEdition.slug || getListingSlug(nextEdition);
-  if (activeCreatorSlug) nextEdition.creatorSlug = activeCreatorSlug;
-
-  try {
-    await setDoc(
-      doc(db, LISTINGS_COLLECTION, edition.id),
-      stripUndefinedFields({
-        ...nextEdition,
-        creatorUid: user.uid,
-        createdAtIso: nextEdition.publishedAtIso,
-        updatedAtIso: new Date().toISOString(),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      })
-    );
-  } catch (err) {
-    console.warn('Firestore listing persistence skipped:', err);
+  nextEdition.sidenote = (nextEdition.sidenote || nextEdition.title).trim();
+  if (activeCreatorSlug) {
+    nextEdition.creatorSlug = activeCreatorSlug;
+  } else {
+    delete nextEdition.creatorSlug;
   }
+
+  await setDoc(
+    doc(db, LISTINGS_COLLECTION, edition.id),
+    stripUndefinedFields({
+      ...nextEdition,
+      creatorUid: user.uid,
+      createdAtIso: nextEdition.publishedAtIso,
+      updatedAtIso: new Date().toISOString(),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
 
   return nextEdition;
 }
 
+const SETTLEMENT_LOCK_TTL_MS = 90_000;
+
 /**
- * Performs a non-mutating check against Firestore `lazy_listings` before signing,
- * so aborted, declined, or errored checkouts write zero state to remote storage.
- * On-chain Marker accounts + Solana consensus guarantee 1-of-1 exclusivity atomically.
+ * Verifies listing availability and acquires an atomic 90-second `settling` lock in Firestore
+ * when signed in so concurrent checkouts do not race before Solana finality.
  */
 export async function acquireListingSettlementLock(
   listingId: string,
-  _buyerPubkey: string
+  buyerPubkey: string
 ): Promise<{ locked: boolean; remoteTracked: boolean }> {
-  if (!auth.currentUser) {
-    return { locked: true, remoteTracked: false };
-  }
-
   const ref = doc(db, LISTINGS_COLLECTION, listingId);
-  try {
+  const nowMs = Date.now();
+
+  if (!auth.currentUser) {
     const snap = await getDoc(ref);
     if (!snap.exists()) {
       return { locked: true, remoteTracked: false };
@@ -372,21 +368,70 @@ export async function acquireListingSettlementLock(
     if (status === 'cancelled') {
       throw new Error('This listing was cancelled by its creator.');
     }
-    return { locked: true, remoteTracked: true };
-  } catch (err) {
+    const settlingBy = typeof data.settlingBy === 'string' ? data.settlingBy : '';
+    const settlingAtMs = typeof data.settlingAtMs === 'number' ? data.settlingAtMs : 0;
     if (
-      err instanceof Error &&
-      (err.message.includes('already been sold') ||
-        err.message.includes('cancelled'))
+      status === 'settling' &&
+      settlingBy &&
+      settlingBy !== buyerPubkey &&
+      nowMs - settlingAtMs < SETTLEMENT_LOCK_TTL_MS
     ) {
-      throw err;
+      throw new Error('Another buyer is currently checking out this 1-of-1 artwork. Please try again shortly.');
     }
-    return { locked: true, remoteTracked: false };
+    return { locked: true, remoteTracked: true };
   }
+
+  const remoteTracked = await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) {
+      return false;
+    }
+    const data = snap.data() as Record<string, unknown>;
+    const status = String(data.status ?? 'listed');
+    if (status === 'minted') {
+      throw new Error('This 1-of-1 artwork has already been sold.');
+    }
+    if (status === 'cancelled') {
+      throw new Error('This listing was cancelled by its creator.');
+    }
+    const settlingBy = typeof data.settlingBy === 'string' ? data.settlingBy : '';
+    const settlingAtMs = typeof data.settlingAtMs === 'number' ? data.settlingAtMs : 0;
+    if (
+      status === 'settling' &&
+      settlingBy &&
+      settlingBy !== buyerPubkey &&
+      nowMs - settlingAtMs < SETTLEMENT_LOCK_TTL_MS
+    ) {
+      throw new Error('Another buyer is currently checking out this 1-of-1 artwork. Please try again shortly.');
+    }
+    tx.update(ref, {
+      status: 'settling',
+      settlingBy: buyerPubkey,
+      settlingAtMs: nowMs,
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  });
+
+  return { locked: true, remoteTracked };
 }
 
-export async function rollbackListingSettlementLock(_listingId: string): Promise<void> {
-  // Read-only pre-finality gate leaves zero pending locks on cancelled or dropped checkouts.
+export async function rollbackListingSettlementLock(listingId: string): Promise<void> {
+  if (!auth.currentUser) return;
+  const ref = doc(db, LISTINGS_COLLECTION, listingId);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) return;
+    const data = snap.data() as Record<string, unknown>;
+    if (data.status === 'settling') {
+      tx.update(ref, {
+        status: 'listed',
+        settlingBy: null,
+        settlingAtMs: null,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }).catch(() => undefined);
 }
 
 export async function commitListingSettlement(
@@ -418,68 +463,63 @@ export async function commitListingSettlement(
   let verifiedGone = false;
 
   // 1. Verify confirmed Solana settlement and archive permanent IPFS CID bundle + purge temp staging
-  try {
-    const resp = await secureApiJson<{
-      purgedAtIso?: string;
-      permanentMetadataUri?: string;
-      permanentImageUri?: string;
-      verifiedGone?: boolean;
-    }>('/api/listings', {
-      method: 'PATCH',
-      headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
-      body: {
-        listingId,
-        status: 'minted',
-        buyerPubkey: payload.buyerPubkey,
-        mintedAssetAddress: payload.mintedAssetAddress,
-        mintTxSignature: payload.mintTxSignature,
-        originSite: payload.originSite,
-        mediaObjectKey: payload.mediaObjectKey,
-        ...(payload.imageDataBase64 ? { imageDataBase64: payload.imageDataBase64 } : {}),
-        ...(payload.imageMimeType ? { imageMimeType: payload.imageMimeType } : {}),
-        ...(payload.metadata ? { metadata: payload.metadata } : {}),
-        permanentMetadataUri: payload.permanentMetadataUri,
-        permanentImageUri: payload.permanentImageUri,
-        sha256: payload.sha256,
-      },
-    });
-    if (resp.ok) {
-      const data = resp.data;
-      purgedAtIso = data.purgedAtIso;
-      permanentMetadataUri = data.permanentMetadataUri ?? permanentMetadataUri;
-      permanentImageUri = data.permanentImageUri ?? permanentImageUri;
-      verifiedGone = Boolean(data.verifiedGone);
-    }
-  } catch {
-    // Ignore when backend offline
+  const resp = await secureApiJson<{
+    ok?: boolean;
+    error?: string;
+    purgedAtIso?: string;
+    permanentMetadataUri?: string;
+    permanentImageUri?: string;
+    verifiedGone?: boolean;
+  }>('/api/listings', {
+    method: 'PATCH',
+    headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
+    body: {
+      listingId,
+      status: 'minted',
+      buyerPubkey: payload.buyerPubkey,
+      mintedAssetAddress: payload.mintedAssetAddress,
+      mintTxSignature: payload.mintTxSignature,
+      originSite: payload.originSite,
+      mediaObjectKey: payload.mediaObjectKey,
+      ...(payload.imageDataBase64 ? { imageDataBase64: payload.imageDataBase64 } : {}),
+      ...(payload.imageMimeType ? { imageMimeType: payload.imageMimeType } : {}),
+      ...(payload.metadata ? { metadata: payload.metadata } : {}),
+      permanentMetadataUri: payload.permanentMetadataUri,
+      permanentImageUri: payload.permanentImageUri,
+      sha256: payload.sha256,
+    },
+  });
+  if (!resp.ok) {
+    throw new Error(resp.data?.error || 'Could not finalize listing settlement on the server.');
   }
+  const data = resp.data;
+  purgedAtIso = data.purgedAtIso;
+  permanentMetadataUri = data.permanentMetadataUri ?? permanentMetadataUri;
+  permanentImageUri = data.permanentImageUri ?? permanentImageUri;
+  verifiedGone = Boolean(data.verifiedGone);
 
   // 2. Commit sold & purged state to Firestore parity ledger
   if (auth.currentUser) {
     const ref = doc(db, LISTINGS_COLLECTION, listingId);
-    try {
-      await runTransaction(db, async (tx) => {
-        const snap = await tx.get(ref);
-        if (!snap.exists()) return;
-        tx.update(ref, {
-          status: 'minted',
-          storageState: 'purged_sold',
-          purgedAtIso: purgedAtIso ?? new Date().toISOString(),
-          ...(permanentMetadataUri ? { permanentMetadataUri } : {}),
-          ...(permanentImageUri ? { permanentImageUri } : {}),
-          ...(payload.originPointerMemo ? { originPointerMemo: payload.originPointerMemo } : {}),
-          buyerPubkey: payload.buyerPubkey,
-          mintedAssetAddress: payload.mintedAssetAddress,
-          mintTxSignature: payload.mintTxSignature,
-          settlingBy: null,
-          settlingAtMs: null,
-          minted_at: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) return;
+      tx.update(ref, {
+        status: 'minted',
+        storageState: 'purged_sold',
+        purgedAtIso: purgedAtIso ?? new Date().toISOString(),
+        ...(permanentMetadataUri ? { permanentMetadataUri } : {}),
+        ...(permanentImageUri ? { permanentImageUri } : {}),
+        ...(payload.originPointerMemo ? { originPointerMemo: payload.originPointerMemo } : {}),
+        buyerPubkey: payload.buyerPubkey,
+        mintedAssetAddress: payload.mintedAssetAddress,
+        mintTxSignature: payload.mintTxSignature,
+        settlingBy: null,
+        settlingAtMs: null,
+        minted_at: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       });
-    } catch (err) {
-      console.warn('Firestore listing commit skipped:', err);
-    }
+    });
   }
 
   return { purgedAtIso, permanentMetadataUri, permanentImageUri, verifiedGone };
@@ -524,7 +564,7 @@ export async function cancelAndPurgeListing(
         ? {
             cancelMessage: walletProof.message,
             cancelSignatureBase58: walletProof.signatureBase58,
-            ...(cancelChallengeToken ? { challengeToken: cancelChallengeToken } : {}),
+            ...(cancelChallengeToken ? { cancelChallengeToken } : {}),
           }
         : {}),
     },
@@ -540,22 +580,18 @@ export async function cancelAndPurgeListing(
 
   if (auth.currentUser) {
     const ref = doc(db, LISTINGS_COLLECTION, edition.id);
-    try {
-      await runTransaction(db, async (tx) => {
-        const snap = await tx.get(ref);
-        if (!snap.exists()) return;
-        tx.update(ref, {
-          status: 'cancelled',
-          storageState: 'purged_cancelled',
-          purgedAtIso,
-          settlingBy: null,
-          settlingAtMs: null,
-          updatedAt: serverTimestamp(),
-        });
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) return;
+      tx.update(ref, {
+        status: 'cancelled',
+        storageState: 'purged_cancelled',
+        purgedAtIso,
+        settlingBy: null,
+        settlingAtMs: null,
+        updatedAt: serverTimestamp(),
       });
-    } catch (err) {
-      console.warn('Firestore cancel update skipped:', err);
-    }
+    });
   }
 
   return {
@@ -861,32 +897,31 @@ export async function persistCreatorSelfMint(
   const user = auth.currentUser;
   if (!user) return edition;
 
-  let creatorSlug = edition.creatorSlug;
+  let creatorSlug = edition.creatorSlug?.trim() || undefined;
   if (!creatorSlug) {
     const profile = await fetchCreatorProfileByUid(user.uid).catch(() => null);
-    if (profile?.slug) creatorSlug = profile.slug;
+    if (profile?.slug?.trim()) creatorSlug = profile.slug.trim();
   }
 
   const record: MarketplaceEdition = {
     ...edition,
     creatorUid: user.uid,
     slug: edition.slug || getListingSlug(edition),
-    creatorSlug,
+    ...(creatorSlug ? { creatorSlug } : {}),
     updatedAtIso: new Date().toISOString(),
   };
-
-  try {
-    await setDoc(
-      doc(db, SELF_MINTS_COLLECTION, record.id),
-      stripUndefinedFields({
-        ...record,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      })
-    );
-  } catch (err) {
-    console.warn('Firestore self-mint showcase mirror skipped:', err);
+  if (!creatorSlug) {
+    delete record.creatorSlug;
   }
+
+  await setDoc(
+    doc(db, SELF_MINTS_COLLECTION, record.id),
+    stripUndefinedFields({
+      ...record,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
 
   return record;
 }

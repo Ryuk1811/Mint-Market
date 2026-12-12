@@ -23,7 +23,7 @@ import {
   checkMarkersAvailableOnChain,
   deriveDeterministicMarkerKeypair,
   derivePlatformCosignerKeypair,
-  resolveServerRpcEndpoint,
+  resolveServerRpcEndpoints,
 } from '../../../src/lib/protocolSettlement';
 import { getR2Object, resolveR2Target } from '../../../src/lib/r2Storage';
 import { buildCorsHeaders } from '../../../src/lib/securityEdge';
@@ -68,8 +68,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   });
   if (!guard.ok) return guard.response;
 
-  const cosignerSecret =
-    env.MARKETPLACE_COSIGNER_SECRET?.trim() || env.E2EE_MASTER_SECRET?.trim();
+  const cosignerSecret = env.MARKETPLACE_COSIGNER_SECRET?.trim();
   if (!cosignerSecret) {
     return Response.json(
       { ok: false, error: 'Minting service is temporarily unavailable. Please try again later.' },
@@ -123,7 +122,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
 
   const projectId = env.FIREBASE_PROJECT_ID || 'mintmarket1';
-  const rpcUrl = resolveServerRpcEndpoint(env);
+  const rpcEndpoints = resolveServerRpcEndpoints(env);
   const sha = data.sha256?.trim().toLowerCase() || data.voucher?.sha256?.trim().toLowerCase() || '';
 
   if (data.mode === 'market-buy') {
@@ -210,7 +209,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     markerPubkeys.push(listingMarkerPubkey);
   }
 
-  const markerCheck = await checkMarkersAvailableOnChain(rpcUrl, markerPubkeys);
+  const markerCheck = await checkMarkersAvailableOnChain(rpcEndpoints, markerPubkeys);
   if (!markerCheck.available) {
     return bodyState.respondJson(
       {

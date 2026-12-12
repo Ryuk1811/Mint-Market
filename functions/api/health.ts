@@ -27,6 +27,7 @@ export interface Env {
   MINT_MARKET_R2?: R2Bucket;
   MINT_MARKET_DB?: D1Database;
   INDEXNOW_KEY?: string;
+  HELIUS_WEBHOOK_ID?: string;
   HELIUS_WEBHOOK_SECRET?: string;
 }
 
@@ -56,6 +57,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       marketplaceFeeBps: 810,
       selfMintTotalLamports: 25_000_000,
       heliusConfigured,
+      heliusWebhookConfigured: Boolean(env.HELIUS_WEBHOOK_SECRET?.trim()),
+      heliusWebhookId: env.HELIUS_WEBHOOK_ID?.trim() || '0a5b1bb0-6a78-41a4-9a36-f0346d819801',
       solanaRpcConfigured: Boolean(env.HELIUS_API_KEY?.trim() || env.SOLANA_RPC_URL?.trim()),
       cosignerConfigured: Boolean(env.MARKETPLACE_COSIGNER_SECRET?.trim()),
       r2Configured,

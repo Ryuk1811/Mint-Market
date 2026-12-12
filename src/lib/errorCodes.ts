@@ -249,6 +249,13 @@ export function formatAppError(
     const msg = sanitizeUserErrorText(raw, 'Enter a valid Solana wallet address.');
     return { code: 'MM-FRM-004', message: msg, display: msg };
   }
+  if (lower.includes('transaction simulation failed:')) {
+    const cleanSimMsg = sanitizeUserErrorText(
+      raw,
+      'Transaction check failed. Verify your SOL balance and try again.'
+    );
+    return { code: 'MM-TX-422', message: cleanSimMsg, display: cleanSimMsg };
+  }
   if (lower.includes('simulation failed') || lower.includes('instructionerror') || lower.includes('reverted on-chain')) {
     const msg = 'Transaction check failed. Verify your SOL balance and try again.';
     return { code: 'MM-TX-422', message: msg, display: msg };

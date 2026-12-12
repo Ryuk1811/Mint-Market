@@ -383,6 +383,14 @@ export function SolanaWalletProvider({ children }: SolanaWalletProviderProps) {
     if (savedCustomRpc) {
       return buildRpcStatusFromCustomUrl(savedCustomRpc);
     }
+    if (typeof window !== 'undefined' && window.location?.origin) {
+      return {
+        endpoint: `${window.location.origin}/api/rpc`,
+        mode: 'helius-proxy',
+        label: 'Solana Fast Node',
+        heliusActive: true,
+      };
+    }
     return {
       endpoint: DEFAULT_MAINNET_RPC_URL,
       mode: 'mainnet-fallback',

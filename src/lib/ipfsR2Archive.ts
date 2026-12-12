@@ -341,9 +341,10 @@ export async function finalizePermanentIpfsArchiveInR2(params: {
         }),
       ]).catch(() => undefined);
 
+      const resolvedSite = normalizeCanonicalSiteOrigin(params.originSite || CANONICAL_SITE_ORIGIN);
       return {
-        permanentImageUri: `${CANONICAL_SITE_ORIGIN}/ipfs/${imageCid}`,
-        permanentMetadataUri: `${CANONICAL_SITE_ORIGIN}/ipfs/${metaCid}`,
+        permanentImageUri: `${resolvedSite}/ipfs/${imageCid}`,
+        permanentMetadataUri: `${resolvedSite}/ipfs/${metaCid}`,
       };
     }
   }

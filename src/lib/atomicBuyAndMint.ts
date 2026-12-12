@@ -146,13 +146,70 @@ function base64ToUint8(b64: string): Uint8Array {
   return out;
 }
 
+function formatSimulationFailureMessage(
+  err: unknown,
+  logs: readonly string[] | null | undefined,
+  fallbackMessage: string
+): string {
+  const joined = (logs ?? []).join('\n');
+  const lowerLogs = joined.toLowerCase();
+
+  if (lowerLogs.includes('insufficient lamports')) {
+    const lamportsMatch = joined.match(/insufficient lamports\s+(\d+),\s*need\s+(\d+)/i);
+    if (lamportsMatch) {
+      const hasSol = (Number(lamportsMatch[1]) / LAMPORTS_PER_SOL).toFixed(5);
+      const needsSol = (Number(lamportsMatch[2]) / LAMPORTS_PER_SOL).toFixed(5);
+      return `Transaction simulation failed: Insufficient SOL balance (wallet has ${hasSol} SOL, needs ${needsSol} SOL for rent and fees).`;
+    }
+    return 'Transaction simulation failed: Insufficient SOL for account rent and transaction fees.';
+  }
+
+  if (lowerLogs.includes('already in use')) {
+    return 'Transaction simulation failed: This 1-of-1 artwork or uniqueness marker has already been claimed on Solana.';
+  }
+
+  const programFailureLine = (logs ?? []).find((line) =>
+    /Program\s+\S+\s+failed:/i.test(line)
+  );
+  if (programFailureLine) {
+    const cleanDetail = programFailureLine
+      .replace(/^Program log:\s*/i, '')
+      .replace(/^Program\s+[1-9A-HJ-NP-Za-km-z]{20,}\s+failed:\s*/i, '')
+      .trim();
+    if (cleanDetail) {
+      return `Transaction simulation failed: ${cleanDetail}`;
+    }
+  }
+
+  if (err && typeof err === 'object' && 'InstructionError' in err) {
+    return `Transaction simulation failed: Instruction check rejected (${JSON.stringify(
+      (err as { InstructionError: unknown }).InstructionError
+    )}).`;
+  }
+
+  return fallbackMessage;
+}
+
 async function signAndBroadcastPartiallySignedTx(
   wallet: WalletContextState,
   connection: Connection,
-  tx: VersionedTransaction
+  tx: VersionedTransaction,
+  extraSigners?: Keypair[]
 ): Promise<string> {
   if (wallet.signTransaction) {
     const walletSignedTx = await wallet.signTransaction(tx);
+    if (extraSigners && extraSigners.length > 0) {
+      const missingAssetSigners = extraSigners.filter((signer) => {
+        const idx = walletSignedTx.message.staticAccountKeys.findIndex((k) =>
+          signer.publicKey.equals(k)
+        );
+        if (idx < 0 || idx >= walletSignedTx.signatures.length) return false;
+        return walletSignedTx.signatures[idx].every((byte) => byte === 0);
+      });
+      if (missingAssetSigners.length > 0) {
+        walletSignedTx.sign(missingAssetSigners);
+      }
+    }
     return await connection.sendRawTransaction(walletSignedTx.serialize(), {
       skipPreflight: false,
       maxRetries: 3,
@@ -162,6 +219,7 @@ async function signAndBroadcastPartiallySignedTx(
     return await wallet.sendTransaction(tx, connection, {
       skipPreflight: false,
       maxRetries: 3,
+      ...(extraSigners && extraSigners.length > 0 ? { signers: extraSigners } : {}),
     });
   }
   throw new Error('Connected wallet does not support transaction signing.');
@@ -736,7 +794,11 @@ export async function buildAtomicBuyAndMintTransaction(
 
   if (simulation.value.err) {
     throw new Error(
-      'Transaction check failed. Verify your SOL balance and try again.'
+      formatSimulationFailureMessage(
+        simulation.value.err,
+        simulation.value.logs,
+        'Transaction check failed. Verify your SOL balance and try again.'
+      )
     );
   }
 
@@ -899,7 +961,9 @@ export async function executeAtomicBuyAndMint(
   );
 
   onStage?.('signing', 'Approve the purchase in your wallet...');
-  const txSignature = await signAndBroadcastPartiallySignedTx(wallet, connection, coSignedTx);
+  const txSignature = await signAndBroadcastPartiallySignedTx(wallet, connection, coSignedTx, [
+    built.assetKeypair,
+  ]);
 
   onStage?.(
     'broadcasting',
@@ -1120,7 +1184,11 @@ export async function executeCreatorSelfMint(
 
   if (simulation.value.err) {
     throw new Error(
-      'Mint check failed. Verify your SOL balance and try again.'
+      formatSimulationFailureMessage(
+        simulation.value.err,
+        simulation.value.logs,
+        'Mint check failed. Verify your SOL balance and try again.'
+      )
     );
   }
 
@@ -1216,7 +1284,9 @@ export async function executeCreatorSelfMint(
     'signing',
     'Approve the 0.025 SOL mint transaction in your wallet...'
   );
-  const txSignature = await signAndBroadcastPartiallySignedTx(wallet, connection, coSignedTx);
+  const txSignature = await signAndBroadcastPartiallySignedTx(wallet, connection, coSignedTx, [
+    assetKeypair,
+  ]);
 
   onStage?.('confirming', 'Confirming artwork on Solana...');
   await confirmTransactionWithWsFallback(

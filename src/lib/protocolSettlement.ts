@@ -185,6 +185,25 @@ async function hmacSha256(secret: string, message: string): Promise<Uint8Array> 
   return new Uint8Array(sig);
 }
 
+export function validateCosignerSecretSeed32Bytes(secret: string): {
+  valid32ByteSeed: boolean;
+  byteLength: number;
+  format: 'hex' | 'base64' | 'passphrase';
+} {
+  const clean = secret.trim();
+  if (/^[0-9a-f]{64}$/i.test(clean)) {
+    return { valid32ByteSeed: true, byteLength: 32, format: 'hex' };
+  }
+  if (/^[A-Za-z0-9+/]{43}=$/.test(clean)) {
+    return { valid32ByteSeed: true, byteLength: 32, format: 'base64' };
+  }
+  return {
+    valid32ByteSeed: false,
+    byteLength: new TextEncoder().encode(clean).byteLength,
+    format: 'passphrase',
+  };
+}
+
 export async function derivePlatformCosignerKeypair(secret: string): Promise<Keypair> {
   const clean = secret.trim();
   if (!clean) {
@@ -239,28 +258,196 @@ export async function signPlatformLazyMintVoucher(
   };
 }
 
+export interface ServerRpcEndpoint {
+  url: string;
+  provider: 'helius' | 'custom' | 'fallback' | 'public';
+  supportsDas: boolean;
+}
+
+const HELIUS_ONLY_RPC_METHODS = new Set([
+  'getAssetsByOwner',
+  'getAsset',
+  'getPriorityFeeEstimate',
+]);
+
+const rpcCooldownUntilMs = new Map<string, number>();
+
+function assertMainnetRpcUrl(url: string): string {
+  const clean = url.trim();
+  const lower = clean.toLowerCase();
+  if (lower.includes('devnet') || lower.includes('testnet')) {
+    throw new Error('Non-mainnet RPC rejected by server settlement engine.');
+  }
+  return clean;
+}
+
+export function resolveServerRpcEndpoints(env: {
+  HELIUS_API_KEY?: string;
+  SOLANA_RPC_URL?: string;
+  SOLANA_RPC_FALLBACK_URL?: string;
+}): ServerRpcEndpoint[] {
+  const candidates: ServerRpcEndpoint[] = [];
+  const seen = new Set<string>();
+
+  const pushUnique = (entry: ServerRpcEndpoint | null) => {
+    if (!entry || !entry.url || seen.has(entry.url)) return;
+    seen.add(entry.url);
+    candidates.push(entry);
+  };
+
+  const heliusKey = (env.HELIUS_API_KEY ?? '').trim();
+  if (heliusKey) {
+    pushUnique({
+      url: `https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(heliusKey)}`,
+      provider: 'helius',
+      supportsDas: true,
+    });
+  }
+
+  const custom = (env.SOLANA_RPC_URL ?? '').trim();
+  if (custom) {
+    const cleanCustom = assertMainnetRpcUrl(custom);
+    const isHelius = cleanCustom.toLowerCase().includes('helius');
+    pushUnique({
+      url: cleanCustom,
+      provider: isHelius ? 'helius' : 'custom',
+      supportsDas: isHelius,
+    });
+  }
+
+  const fallback = (env.SOLANA_RPC_FALLBACK_URL ?? 'https://solana-mainnet.rpc.extrnode.com').trim();
+  if (fallback) {
+    const cleanFallback = assertMainnetRpcUrl(fallback);
+    pushUnique({
+      url: cleanFallback,
+      provider: cleanFallback.toLowerCase().includes('helius') ? 'helius' : 'fallback',
+      supportsDas: cleanFallback.toLowerCase().includes('helius'),
+    });
+  }
+
+  pushUnique({
+    url: DEFAULT_MAINNET_RPC_URL,
+    provider: 'public',
+    supportsDas: false,
+  });
+
+  return candidates;
+}
+
 export function resolveServerRpcEndpoint(env: {
   HELIUS_API_KEY?: string;
   SOLANA_RPC_URL?: string;
   SOLANA_RPC_FALLBACK_URL?: string;
 }): string {
-  const heliusKey = (env.HELIUS_API_KEY ?? '').trim();
-  if (heliusKey) {
-    return `https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(heliusKey)}`;
-  }
-  const custom = (env.SOLANA_RPC_URL ?? '').trim();
-  if (custom) {
-    const lower = custom.toLowerCase();
-    if (lower.includes('devnet') || lower.includes('testnet')) {
-      throw new Error('Non-mainnet RPC rejected by server settlement engine.');
+  const list = resolveServerRpcEndpoints(env);
+  return list[0]?.url ?? DEFAULT_MAINNET_RPC_URL;
+}
+
+function isRpcMethodDasOnly(payload: unknown): boolean {
+  const items = Array.isArray(payload) ? payload : [payload];
+  return items.some(
+    (item) =>
+      item &&
+      typeof item === 'object' &&
+      typeof (item as Record<string, unknown>).method === 'string' &&
+      HELIUS_ONLY_RPC_METHODS.has((item as Record<string, unknown>).method as string)
+  );
+}
+
+export async function fetchJsonRpcWithFailover(
+  rpcOrEndpoints: string | readonly ServerRpcEndpoint[],
+  payload: unknown,
+  options?: { timeoutMs?: number }
+): Promise<{
+  status: number;
+  ok: boolean;
+  bodyText: string;
+  provider: string;
+  failoverCount: number;
+}> {
+  const rawEndpoints: ServerRpcEndpoint[] =
+    typeof rpcOrEndpoints === 'string'
+      ? [
+          {
+            url: assertMainnetRpcUrl(rpcOrEndpoints),
+            provider: rpcOrEndpoints.toLowerCase().includes('helius') ? 'helius' : 'custom',
+            supportsDas: rpcOrEndpoints.toLowerCase().includes('helius'),
+          },
+        ]
+      : [...rpcOrEndpoints];
+
+  const dasRequired = isRpcMethodDasOnly(payload);
+  const prioritized = dasRequired
+    ? [
+        ...rawEndpoints.filter((e) => e.supportsDas),
+        ...rawEndpoints.filter((e) => !e.supportsDas),
+      ]
+    : rawEndpoints;
+
+  const now = Date.now();
+  const active = prioritized.filter((e) => (rpcCooldownUntilMs.get(e.url) ?? 0) <= now);
+  const ordered = active.length > 0 ? [...active, ...prioritized.filter((e) => !active.includes(e))] : prioritized;
+
+  const timeoutMs = options?.timeoutMs ?? 8000;
+  let lastStatus = 502;
+  let lastBody = '';
+  let lastProvider = ordered[0]?.provider ?? 'fallback';
+  let lastError: unknown = null;
+
+  for (let i = 0; i < ordered.length; i++) {
+    const target = ordered[i];
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const resp = await fetch(target.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      const bodyText = await resp.text();
+      lastStatus = resp.status;
+      lastBody = bodyText;
+      lastProvider = target.provider;
+
+      // Retry next endpoint on HTTP 429 rate limits or 5xx upstream outages
+      if (resp.status === 429 || resp.status >= 500) {
+        rpcCooldownUntilMs.set(target.url, Date.now() + 15_000);
+        continue;
+      }
+
+      return {
+        status: resp.status,
+        ok: resp.ok,
+        bodyText,
+        provider: target.provider,
+        failoverCount: i,
+      };
+    } catch (err) {
+      clearTimeout(timer);
+      lastError = err;
+      rpcCooldownUntilMs.set(target.url, Date.now() + 15_000);
     }
-    return custom;
   }
-  return (env.SOLANA_RPC_FALLBACK_URL ?? DEFAULT_MAINNET_RPC_URL).trim();
+
+  if (lastBody) {
+    return {
+      status: lastStatus,
+      ok: false,
+      bodyText: lastBody,
+      provider: lastProvider,
+      failoverCount: Math.max(0, ordered.length - 1),
+    };
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('Unable to reach Solana RPC network.');
 }
 
 export async function checkMarkersAvailableOnChain(
-  rpcEndpoint: string,
+  rpcEndpoint: string | readonly ServerRpcEndpoint[],
   markerPubkeys: readonly string[]
 ): Promise<{ available: boolean; alreadyClaimedPubkey?: string }> {
   const uniqueKeys = Array.from(new Set(markerPubkeys.filter(Boolean)));
@@ -268,22 +455,18 @@ export async function checkMarkersAvailableOnChain(
     return { available: true };
   }
 
-  const resp = await fetch(rpcEndpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: `mm-markers-${Date.now()}`,
-      method: 'getMultipleAccounts',
-      params: [uniqueKeys, { encoding: 'base64', commitment: 'confirmed' }],
-    }),
+  const rpcRes = await fetchJsonRpcWithFailover(rpcEndpoint, {
+    jsonrpc: '2.0',
+    id: `mm-markers-${Date.now()}`,
+    method: 'getMultipleAccounts',
+    params: [uniqueKeys, { encoding: 'base64', commitment: 'confirmed' }],
   });
 
-  if (!resp.ok) {
-    throw new Error(`Network verification request failed (${resp.status}).`);
+  if (!rpcRes.ok) {
+    throw new Error(`Network verification request failed (${rpcRes.status}).`);
   }
 
-  const json = (await resp.json()) as {
+  const json = JSON.parse(rpcRes.bodyText) as {
     result?: { value?: Array<unknown | null> };
     error?: { message?: string };
   };
@@ -301,25 +484,21 @@ export async function checkMarkersAvailableOnChain(
 }
 
 export async function verifyTransactionFinalityOnChain(
-  rpcEndpoint: string,
+  rpcEndpoint: string | readonly ServerRpcEndpoint[],
   txSignature: string
 ): Promise<{ confirmed: boolean; err?: string }> {
-  const resp = await fetch(rpcEndpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: `mm-finality-${Date.now()}`,
-      method: 'getSignatureStatuses',
-      params: [[txSignature], { searchTransactionHistory: true }],
-    }),
+  const rpcRes = await fetchJsonRpcWithFailover(rpcEndpoint, {
+    jsonrpc: '2.0',
+    id: `mm-finality-${Date.now()}`,
+    method: 'getSignatureStatuses',
+    params: [[txSignature], { searchTransactionHistory: true }],
   });
 
-  if (!resp.ok) {
-    return { confirmed: false, err: `Network confirmation check failed (${resp.status}).` };
+  if (!rpcRes.ok) {
+    return { confirmed: false, err: `Network confirmation check failed (${rpcRes.status}).` };
   }
 
-  const json = (await resp.json()) as {
+  const json = JSON.parse(rpcRes.bodyText) as {
     result?: {
       value?: Array<{
         err?: unknown;
@@ -361,7 +540,7 @@ export interface SettlementOnChainAuditExpectation {
  * Verifies confirmed Solana transactions before completing sale settlement.
  */
 export async function verifyTransactionSettlementOnChain(
-  rpcEndpoint: string,
+  rpcEndpoint: string | readonly ServerRpcEndpoint[],
   txSignature: string,
   expected?: SettlementOnChainAuditExpectation
 ): Promise<{ confirmed: boolean; err?: string; blockTime?: number | null }> {
@@ -370,33 +549,31 @@ export async function verifyTransactionSettlementOnChain(
     return sigCheck;
   }
 
-  const resp = await fetch(rpcEndpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: `mm-tx-audit-${Date.now()}`,
-      method: 'getTransaction',
-      params: [
-        txSignature,
-        {
-          encoding: 'jsonParsed',
-          commitment: 'confirmed',
-          maxSupportedTransactionVersion: 0,
-        },
-      ],
-    }),
+  const rpcRes = await fetchJsonRpcWithFailover(rpcEndpoint, {
+    jsonrpc: '2.0',
+    id: `mm-tx-audit-${Date.now()}`,
+    method: 'getTransaction',
+    params: [
+      txSignature,
+      {
+        encoding: 'jsonParsed',
+        commitment: 'confirmed',
+        maxSupportedTransactionVersion: 0,
+      },
+    ],
   });
 
-  if (!resp.ok) {
-    return { confirmed: false, err: `Transaction verification failed (${resp.status}).` };
+  if (!rpcRes.ok) {
+    return { confirmed: false, err: `Transaction verification failed (${rpcRes.status}).` };
   }
 
-  const json = (await resp.json()) as {
+  const json = JSON.parse(rpcRes.bodyText) as {
     result?: {
       blockTime?: number | null;
       meta?: {
         err?: unknown;
+        preBalances?: number[];
+        postBalances?: number[];
       };
       transaction?: {
         message?: {
@@ -456,11 +633,27 @@ export async function verifyTransactionSettlementOnChain(
     }
   }
 
-  if (expected?.requireTreasuryAccount && !keySet.has(PLATFORM_TREASURY_ADDRESS)) {
-    return {
-      confirmed: false,
-      err: 'Confirmed transaction did not include the Mint Market fee.',
-    };
+  if (expected?.requireTreasuryAccount) {
+    const treasuryIdx = accountKeys.indexOf(PLATFORM_TREASURY_ADDRESS);
+    if (treasuryIdx === -1) {
+      return {
+        confirmed: false,
+        err: 'Confirmed transaction did not include the Mint Market fee.',
+      };
+    }
+    const preBal = txResult.meta.preBalances?.[treasuryIdx];
+    const postBal = txResult.meta.postBalances?.[treasuryIdx];
+    if (
+      treasuryIdx > 0 &&
+      typeof preBal === 'number' &&
+      typeof postBal === 'number' &&
+      postBal <= preBal
+    ) {
+      return {
+        confirmed: false,
+        err: 'Confirmed transaction did not transfer the Mint Market fee to treasury.',
+      };
+    }
   }
 
   return { confirmed: true, blockTime: txResult.blockTime };
@@ -804,8 +997,8 @@ export async function inspectAndAuditAtomicTransaction(
     if (input.voucher.priceLamports < MIN_LISTING_LAMPORTS) {
       return { valid: false, reason: 'Minimum listing price is 1.00 SOL.' };
     }
-    if (!hasEd25519Verify) {
-      // Verified above
+    if (hasEd25519Verify && ed25519AuditError) {
+      return { valid: false, reason: ed25519AuditError };
     }
 
     const split = computeAtomicPriceSplit(

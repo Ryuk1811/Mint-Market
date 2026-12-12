@@ -1,5 +1,10 @@
 import type { Env } from './health';
 import { runEdgeSecurityGuards } from './security/_helpers';
+import {
+  fetchJsonRpcWithFailover,
+  resolveServerRpcEndpoints,
+  type ServerRpcEndpoint,
+} from '../../src/lib/protocolSettlement';
 import { buildCorsHeaders } from '../../src/lib/securityEdge';
 
 const ALLOWED_SOLANA_RPC_METHODS = new Set([
@@ -23,32 +28,6 @@ const ALLOWED_SOLANA_RPC_METHODS = new Set([
   'getAssetsByOwner',
   'getAsset',
 ]);
-
-function resolveUpstreamRpc(env: Env): { url: string; provider: string } {
-  const customUrl = (env.SOLANA_RPC_URL ?? '').trim();
-  const heliusKey = (env.HELIUS_API_KEY ?? '').trim();
-
-  if (heliusKey) {
-    return {
-      url: `https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(heliusKey)}`,
-      provider: 'helius',
-    };
-  }
-
-  if (customUrl) {
-    const lower = customUrl.toLowerCase();
-    if (lower.includes('devnet') || lower.includes('testnet')) {
-      throw new Error('Unsupported Solana network address.');
-    }
-    return {
-      url: customUrl,
-      provider: lower.includes('helius') ? 'helius' : 'fallback',
-    };
-  }
-
-  const fallback = (env.SOLANA_RPC_FALLBACK_URL ?? 'https://api.mainnet-beta.solana.com').trim();
-  return { url: fallback, provider: 'fallback' };
-}
 
 function validateJsonRpcPayload(payload: unknown): string | null {
   const items = Array.isArray(payload) ? payload : [payload];
@@ -112,10 +91,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     );
   }
 
-  let upstream: { url: string; provider: string };
+  let endpoints: ServerRpcEndpoint[];
   try {
-    upstream = resolveUpstreamRpc(env);
-  } catch (err) {
+    endpoints = resolveServerRpcEndpoints(env);
+  } catch {
     return Response.json(
       {
         jsonrpc: '2.0',
@@ -129,22 +108,31 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     );
   }
 
-  const upstreamResp = await fetch(upstream.url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-
-  const bodyText = await upstreamResp.text();
-
-  return new Response(bodyText, {
-    status: upstreamResp.status,
-    headers: {
-      'Content-Type': 'application/json',
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-      'X-MintMarket-RPC-Provider': upstream.provider,
-      ...guard.corsHeaders,
-    },
-  });
+  try {
+    const rpcRes = await fetchJsonRpcWithFailover(endpoints, payload);
+    return new Response(rpcRes.bodyText, {
+      status: rpcRes.status,
+      headers: {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'X-MintMarket-RPC-Provider': rpcRes.provider,
+        'X-MintMarket-RPC-Failover': String(rpcRes.failoverCount),
+        ...guard.corsHeaders,
+      },
+    });
+  } catch {
+    return Response.json(
+      {
+        jsonrpc: '2.0',
+        error: {
+          code: -32000,
+          message: 'Unable to reach Solana network right now.',
+        },
+        id: null,
+      },
+      { status: 502, headers: { 'Cache-Control': 'no-store', ...guard.corsHeaders } }
+    );
+  }
 };
+
