@@ -3,6 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
+  "packageManager": "bun@1.4.5",
   "scripts": {
     "dev": "tsx server.ts",
     "start": "node server.ts",
@@ -75,8 +76,5 @@
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",
     "wrangler": "^4.170.0"
-  },
-  "overrides": {
-    "@github/mini-throttle": "2.1.1"
   }
 }
