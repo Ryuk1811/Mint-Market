@@ -116,23 +116,9 @@ if (typeof window !== 'undefined') {
 }
 
 export async function signInWithGoogle(): Promise<User | null> {
-  try {
-    const result = await signInWithPopup(auth, googleProvider);
-    await syncUserProfile(result.user);
-    return result.user;
-  } catch (err: unknown) {
-    const code =
-      err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
-    if (
-      code === 'auth/popup-blocked' ||
-      code === 'auth/operation-not-supported-in-this-environment' ||
-      code === 'auth/cancelled-popup-request'
-    ) {
-      await signInWithRedirect(auth, googleProvider);
-      return null;
-    }
-    throw err;
-  }
+  const result = await signInWithPopup(auth, googleProvider);
+  await syncUserProfile(result.user);
+  return result.user;
 }
 
 export async function signInWithEmail(email: string, password: string): Promise<User> {
