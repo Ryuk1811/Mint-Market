@@ -3,7 +3,7 @@ import type { Env } from '../health';
 import { parseEdgeEncryptedOrJsonBody, runEdgeSecurityGuards } from '../security/_helpers';
 import { verifyFirebaseBearerToken } from '../../../src/lib/firebaseAuthServer';
 import { extractR2KeyFromUrl } from '../../../src/lib/optionBHandoff';
-import { headR2Object } from '../../../src/lib/r2Storage';
+import { headR2Object, listR2UsageSummary } from '../../../src/lib/r2Storage';
 import { buildCorsHeaders } from '../../../src/lib/securityEdge';
 
 const ParityRequestSchema = z.object({
@@ -60,6 +60,13 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return bodyState.respondJson({ ok: false, error: 'Invalid listing check request.' }, 400);
   }
 
+  let bucketSummary: Awaited<ReturnType<typeof listR2UsageSummary>> | null = null;
+  try {
+    bucketSummary = await listR2UsageSummary(env);
+  } catch {
+    bucketSummary = null;
+  }
+
   const checks = await Promise.all(
     parsed.data.listings.map(async (item) => {
       const mediaKey = item.mediaObjectKey || extractR2KeyFromUrl(item.imageUrl) || '';
@@ -93,6 +100,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   return bodyState.respondJson({
     ok: true,
     uid: authRes.user.uid,
+    bucket: bucketSummary,
     checks,
   });
 };

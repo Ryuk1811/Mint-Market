@@ -41,7 +41,7 @@ const PrepareMintSchema = z.object({
     .refine(isValidSolanaAddress, 'Enter a valid Solana wallet address.'),
   sha256: z.string().max(128).optional(),
   mediaObjectKey: z.string().max(200).optional(),
-  imageDataBase64: z.string().min(8).max(7_500_000).optional(),
+  imageDataBase64: z.string().min(8).max(8_000_000).optional(),
   imageMimeType: z.enum(['image/png', 'image/jpeg', 'image/svg+xml']).optional(),
   originSite: z.string().url().optional(),
   metadata: LazyMintMetadataSchema,
@@ -68,7 +68,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   });
   if (!guard.ok) return guard.response;
 
-  const cosignerSecret = env.MARKETPLACE_COSIGNER_SECRET?.trim();
+  const cosignerSecret =
+    env.MARKETPLACE_COSIGNER_SECRET?.trim() || env.E2EE_MASTER_SECRET?.trim();
   if (!cosignerSecret) {
     return Response.json(
       { ok: false, error: 'Minting service is temporarily unavailable. Please try again later.' },
@@ -92,14 +93,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     env,
     pathname: '/api/mint/prepare',
     corsHeaders: guard.corsHeaders,
-    maxBodyBytes: 4 * 1024 * 1024,
+    maxBodyBytes: 10 * 1024 * 1024,
   });
   if (!bodyState.ok) return bodyState.response;
 
   const parsed = PrepareMintSchema.safeParse(bodyState.body);
   if (!parsed.success) {
     return bodyState.respondJson(
-      { ok: false, error: 'Please check your checkout details and try again.' },
+      { ok: false, error: 'Invalid prepare-mint payload.', issues: parsed.error.issues },
       400
     );
   }

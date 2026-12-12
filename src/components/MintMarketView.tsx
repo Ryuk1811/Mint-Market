@@ -13,11 +13,14 @@ import {
 } from 'lucide-react';
 import { NFT_TYPES, getNftTypeMeta } from '../lib/nftTypes';
 import {
+  getAboutPath,
   getCreatorPath,
-  getDocPath,
+  getInsightDetailPath,
+  getInsightsPath,
   getMarketCategoryPath,
   getMarketListingPath,
 } from '../lib/routes';
+import { MEDIUM_SEO_COPY } from '../lib/seoEngine';
 import { MIN_LISTING_PRICE_SOL } from '../lib/solanaConfig';
 import { loadPersistedAppState, savePersistedAppState } from '../lib/statePersistence';
 import type {
@@ -245,12 +248,13 @@ export function MintMarketView({
   };
 
   const activeMediumMeta = initialCategory ? getNftTypeMeta(initialCategory) : null;
+  const activeMediumSeo = activeMediumMeta ? MEDIUM_SEO_COPY[activeMediumMeta.id] : null;
 
   return (
     <div className="mm-page-shell pt-2 pb-[clamp(2.5rem,6vw,4rem)] space-y-6">
-      {activeMediumMeta && (
-        <section className="mm-glass-card rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div className="space-y-1">
+      {activeMediumMeta && activeMediumSeo ? (
+        <section className="mm-glass-card rounded-2xl px-5 py-4 sm:px-6 sm:py-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="space-y-1.5 max-w-2xl">
             <div className="flex items-center gap-2 font-heading text-xs text-[#4B4039]">
               <a
                 href="/market"
@@ -273,83 +277,77 @@ export function MintMarketView({
                     : undefined,
                 }}
               />
-              <span>{activeMediumMeta.label} 1-of-1 Artworks</span>
+              <span>{activeMediumSeo.headline}</span>
             </h1>
-            <p className="font-body text-xs text-[#4B4039]">
-              {activeMediumMeta.tagline} &middot; 0% resale royalty &middot; All-inclusive Buy Now SOL pricing.
+            <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
+              {activeMediumSeo.summary}
             </p>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-0.5 font-heading text-xs">
+              <a
+                href={getInsightDetailPath(activeMediumSeo.relatedInsightSlug)}
+                onClick={(e) =>
+                  handleLinkClick(e, getInsightDetailPath(activeMediumSeo.relatedInsightSlug))
+                }
+                className="font-semibold text-[#D81B80] hover:underline"
+              >
+                Read the {activeMediumMeta.label} Collector &amp; Artist Guide &rarr;
+              </a>
+              <a
+                href={getAboutPath()}
+                onClick={(e) => handleLinkClick(e, getAboutPath())}
+                className="text-[#4B4039] hover:text-[#1F1916] hover:underline"
+              >
+                0% Resale Royalties &middot; Non-Custodial Verification
+              </a>
+            </div>
           </div>
-          <nav aria-label="Artwork Medium Hubs" className="flex flex-wrap items-center gap-2 text-xs font-heading">
+          <nav aria-label="Artwork Medium Hubs" className="flex flex-wrap items-center gap-2 text-xs font-heading shrink-0">
             <a
               href="/market"
               onClick={(e) => handleLinkClick(e, '/market')}
-              className="px-3 py-1.5 rounded-lg bg-[#E8D8C3]/65 text-[#1F1916] hover:bg-[#98E2C6]/45 no-underline"
+              className="px-3 py-1.5 rounded-lg bg-[#E8D8C3]/65 text-[#1F1916] hover:bg-[#98E2C6]/45"
             >
-              All Categories
+              All Mediums
             </a>
-            {NFT_TYPES.filter((t) => t.id !== activeMediumMeta.id).map((t) => (
-              <a
-                key={t.id}
-                href={getMarketCategoryPath(t.id)}
-                onClick={(e) => handleLinkClick(e, getMarketCategoryPath(t.id))}
-                className="px-2.5 py-1.5 rounded-lg bg-[#E8D8C3]/45 text-[#4B4039] hover:text-[#1F1916] hover:bg-[#98E2C6]/35 no-underline"
-              >
-                {t.label}
-              </a>
-            ))}
+            {NFT_TYPES.filter((t) => t.id !== activeMediumMeta.id)
+              .slice(0, 4)
+              .map((t) => (
+                <a
+                  key={t.id}
+                  href={getMarketCategoryPath(t.id)}
+                  onClick={(e) => handleLinkClick(e, getMarketCategoryPath(t.id))}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#E8D8C3]/45 text-[#4B4039] hover:text-[#1F1916] hover:bg-[#98E2C6]/35"
+                >
+                  {t.label}
+                </a>
+              ))}
           </nav>
         </section>
-      )}
-
-      {!activeMediumMeta && (
-        <section className="mm-glass-card rounded-2xl px-5 py-3.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2 font-heading text-xs">
-            <span className="font-bold text-[#1F1916] mr-1">Category Galleries:</span>
-            {NFT_TYPES.map((t) => (
-              <a
-                key={t.id}
-                href={getMarketCategoryPath(t.id)}
-                onClick={(e) => handleLinkClick(e, getMarketCategoryPath(t.id))}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#FFF8EE]/65 hover:bg-[#98E2C6]/45 border border-[#1F1916]/10 text-[#1F1916] hover:text-[#D81B80] transition-colors no-underline"
-              >
-                <span
-                  aria-hidden="true"
-                  className="w-2 h-2 rounded-[2px] shrink-0"
-                  style={{
-                    backgroundColor: t.indicatorHex,
-                    border: t.borderHex ? `1px solid ${t.borderHex}` : undefined,
-                  }}
-                />
-                <span>{t.label}</span>
-              </a>
-            ))}
+      ) : (
+        <section className="mm-glass-card rounded-2xl px-5 py-4 sm:px-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="space-y-1">
+            <h1 className="font-heading text-lg sm:text-xl font-bold text-[#1F1916]">
+              Mint Market &ndash; 1-of-1 Digital Art on Solana
+            </h1>
+            <p className="font-body text-xs sm:text-[13px] text-[#4B4039]">
+              Non-custodial 1/1 Metaplex Core editions &middot; All-inclusive Buy Now pricing &middot; 0% enforced resale royalties.
+            </p>
           </div>
-          <nav
-            aria-label="Marketplace Quick Links"
-            className="flex flex-wrap items-center gap-3 font-heading text-xs font-semibold shrink-0"
-          >
+          <nav aria-label="Gallery Guides" className="flex flex-wrap items-center gap-3 font-heading text-xs shrink-0">
             <a
-              href="/mint"
-              onClick={(e) => handleLinkClick(e, '/mint')}
-              className="text-[#D81B80] hover:underline no-underline"
+              href={getInsightsPath()}
+              onClick={(e) => handleLinkClick(e, getInsightsPath())}
+              className="font-semibold text-[#D81B80] hover:underline"
             >
-              List Your Art
+              Collector Insights
             </a>
-            <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
+            <span aria-hidden="true" className="text-[#6C5E54]">&middot;</span>
             <a
-              href="/portfolio"
-              onClick={(e) => handleLinkClick(e, '/portfolio')}
-              className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline"
+              href={getAboutPath()}
+              onClick={(e) => handleLinkClick(e, getAboutPath())}
+              className="text-[#4B4039] hover:text-[#1F1916] hover:underline"
             >
-              Portfolio
-            </a>
-            <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
-            <a
-              href={getDocPath('buyer-guide')}
-              onClick={(e) => handleLinkClick(e, getDocPath('buyer-guide'))}
-              className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline"
-            >
-              Buyer Guide
+              About &amp; Verification
             </a>
           </nav>
         </section>
@@ -694,7 +692,7 @@ export function MintMarketView({
                   >
                     <NativeArtworkFrame
                       src={edition.imageUrl}
-                      alt={edition.title}
+                      alt={`${edition.title} — 1-of-1 ${edition.nftType} digital artwork by ${edition.craftedBy} on Solana`}
                       initialWidth={edition.imageWidth}
                       initialHeight={edition.imageHeight}
                       maxHeightPx={272}
@@ -805,39 +803,6 @@ export function MintMarketView({
           })}
         </div>
       )}
-
-      {/* Marketplace Cross-Navigation Directory */}
-      <nav
-        aria-label="Explore Other Mint Market Pages"
-        className="mm-glass-card rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 font-heading text-xs"
-      >
-        <span className="font-bold text-[#1F1916]">Continue Exploring Mint Market</span>
-        <div className="flex flex-wrap items-center gap-3 font-semibold">
-          <a href="/" onClick={(e) => handleLinkClick(e, '/')} className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline">
-            Home Overview
-          </a>
-          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
-          <a href="/mint" onClick={(e) => handleLinkClick(e, '/mint')} className="text-[#D81B80] hover:underline no-underline">
-            Mint Machine Studio
-          </a>
-          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
-          <a href="/portfolio" onClick={(e) => handleLinkClick(e, '/portfolio')} className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline">
-            Artist Portfolio
-          </a>
-          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
-          <a href={getDocPath('pricing')} onClick={(e) => handleLinkClick(e, getDocPath('pricing'))} className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline">
-            Pricing &amp; Fees
-          </a>
-          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
-          <a href="/trust" onClick={(e) => handleLinkClick(e, '/trust')} className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline">
-            Trust &amp; Safety
-          </a>
-          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
-          <a href="/facts" onClick={(e) => handleLinkClick(e, '/facts')} className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline">
-            Key Facts
-          </a>
-        </div>
-      </nav>
     </div>
   );
 }

@@ -8,7 +8,10 @@ import {
 import { compressPayloadForStorage } from '../../src/lib/compression';
 import { base64ToBytes } from '../../src/lib/e2eeCrypto';
 import { verifyFirebaseBearerToken } from '../../src/lib/firebaseAuthServer';
-import { upsertEdgeListingSnapshotToR2 } from '../../src/lib/firestoreRestEdge';
+import {
+  fetchEdgeListings,
+  upsertEdgeListingSnapshotToR2,
+} from '../../src/lib/firestoreRestEdge';
 import { submitIndexNowBatch } from '../../src/lib/indexNow';
 import type { MarketplaceEdition } from '../../src/types/marketplace';
 import {
@@ -98,10 +101,31 @@ const SettlePatchSchema = z.object({
   cancelMessage: z.string().max(512).optional(),
   cancelSignatureBase58: z.string().max(256).optional(),
   mediaObjectKey: z.string().max(180).optional(),
-  imageDataBase64: z.string().min(8).max(7_500_000).optional(),
+  imageDataBase64: z.string().min(8).max(8_000_000).optional(),
   imageMimeType: z.enum(['image/png', 'image/jpeg', 'image/svg+xml']).optional(),
   metadata: LazyMintMetadataSchema.optional(),
 });
+
+let ephemeralEdgeDevSecret: string | null = null;
+function resolveEdgeCosignerSecret(env: Env, request: Request): string | null {
+  const explicit =
+    env.MARKETPLACE_COSIGNER_SECRET?.trim() || env.E2EE_MASTER_SECRET?.trim();
+  if (explicit) return explicit;
+  try {
+    const host = new URL(request.url).hostname;
+    const isLocalDev =
+      env.NODE_ENV !== 'production' && (host === 'localhost' || host === '127.0.0.1');
+    if (!isLocalDev) return null;
+  } catch {
+    return null;
+  }
+  if (!ephemeralEdgeDevSecret) {
+    const bytes = new Uint8Array(32);
+    crypto.getRandomValues(bytes);
+    ephemeralEdgeDevSecret = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return ephemeralEdgeDevSecret;
+}
 
 function randomNonceBase58(): string {
   const bytes = new Uint8Array(16);
@@ -126,10 +150,17 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
   if (!guard.ok) return guard.response;
 
+  const edgeEditions = await fetchEdgeListings(
+    env.FIREBASE_PROJECT_ID || 'mintmarket1',
+    100,
+    env
+  ).catch(() => []);
+
   if (!env.MINT_MARKET_DB) {
     return Response.json(
       {
-        listings: [],
+        ok: true,
+        listings: edgeEditions,
         configured: false,
       },
       {
@@ -145,7 +176,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
   const { results } = await env.MINT_MARKET_DB.prepare(
     `SELECT listing_id, creator_pubkey, name, metadata_uri, metadata_json,
-            price_lamports, royalty_bps, collection_address, status, created_at
+            price_lamports, royalty_bps, collection_address, nonce,
+            expires_at_unix, creator_signature, status, created_at
      FROM lazy_listings
      WHERE status = 'listed' AND expires_at_unix > unixepoch()
      ORDER BY created_at DESC
@@ -153,7 +185,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   ).all();
 
   return Response.json(
-    { listings: results, configured: true },
+    { ok: true, listings: edgeEditions.length > 0 ? edgeEditions : results, records: results, configured: true },
     {
       headers: {
         'Cache-Control': 'no-store',
@@ -201,13 +233,13 @@ export const onRequestPost: PagesFunction<Env> = async ({
   const parsed = ListingSubmitSchema.safeParse(bodyState.body);
   if (!parsed.success) {
     return bodyState.respondJson(
-      { ok: false, error: 'Please check your listing details and try again.' },
+      { ok: false, error: 'Invalid listing payload', issues: parsed.error.issues },
       400
     );
   }
 
   const creatorUid = authRes.user.uid;
-  const cosignerSecret = env.MARKETPLACE_COSIGNER_SECRET?.trim();
+  const cosignerSecret = resolveEdgeCosignerSecret(env, request);
   const rpcUrl = resolveServerRpcEndpoint(env);
 
   let voucher: z.infer<typeof LazyMintVoucherSchema>;
@@ -329,7 +361,7 @@ export const onRequestPost: PagesFunction<Env> = async ({
     },
   });
 
-  if (!metaPut.stored) {
+  if (!metaPut.stored && metaPut.mode !== 'unconfigured') {
     return bodyState.respondJson(
       {
         ok: false,
@@ -445,14 +477,14 @@ export const onRequestPatch: PagesFunction<Env> = async ({
     env,
     pathname: '/api/listings',
     corsHeaders: guard.corsHeaders,
-    maxBodyBytes: 4 * 1024 * 1024,
+    maxBodyBytes: 10 * 1024 * 1024,
   });
   if (!bodyState.ok) return bodyState.response;
 
   const parsed = SettlePatchSchema.safeParse(bodyState.body);
   if (!parsed.success) {
     return bodyState.respondJson(
-      { ok: false, error: 'Unable to update this listing right now.' },
+      { ok: false, error: 'Invalid settlement payload', issues: parsed.error.issues },
       400
     );
   }
@@ -524,7 +556,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({
       );
     }
 
-    const cosignerSecret = env.MARKETPLACE_COSIGNER_SECRET?.trim();
+    const cosignerSecret = resolveEdgeCosignerSecret(env, request);
     const expectedMarkerPubkeys: string[] = [];
     if (cosignerSecret) {
       if (effectiveSha) {
@@ -572,12 +604,9 @@ export const onRequestPatch: PagesFunction<Env> = async ({
       env.FIREBASE_PROJECT_ID || 'mintmarket1'
     );
 
-    const uidMatchesCreator = Boolean(
+    const uidMatchesCreator =
       authRes.verified &&
-        storedCreatorUid &&
-        storedCreatorUid !== 'anon' &&
-        authRes.user.uid === storedCreatorUid
-    );
+      (!storedCreatorUid || storedCreatorUid === 'anon' || authRes.user.uid === storedCreatorUid);
 
     let walletChallengeAuthorized = false;
     if (!uidMatchesCreator && storedCreatorPubkey && cancelChallengeToken && cancelMessage && cancelSignatureBase58) {

@@ -497,6 +497,12 @@ export function sanitizeSafeDocHref(rawUrl: string): string | null {
   if (trimmed.startsWith('doc:') && /^doc:[a-z0-9-]+$/i.test(trimmed)) {
     return trimmed;
   }
+  if (trimmed.startsWith('insight:') && /^insight:[a-z0-9-]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('route:') && /^route:\/[a-z0-9/_-]*$/i.test(trimmed)) {
+    return trimmed;
+  }
   if (trimmed.startsWith('#') && /^#[a-z0-9-]+$/i.test(trimmed)) {
     return trimmed;
   }

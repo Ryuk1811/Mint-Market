@@ -1,139 +1,14 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, BookOpen } from 'lucide-react';
 import { DOCS_GROUP_ORDER, DOCS_PAGES } from '../data/docsContent';
-import { NFT_TYPES } from '../lib/nftTypes';
-import { getDocPath, getMarketCategoryPath } from '../lib/routes';
-import {
-  extractDocOutline,
-  parseMarkdownDocument,
-  tokenizeInlineMarkdown,
-} from '../utils/marketplaceLogic';
-import { LatexFormula } from './LatexFormula';
+import { getDocPath } from '../lib/routes';
+import { extractDocOutline, parseMarkdownDocument } from '../utils/marketplaceLogic';
+import { MarkdownArticleBody } from './MarkdownArticleBody';
 
 interface DocsViewProps {
   requestedPageId?: string | null;
   onConsumeRequestedPage?: () => void;
   onNavigateUrl?: (url: string) => void;
-}
-
-function InlineMarkdownText({
-  text,
-  depth = 0,
-  onSelectDoc,
-  onJumpSection,
-  onNavigateUrl,
-}: {
-  text: string;
-  depth?: number;
-  onSelectDoc: (pageId: string) => void;
-  onJumpSection: (headingId: string) => void;
-  onNavigateUrl?: (url: string) => void;
-}) {
-  const tokens = tokenizeInlineMarkdown(text);
-  return (
-    <>
-      {tokens.map((token, idx) => {
-        if (token.type === 'bold') {
-          return (
-            <strong key={idx} className="font-semibold text-[#1F1916]">
-              {depth < 2 ? (
-                <InlineMarkdownText
-                  text={token.value}
-                  depth={depth + 1}
-                  onSelectDoc={onSelectDoc}
-                  onJumpSection={onJumpSection}
-                  onNavigateUrl={onNavigateUrl}
-                />
-              ) : (
-                token.value
-              )}
-            </strong>
-          );
-        }
-        if (token.type === 'code') {
-          return (
-            <code
-              key={idx}
-              className="px-1.5 py-0.5 mx-0.5 rounded-md bg-[#98E2C6]/35 font-heading text-[12px] text-[#1F1916] border border-[#FFF8EE]/55"
-            >
-              {token.value}
-            </code>
-          );
-        }
-        if (token.type === 'inline-math') {
-          return (
-            <span key={idx} className="mx-1">
-              <LatexFormula expression={token.value} displayMode={false} />
-            </span>
-          );
-        }
-        if (token.type === 'link' && token.href) {
-          if (token.href.startsWith('doc:')) {
-            const targetId = token.href.slice(4);
-            return (
-              <a
-                key={idx}
-                href={getDocPath(targetId)}
-                onClick={(e) => {
-                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-                  e.preventDefault();
-                  onSelectDoc(targetId);
-                }}
-                className="font-medium text-[#D81B80] underline decoration-[#D81B80]/45 underline-offset-2 hover:decoration-[#D81B80] transition-colors cursor-pointer"
-              >
-                {token.value}
-              </a>
-            );
-          }
-          if (token.href.startsWith('#')) {
-            const targetAnchor = token.href.slice(1);
-            return (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => onJumpSection(targetAnchor)}
-                className="font-medium text-[#D81B80] underline decoration-[#D81B80]/45 underline-offset-2 hover:decoration-[#D81B80] transition-colors cursor-pointer"
-              >
-                {token.value}
-              </button>
-            );
-          }
-          if (token.href.startsWith('/')) {
-            const internalHref = token.href;
-            return (
-              <a
-                key={idx}
-                href={internalHref}
-                onClick={(e) => {
-                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-                  if (onNavigateUrl) {
-                    e.preventDefault();
-                    onNavigateUrl(internalHref);
-                  }
-                }}
-                className="font-medium text-[#D81B80] underline decoration-[#D81B80]/45 underline-offset-2 hover:decoration-[#D81B80] transition-colors cursor-pointer"
-              >
-                {token.value}
-              </a>
-            );
-          }
-          const isMailto = token.href.startsWith('mailto:');
-          return (
-            <a
-              key={idx}
-              href={token.href}
-              target={isMailto ? undefined : '_blank'}
-              rel={isMailto ? undefined : 'noopener noreferrer'}
-              className="font-medium text-[#D81B80] underline decoration-[#D81B80]/45 underline-offset-2 hover:decoration-[#D81B80] transition-colors"
-            >
-              {token.value}
-            </a>
-          );
-        }
-        return <Fragment key={idx}>{token.value}</Fragment>;
-      })}
-    </>
-  );
 }
 
 export function DocsView({
@@ -207,6 +82,17 @@ export function DocsView({
     const el = document.getElementById(`doc-sec-${headingId}`);
     if (!el) return;
     el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handleMarkdownNavigate = (targetUrl: string) => {
+    if (targetUrl.startsWith('/docs/')) {
+      const targetId = targetUrl.slice('/docs/'.length);
+      if (DOCS_PAGES.some((p) => p.id === targetId)) {
+        selectPage(targetId);
+        return;
+      }
+    }
+    onNavigateUrl?.(targetUrl);
   };
 
   return (
@@ -372,209 +258,13 @@ export function DocsView({
                     </nav>
                   )}
 
-                  <div className="space-y-5 font-body text-[15.5px] leading-[1.75] text-[#1F1916]">
-                    {blocks.map((block, bIdx) => {
-                      if (block.type === 'divider') {
-                        return <hr key={bIdx} className="border-t border-[#1F1916]/10 my-3" />;
-                      }
-                      if (block.type === 'h2') {
-                        return (
-                          <h2
-                            key={bIdx}
-                            id={block.id ? `doc-sec-${block.id}` : undefined}
-                            className="scroll-mt-6 font-heading text-lg sm:text-xl font-bold text-[#1F1916] pt-2 text-balance"
-                          >
-                            {block.content}
-                          </h2>
-                        );
-                      }
-                      if (block.type === 'h3') {
-                        return (
-                          <h3
-                            key={bIdx}
-                            id={block.id ? `doc-sec-${block.id}` : undefined}
-                            className="scroll-mt-6 font-heading text-base font-bold text-[#D81B80] pt-1"
-                          >
-                            {block.content}
-                          </h3>
-                        );
-                      }
-                      if (block.type === 'display-math') {
-                        return (
-                          <div key={bIdx} className="my-2">
-                            <LatexFormula expression={block.content} displayMode={true} />
-                          </div>
-                        );
-                      }
-                      if (block.type === 'callout') {
-                        return (
-                          <div
-                            key={bIdx}
-                            className="mm-glass-mint rounded-xl px-5 py-4 text-[14.5px] text-[#1F1916]"
-                          >
-                            <InlineMarkdownText
-                              text={block.content}
-                              onSelectDoc={selectPage}
-                              onJumpSection={jumpToSection}
-                              onNavigateUrl={onNavigateUrl}
-                            />
-                          </div>
-                        );
-                      }
-                      if (block.type === 'table' && block.headers && block.rows) {
-                        return (
-                          <div
-                            key={bIdx}
-                            className="my-2 overflow-x-auto rounded-xl border border-[#1F1916]/12 bg-[#FFF8EE]/50"
-                          >
-                            <table className="w-full text-left border-collapse text-[13px] leading-snug">
-                              <thead>
-                                <tr className="border-b border-[#1F1916]/12 bg-[#E8D8C3]/45">
-                                  {block.headers.map((header, hIdx) => (
-                                    <th
-                                      key={hIdx}
-                                      className="px-3 py-2.5 font-heading text-[11.5px] font-semibold text-[#1F1916]"
-                                    >
-                                      <InlineMarkdownText
-                                        text={header}
-                                        onSelectDoc={selectPage}
-                                        onJumpSection={jumpToSection}
-                                        onNavigateUrl={onNavigateUrl}
-                                      />
-                                    </th>
-                                  ))}
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-[#1F1916]/8 tabular-nums">
-                                {block.rows.map((row, rIdx) => (
-                                  <tr key={rIdx} className="align-top">
-                                    {row.map((cell, cIdx) => (
-                                      <td key={cIdx} className="px-3 py-2.5 text-[#2A221D]">
-                                        <InlineMarkdownText
-                                          text={cell}
-                                          onSelectDoc={selectPage}
-                                          onJumpSection={jumpToSection}
-                                          onNavigateUrl={onNavigateUrl}
-                                        />
-                                      </td>
-                                    ))}
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        );
-                      }
-                      if (block.type === 'list' && block.items) {
-                        return (
-                          <ul key={bIdx} className="space-y-2.5 pl-1">
-                            {block.items.map((item, itemIdx) => (
-                              <li
-                                key={itemIdx}
-                                className="flex items-start gap-3 text-[#2A221D]"
-                              >
-                                <span
-                                  className="mt-2.5 w-1.5 h-1.5 rounded-[2px] bg-[#D81B80] shrink-0"
-                                  aria-hidden="true"
-                                />
-                                <span>
-                                  <InlineMarkdownText
-                                    text={item}
-                                    onSelectDoc={selectPage}
-                                    onJumpSection={jumpToSection}
-                                    onNavigateUrl={onNavigateUrl}
-                                  />
-                                </span>
-                              </li>
-                            ))}
-                          </ul>
-                        );
-                      }
-                      if (block.type === 'ordered-list' && block.items) {
-                        return (
-                          <ol key={bIdx} className="space-y-2.5 pl-1">
-                            {block.items.map((item, itemIdx) => (
-                              <li
-                                key={itemIdx}
-                                className="flex items-start gap-3 text-[#2A221D]"
-                              >
-                                <span
-                                  className="font-heading text-xs font-bold text-[#D81B80] mt-1.5 min-w-[1.25rem] tabular-nums shrink-0"
-                                  aria-hidden="true"
-                                >
-                                  {itemIdx + 1}.
-                                </span>
-                                <span>
-                                  <InlineMarkdownText
-                                    text={item}
-                                    onSelectDoc={selectPage}
-                                    onJumpSection={jumpToSection}
-                                    onNavigateUrl={onNavigateUrl}
-                                  />
-                                </span>
-                              </li>
-                            ))}
-                          </ol>
-                        );
-                      }
-                      return (
-                        <p key={bIdx} className="text-[#2A221D]">
-                          <InlineMarkdownText
-                            text={block.content}
-                            onSelectDoc={selectPage}
-                            onJumpSection={jumpToSection}
-                          />
-                        </p>
-                      );
-                    })}
-                  </div>
+                  <MarkdownArticleBody
+                    markdownSource={activePage.markdownSource}
+                    headingIdPrefix="doc-sec-"
+                    onNavigateUrl={handleMarkdownNavigate}
+                    onJumpSection={jumpToSection}
+                  />
                 </div>
-
-                {/* Cross-Site Destination Links for Full Platform Interlinking */}
-                <nav
-                  aria-label="Explore Mint Market Pages"
-                  className="rounded-xl border border-[#1F1916]/10 bg-[#FFF8EE]/55 p-4 space-y-3"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-heading text-xs font-bold text-[#1F1916]">
-                      Explore Mint Market Pages &amp; Categories
-                    </span>
-                    <span className="font-body text-[11px] text-[#6C5E54]">
-                      Jump directly to live app views
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 font-heading text-[11px] font-semibold">
-                    {[
-                      { href: '/', label: 'Home Overview' },
-                      { href: '/market', label: 'Browse Mint Market' },
-                      { href: '/mint', label: 'Open Mint Machine' },
-                      { href: '/portfolio', label: 'Manage Portfolio' },
-                      { href: '/trust', label: 'Trust & Safety' },
-                      { href: '/facts', label: 'Key Platform Facts' },
-                      ...NFT_TYPES.map((t) => ({
-                        href: getMarketCategoryPath(t.id),
-                        label: t.label,
-                      })),
-                    ].map((dest) => (
-                      <a
-                        key={dest.href}
-                        href={dest.href}
-                        onClick={(e) => {
-                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
-                            return;
-                          }
-                          if (onNavigateUrl) {
-                            e.preventDefault();
-                            onNavigateUrl(dest.href);
-                          }
-                        }}
-                        className="px-2.5 py-1 rounded-lg bg-[#E8D8C3]/55 hover:bg-[#98E2C6]/45 text-[#1F1916] hover:text-[#D81B80] transition-colors no-underline"
-                      >
-                        {dest.label}
-                      </a>
-                    ))}
-                  </div>
-                </nav>
 
                 {/* Isolated Section Pagination Footer */}
                 <footer className="pt-5 border-t border-[#1F1916]/10 flex flex-wrap items-center justify-between gap-3">

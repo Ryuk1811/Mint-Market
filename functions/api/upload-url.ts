@@ -58,7 +58,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const parsed = UploadRequestSchema.safeParse(bodyState.body);
   if (!parsed.success) {
     return bodyState.respondJson(
-      { ok: false, error: 'Please check the file details and try again.' },
+      { ok: false, error: 'Please check the file details and try again.', issues: parsed.error.issues },
       400
     );
   }

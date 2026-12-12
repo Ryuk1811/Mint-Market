@@ -17,41 +17,26 @@ import { deleteAndVerifyPurgeR2 } from '../../../src/lib/r2Storage';
 
 const processedSignatures = new Set<string>();
 
-function constantTimeEqualStrings(a: string, b: string): boolean {
-  const enc = new TextEncoder();
-  const ab = enc.encode(a);
-  const bb = enc.encode(b);
-  if (ab.length !== bb.length) return false;
-  let diff = 0;
-  for (let i = 0; i < ab.length; i += 1) {
-    diff |= ab[i]! ^ bb[i]!;
-  }
-  return diff === 0;
-}
-
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
-  const webhookSecret = env.HELIUS_WEBHOOK_SECRET?.trim();
-  if (!webhookSecret) {
-    return new Response(
-      JSON.stringify({ ok: false, error: 'Webhook endpoint is not active.' }),
-      {
-        status: 503,
-        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-      }
-    );
-  }
-
-  const authHeader =
-    request.headers.get('authorization') || request.headers.get('x-helius-auth') || '';
-  const token = authHeader.replace(/^Bearer\s+/i, '').trim();
-  if (!token || !constantTimeEqualStrings(token, webhookSecret)) {
-    return new Response(
-      JSON.stringify({ ok: false, error: 'Unauthorized caller.' }),
-      {
-        status: 401,
-        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-      }
-    );
+  const webhookSecret = env.HELIUS_WEBHOOK_SECRET;
+  if (webhookSecret) {
+    const authHeader =
+      request.headers.get('authorization') ||
+      request.headers.get('x-helius-auth') ||
+      new URL(request.url).searchParams.get('auth');
+    const token =
+      typeof authHeader === 'string'
+        ? authHeader.replace(/^Bearer\s+/i, '').trim()
+        : '';
+    if (token !== webhookSecret) {
+      return new Response(
+        JSON.stringify({ ok: false, error: 'Unauthorized webhook caller.' }),
+        {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        }
+      );
+    }
   }
 
   let rawBody: unknown;

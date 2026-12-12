@@ -21,6 +21,7 @@ import {
   persistAtomicEvent,
 } from './lib/firestoreLedger';
 import {
+  DEFAULT_STUDIO_CONFIG,
   computeNextEditionSequence,
   hydrateUploadedMediaFromVault,
   loadPersistedAppState,
@@ -33,10 +34,12 @@ import {
   MINT_MARKET_PLATFORM_NAME,
   MINT_MARKET_PUBLIC_LOGO_URL,
 } from './components/BrandIdentity';
+import { AboutView } from './components/AboutView';
 import { AtomicCheckoutDialog } from './components/AtomicCheckoutDialog';
 import { CreatorProfileView } from './components/CreatorProfileView';
 import { DocsView } from './components/DocsView';
 import { HomeView } from './components/HomeView';
+import { InsightsView } from './components/InsightsView';
 import { ListingDetailView } from './components/ListingDetailView';
 import { MintMachineView } from './components/MintMachineView';
 import { MintMarketView } from './components/MintMarketView';
@@ -73,21 +76,6 @@ import type {
   NftType,
 } from './types/marketplace';
 import { isUserMarketListing } from './utils/marketplaceLogic';
-
-const DEFAULT_STUDIO_CONFIG: MintStudioConfig = {
-  name: '',
-  craftedBy: '',
-  nftType: 'Art',
-  sidenote: '',
-  protocol: 'solana',
-  beneficiaryAddress: '',
-  priceSol: MIN_LISTING_PRICE_SOL,
-  publishMode: 'mintmarket-listing',
-  symbol: 'MM1',
-  externalUrl: '',
-  customTraits: [],
-  uploadedMedia: null,
-};
 
 function upsertHeadMeta(
   selector: string,
@@ -154,9 +142,7 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, AppErrorBounda
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    if (import.meta.env.DEV) {
-      console.error('[MintMarket ErrorBoundary]', error.message, info.componentStack);
-    }
+    console.error('[MintMarket ErrorBoundary]', error.message, info.componentStack);
   }
 
   render() {
@@ -255,27 +241,14 @@ function MarketplaceShell() {
 
   const navigateUrl = useCallback((targetUrl: string) => {
     const parsedUrl = new URL(targetUrl, window.location.origin);
-    const cleanTarget = `${parsedUrl.pathname}${parsedUrl.search}${parsedUrl.hash}`;
-    const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    const cleanTarget = `${parsedUrl.pathname}${parsedUrl.search}`;
+    const current = `${window.location.pathname}${window.location.search}`;
     if (cleanTarget !== current) {
       window.history.pushState({}, '', cleanTarget);
     }
     setRoute(parseAppRoute(parsedUrl.pathname, parsedUrl.search));
     setQuickLookEdition(null);
-
-    if (parsedUrl.hash) {
-      const targetId = parsedUrl.hash.slice(1);
-      window.setTimeout(() => {
-        const el = document.getElementById(targetId);
-        if (el) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        } else {
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }
-      }, 60);
-    } else {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
   // Register read-only W3C WebMCP discovery & pricing tools for browser AI agents
@@ -569,6 +542,7 @@ function MarketplaceShell() {
     upsertHeadMeta('meta[name="robots"]', 'name', 'robots', seo.robotsContent);
     upsertHeadLink('canonical', seo.canonicalUrl);
     upsertMarkdownAlternateLink(seo.markdownUrl);
+    upsertHeadMeta('meta[property="og:locale"]', 'property', 'og:locale', 'en_US');
     upsertHeadMeta('meta[property="og:title"]', 'property', 'og:title', seo.title);
     upsertHeadMeta(
       'meta[property="og:description"]',
@@ -592,6 +566,7 @@ function MarketplaceShell() {
       'twitter:description',
       seo.description
     );
+    upsertHeadMeta('meta[name="twitter:image"]', 'name', 'twitter:image', seo.ogImage);
     upsertJsonLdScript(seo.jsonLd);
   }, [route, editions, matchedRouteEdition, routeListing, routeCreatorData]);
 
@@ -868,6 +843,18 @@ function MarketplaceShell() {
                     />
                   )}
 
+                  {route.kind === 'about' && (
+                    <AboutView editions={editions} onNavigateUrl={navigateUrl} />
+                  )}
+
+                  {(route.kind === 'insights' || route.kind === 'insight-detail') && (
+                    <InsightsView
+                      initialCategory={route.kind === 'insights' ? route.category ?? null : null}
+                      selectedSlug={route.kind === 'insight-detail' ? route.slug : null}
+                      onNavigateUrl={navigateUrl}
+                    />
+                  )}
+
                   {route.kind === 'docs' && (
                     <DocsView
                       requestedPageId={route.docSlug ?? 'about'}
@@ -948,12 +935,12 @@ function MarketplaceShell() {
 
                   {route.kind === 'not-found' && (
                     <div className="mm-page-shell pt-4 pb-16">
-                      <div className="mm-glass-card rounded-2xl p-8 sm:p-12 text-center space-y-5">
+                      <div className="mm-glass-card rounded-2xl p-8 sm:p-12 text-center space-y-4">
                         <h1 className="font-heading text-2xl sm:text-3xl font-bold text-[#1F1916]">
                           Page not found
                         </h1>
                         <p className="font-body text-sm text-[#4B4039] max-w-md mx-auto">
-                          We could not find a page at this address. Choose one of the main sections below to continue exploring Mint Market.
+                          The requested Mint Market route ({route.pathname}) does not exist.
                         </p>
                         <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
                           <a
@@ -974,62 +961,12 @@ function MarketplaceShell() {
                             }}
                             className="px-5 py-2.5 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs font-semibold no-underline"
                           >
-                            Browse Marketplace
-                          </a>
-                          <a
-                            href="/mint"
-                            onClick={(e) => {
-                              e.preventDefault();
-                              navigateUrl('/mint');
-                            }}
-                            className="px-4 py-2.5 rounded-xl bg-white/80 border border-[#D81B80]/20 text-[#1F1916] font-heading text-xs font-semibold no-underline hover:border-[#D81B80]/45"
-                          >
-                            Create Artwork
-                          </a>
-                          <a
-                            href="/portfolio"
-                            onClick={(e) => {
-                              e.preventDefault();
-                              navigateUrl('/portfolio');
-                            }}
-                            className="px-4 py-2.5 rounded-xl bg-white/80 border border-[#D81B80]/20 text-[#1F1916] font-heading text-xs font-semibold no-underline hover:border-[#D81B80]/45"
-                          >
-                            My Portfolio
-                          </a>
-                          <a
-                            href="/docs"
-                            onClick={(e) => {
-                              e.preventDefault();
-                              navigateUrl('/docs');
-                            }}
-                            className="px-4 py-2.5 rounded-xl bg-white/80 border border-[#D81B80]/20 text-[#1F1916] font-heading text-xs font-semibold no-underline hover:border-[#D81B80]/45"
-                          >
-                            Help &amp; Guides
-                          </a>
-                          <a
-                            href="/trust"
-                            onClick={(e) => {
-                              e.preventDefault();
-                              navigateUrl('/trust');
-                            }}
-                            className="px-4 py-2.5 rounded-xl bg-white/80 border border-[#D81B80]/20 text-[#1F1916] font-heading text-xs font-semibold no-underline hover:border-[#D81B80]/45"
-                          >
-                            Trust &amp; Safety
-                          </a>
-                          <a
-                            href="/facts"
-                            onClick={(e) => {
-                              e.preventDefault();
-                              navigateUrl('/facts');
-                            }}
-                            className="px-4 py-2.5 rounded-xl bg-white/80 border border-[#D81B80]/20 text-[#1F1916] font-heading text-xs font-semibold no-underline hover:border-[#D81B80]/45"
-                          >
-                            Key Facts
+                            Browse Mint Market
                           </a>
                         </div>
                       </div>
                     </div>
-                  )}
+              )}
             </main>
 
             <SiteFooter onOpenDoc={handleOpenDoc} onNavigateUrl={navigateUrl} />

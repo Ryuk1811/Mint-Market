@@ -47,24 +47,16 @@ export const onRequestGet: PagesFunction<Env> = async ({ env, request }) => {
 
     try {
       const summary = await listR2UsageSummary(env);
-      return Response.json(
-        {
-          ok: true,
-          objectCount: summary.objectCount,
-          totalStoredBytes: summary.totalStoredBytes,
-          truncated: summary.truncated,
+      return Response.json(summary, {
+        headers: {
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          ...guard.corsHeaders,
         },
-        {
-          headers: {
-            'Cache-Control': 'no-store',
-            'X-Content-Type-Options': 'nosniff',
-            ...guard.corsHeaders,
-          },
-        }
-      );
-    } catch {
+      });
+    } catch (err) {
       return Response.json(
-        { ok: false, error: 'Unable to read storage summary right now.' },
+        { ok: false, error: err instanceof Error ? err.message : 'Unable to read storage summary.' },
         { status: 502, headers: { 'Cache-Control': 'no-store', ...guard.corsHeaders } }
       );
     }

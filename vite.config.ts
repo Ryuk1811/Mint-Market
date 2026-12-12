@@ -17,6 +17,7 @@ import {
   buildCategoriesSitemapXml,
   buildDocsSitemapXml,
   buildFeedXml,
+  buildInsightsSitemapXml,
   buildLlmsFullTxt,
   buildLlmsTxt,
   buildPagesSitemapXml,
@@ -65,10 +66,12 @@ export default defineConfig(() => {
                 hasListings: false,
                 hasCreators: false,
                 hasImages: false,
+                hasInsights: true,
               }),
               'sitemap-pages.xml': buildPagesSitemapXml(origin),
               'sitemap-categories.xml': buildCategoriesSitemapXml(origin),
               'sitemap-docs.xml': buildDocsSitemapXml(origin),
+              'sitemap-insights.xml': buildInsightsSitemapXml(origin),
               'feed.xml': buildFeedXml(origin, [], []),
               'llms.txt': buildLlmsTxt(origin),
               'llms-full.txt': buildLlmsFullTxt(origin),
@@ -91,14 +94,33 @@ export default defineConfig(() => {
     resolve: {
       alias: {
         '@': path.resolve(projectRoot, '.'),
+        'cross-fetch': path.resolve(projectRoot, 'src/lib/crossFetchShim.ts'),
+        'cross-fetch/polyfill': path.resolve(projectRoot, 'src/lib/crossFetchShim.ts'),
+        'cross-fetch/dist/browser-ponyfill.js': path.resolve(projectRoot, 'src/lib/crossFetchShim.ts'),
+        'whatwg-fetch': path.resolve(projectRoot, 'src/lib/crossFetchShim.ts'),
+        'isomorphic-fetch': path.resolve(projectRoot, 'src/lib/crossFetchShim.ts'),
       },
     },
-    build: {
-      sourcemap: false,
-      minify: 'esbuild',
-    },
-    esbuild: {
-      drop: mode === 'production' ? ['debugger'] : [],
+    optimizeDeps: {
+      rolldownOptions: {
+        plugins: [
+          {
+            name: 'native-fetch-shim',
+            resolveId(source: string) {
+              if (
+                source === 'cross-fetch' ||
+                source.startsWith('cross-fetch/') ||
+                source === 'whatwg-fetch' ||
+                source === 'isomorphic-fetch' ||
+                source.endsWith('cross-fetch/dist/browser-ponyfill.js')
+              ) {
+                return path.resolve(projectRoot, 'src/lib/crossFetchShim.ts');
+              }
+              return null;
+            },
+          },
+        ],
+      },
     },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.

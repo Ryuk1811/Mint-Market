@@ -31,7 +31,7 @@ import {
 } from '../lib/firestoreLedger';
 import { ExplorerButtonGroup } from './ExplorerButtonGroup';
 import { getNftTypeMeta } from '../lib/nftTypes';
-import { getCreatorPath, getDocPath, getMarketListingPath } from '../lib/routes';
+import { getCreatorPath, getMarketListingPath } from '../lib/routes';
 import { normalizeCreatorSlug } from '../lib/slugs';
 import { loadPersistedAppState, savePersistedAppState } from '../lib/statePersistence';
 import type {
@@ -112,10 +112,6 @@ export function PortfolioView({
   const [savedProfile, setSavedProfile] = useState<CreatorProfile | null>(null);
   const [slugInput, setSlugInput] = useState('');
   const [displayNameInput, setDisplayNameInput] = useState('');
-  const [bioInput, setBioInput] = useState('');
-  const [websiteUrlInput, setWebsiteUrlInput] = useState('');
-  const [twitterHandleInput, setTwitterHandleInput] = useState('');
-  const [isPublicInput, setIsPublicInput] = useState(true);
   const [slugCheckState, setSlugCheckState] = useState<{
     checking: boolean;
     available?: boolean;
@@ -141,18 +137,10 @@ export function PortfolioView({
         setSavedProfile(prof);
         setSlugInput(prof.slug);
         setDisplayNameInput(prof.displayName);
-        setBioInput(prof.bio ?? '');
-        setWebsiteUrlInput(prof.websiteUrl ?? '');
-        setTwitterHandleInput(prof.twitterHandle ?? '');
-        setIsPublicInput(prof.isPublic ?? true);
       } else {
         setDisplayNameInput(
           currentUser.displayName || currentUser.email?.split('@')[0] || ''
         );
-        setBioInput('');
-        setWebsiteUrlInput('');
-        setTwitterHandleInput('');
-        setIsPublicInput(true);
       }
       setProfileLoading(false);
     });
@@ -250,11 +238,11 @@ export function PortfolioView({
       const saved = await saveCreatorProfileWithSlug({
         slug: slugInput,
         displayName: fallbackDisplay,
-        bio: bioInput.trim(),
+        bio: savedProfile?.bio ?? '',
         walletAddress: savedProfile?.walletAddress || publicKey?.toBase58() || '',
-        websiteUrl: websiteUrlInput.trim(),
-        twitterHandle: twitterHandleInput.trim().replace(/^@+/, ''),
-        isPublic: isPublicInput,
+        websiteUrl: savedProfile?.websiteUrl ?? '',
+        twitterHandle: savedProfile?.twitterHandle ?? '',
+        isPublic: savedProfile?.isPublic ?? true,
       });
       setSavedProfile(saved);
       setSlugInput(saved.slug);
@@ -460,16 +448,16 @@ export function PortfolioView({
         ) : profileLoading ? (
           <p className="font-heading text-xs text-[#4B4039]">Loading public portfolio settings...</p>
         ) : (
-          <form onSubmit={(e) => void handleSavePublicProfile(e)} className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="creator-slug-input"
-                  className="block font-heading text-xs font-semibold text-[#1F1916]"
-                >
-                  Portfolio URL Handle
-                </label>
-                <div className="flex items-center rounded-xl bg-[#FFF8EE]/85 border border-[#1F1916]/18 focus-within:border-[#D81B80] overflow-hidden">
+          <form onSubmit={(e) => void handleSavePublicProfile(e)} className="space-y-3">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="creator-slug-input"
+                className="block font-heading text-xs font-semibold text-[#1F1916]"
+              >
+                Portfolio URL Slug
+              </label>
+              <div className="flex items-center gap-2">
+                <div className="flex-1 flex items-center rounded-xl bg-[#FFF8EE]/85 border border-[#1F1916]/18 focus-within:border-[#D81B80] overflow-hidden">
                   <span className="pl-3 pr-1 font-heading text-[11px] text-[#6C5E54] select-none shrink-0">
                     mintmarket.org/creator/
                   </span>
@@ -486,142 +474,35 @@ export function PortfolioView({
                       setSlugCheckState({ checking: false });
                       setProfileMessage(null);
                       if (!displayNameInput || displayNameInput === slugInput) {
-                        setDisplayNameInput(
-                          normalized
-                            ? normalized.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
-                            : ''
-                        );
+                        setDisplayNameInput(normalized ? normalized.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : '');
                       }
                     }}
                     className="w-full py-2 pr-3 bg-transparent border-0 font-heading text-xs font-semibold text-[#1F1916] focus:outline-none"
                   />
                 </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="creator-display-name-input"
-                  className="block font-heading text-xs font-semibold text-[#1F1916]"
+                <button
+                  type="submit"
+                  disabled={savingProfile}
+                  data-testid="save-creator-profile-btn"
+                  className="px-5 py-2.5 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs font-semibold cursor-pointer hover:brightness-105 disabled:opacity-60 shadow-sm shrink-0 whitespace-nowrap"
                 >
-                  Artist Display Name
-                </label>
-                <input
-                  id="creator-display-name-input"
-                  type="text"
-                  maxLength={48}
-                  placeholder="Your Studio or Artist Name"
-                  value={displayNameInput}
-                  onChange={(e) => {
-                    setDisplayNameInput(e.target.value);
-                    setProfileMessage(null);
-                  }}
-                  className="w-full py-2 px-3 rounded-xl bg-[#FFF8EE]/85 border border-[#1F1916]/18 focus:border-[#D81B80] font-heading text-xs font-semibold text-[#1F1916] focus:outline-none"
-                />
+                  {savingProfile
+                    ? 'Saving...'
+                    : savedProfile
+                      ? 'Update Slug'
+                      : 'Claim Slug'}
+                </button>
               </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <label
-                htmlFor="creator-bio-input"
-                className="block font-heading text-xs font-semibold text-[#1F1916]"
-              >
-                Short Artist Bio (Optional)
-              </label>
-              <textarea
-                id="creator-bio-input"
-                rows={2}
-                maxLength={240}
-                placeholder="Share a brief note about your artistic practice and 1-of-1 themes."
-                value={bioInput}
-                onChange={(e) => {
-                  setBioInput(e.target.value);
-                  setProfileMessage(null);
-                }}
-                className="w-full py-2 px-3 rounded-xl bg-[#FFF8EE]/85 border border-[#1F1916]/18 focus:border-[#D81B80] font-body text-xs text-[#1F1916] focus:outline-none resize-none"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="creator-website-input"
-                  className="block font-heading text-xs font-semibold text-[#1F1916]"
+              {slugCheckState.message && (
+                <p
+                  className={`font-body text-[11px] ${
+                    slugCheckState.available ? 'text-[#16794F]' : 'text-[#D81B80]'
+                  }`}
                 >
-                  Website URL (Optional)
-                </label>
-                <input
-                  id="creator-website-input"
-                  type="url"
-                  maxLength={120}
-                  placeholder="https://your-studio.example"
-                  value={websiteUrlInput}
-                  onChange={(e) => {
-                    setWebsiteUrlInput(e.target.value);
-                    setProfileMessage(null);
-                  }}
-                  className="w-full py-2 px-3 rounded-xl bg-[#FFF8EE]/85 border border-[#1F1916]/18 focus:border-[#D81B80] font-body text-xs text-[#1F1916] focus:outline-none"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="creator-twitter-input"
-                  className="block font-heading text-xs font-semibold text-[#1F1916]"
-                >
-                  X / Twitter Handle (Optional)
-                </label>
-                <input
-                  id="creator-twitter-input"
-                  type="text"
-                  maxLength={32}
-                  placeholder="yourhandle"
-                  value={twitterHandleInput}
-                  onChange={(e) => {
-                    setTwitterHandleInput(e.target.value);
-                    setProfileMessage(null);
-                  }}
-                  className="w-full py-2 px-3 rounded-xl bg-[#FFF8EE]/85 border border-[#1F1916]/18 focus:border-[#D81B80] font-heading text-xs text-[#1F1916] focus:outline-none"
-                />
-              </div>
+                  {slugCheckState.message}
+                </p>
+              )}
             </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <label className="inline-flex items-center gap-2 font-body text-xs text-[#4B4039] cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={isPublicInput}
-                  onChange={(e) => {
-                    setIsPublicInput(e.target.checked);
-                    setProfileMessage(null);
-                  }}
-                  className="rounded accent-[#D81B80]"
-                />
-                <span>Show my public artist showcase page to visitors</span>
-              </label>
-
-              <button
-                type="submit"
-                disabled={savingProfile}
-                data-testid="save-creator-profile-btn"
-                className="px-5 py-2.5 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs font-semibold cursor-pointer hover:brightness-105 disabled:opacity-60 shadow-sm shrink-0 whitespace-nowrap"
-              >
-                {savingProfile
-                  ? 'Saving...'
-                  : savedProfile
-                    ? 'Save Showcase Settings'
-                    : 'Claim Public Link'}
-              </button>
-            </div>
-
-            {slugCheckState.message && (
-              <p
-                className={`font-body text-[11px] ${
-                  slugCheckState.available ? 'text-[#16794F]' : 'text-[#D81B80]'
-                }`}
-              >
-                {slugCheckState.message}
-              </p>
-            )}
 
             {profileMessage && (
               <div
@@ -913,7 +794,7 @@ export function PortfolioView({
                           {hasSyncIssue && (
                             <div className="flex items-center gap-1 font-body text-[11px] text-[#D81B80]">
                               <AlertTriangle size={11} />
-                              <span>Status check recommended</span>
+                              <span>Sync update needed</span>
                             </div>
                           )}
                         </div>
@@ -944,7 +825,7 @@ export function PortfolioView({
                             type="address"
                             target={item.beneficiaryAddress}
                             variant="compact"
-                            titlePrefix="View payout wallet on"
+                            titlePrefix="Verify payout wallet on"
                           />
                         </div>
                       </td>
@@ -1022,7 +903,7 @@ export function PortfolioView({
                                   type="tx"
                                   target={item.mintTxSignature}
                                   variant="compact"
-                                  titlePrefix="View transaction on"
+                                  titlePrefix="Audit transaction on"
                                 />
                               )}
                             </>
@@ -1072,12 +953,12 @@ export function PortfolioView({
                   </div>
                   {work.mintTxSignature && (
                     <div className="pt-1 flex items-center gap-1.5">
-                      <span className="font-heading text-[10px] text-[#6C5E54]">Transaction:</span>
+                      <span className="font-heading text-[10px] text-[#6C5E54]">Tx:</span>
                       <ExplorerButtonGroup
                         type="tx"
                         target={work.mintTxSignature}
                         variant="compact"
-                        titlePrefix="View transaction on"
+                        titlePrefix="Verify self-mint tx on"
                       />
                     </div>
                   )}
@@ -1109,7 +990,7 @@ export function PortfolioView({
                 type="address"
                 target={publicKey.toBase58()}
                 variant="compact"
-                titlePrefix="View connected wallet on"
+                titlePrefix="Verify connected wallet on"
               />
               <button
                 type="button"
@@ -1167,7 +1048,7 @@ export function PortfolioView({
                       type="address"
                       target={asset.id}
                       variant="compact"
-                      titlePrefix="View artwork on"
+                      titlePrefix="Inspect artwork on"
                     />
                   </div>
                 </div>
@@ -1176,39 +1057,6 @@ export function PortfolioView({
           </div>
         )}
       </section>
-
-      {/* Cross-Navigation Directory */}
-      <nav
-        aria-label="Explore Mint Market Pages"
-        className="mm-glass-card rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 font-heading text-xs"
-      >
-        <span className="font-bold text-[#1F1916]">Explore Mint Market</span>
-        <div className="flex flex-wrap items-center gap-3 font-semibold">
-          <a href="/" onClick={(e) => handleLinkClick(e, '/')} className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline">
-            Home Overview
-          </a>
-          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
-          <a href="/market" onClick={(e) => handleLinkClick(e, '/market')} className="text-[#D81B80] hover:underline no-underline">
-            Browse Marketplace
-          </a>
-          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
-          <a href="/mint" onClick={(e) => handleLinkClick(e, '/mint')} className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline">
-            Mint Machine Studio
-          </a>
-          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
-          <a href={getDocPath('creator-guide')} onClick={(e) => handleLinkClick(e, getDocPath('creator-guide'))} className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline">
-            Artist Guide
-          </a>
-          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
-          <a href="/trust" onClick={(e) => handleLinkClick(e, '/trust')} className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline">
-            Trust &amp; Safety
-          </a>
-          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
-          <a href="/facts" onClick={(e) => handleLinkClick(e, '/facts')} className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline">
-            Key Facts
-          </a>
-        </div>
-      </nav>
     </div>
   );
 }

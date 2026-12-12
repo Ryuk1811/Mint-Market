@@ -415,13 +415,11 @@ export function SolanaWalletProvider({ children }: SolanaWalletProviderProps) {
   }, []);
 
   const handleWalletError = useCallback((error: Error, adapter?: unknown) => {
-    if (import.meta.env.DEV) {
-      const adapterName =
-        adapter && typeof adapter === 'object' && 'name' in adapter
-          ? String((adapter as { name: unknown }).name)
-          : 'wallet';
-      console.warn(`[Solana Wallet] (${adapterName})`, error.message);
-    }
+    const adapterName =
+      adapter && typeof adapter === 'object' && 'name' in adapter
+        ? String((adapter as { name: unknown }).name)
+        : 'wallet';
+    console.warn(`[Solana Wallet] (${adapterName})`, error.message);
   }, []);
 
   const wallets = useMemo(

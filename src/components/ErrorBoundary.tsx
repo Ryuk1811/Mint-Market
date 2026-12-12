@@ -21,9 +21,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   public override componentDidCatch(error: Error, errorInfo: ErrorInfo): void {
-    if (import.meta.env.DEV) {
-      console.error('Mint Market error boundary caught exception:', error, errorInfo);
-    }
+    console.error('Mint Market error boundary caught exception:', error, errorInfo);
   }
 
   private handleReset = () => {

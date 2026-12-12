@@ -21,6 +21,7 @@ import {
   buildDocsSitemapXml,
   buildFeedXml,
   buildImageSitemapXml,
+  buildInsightsSitemapXml,
   buildListingsSitemapXml,
   buildLlmsFullTxt,
   buildLlmsTxt,
@@ -97,6 +98,30 @@ export const onRequest: PagesFunction<PagesEnv> = async ({
   }
 
   const pathname = url.pathname;
+  const lowerPath = pathname.toLowerCase();
+  if (
+    !pathname.startsWith('/api/') &&
+    !pathname.startsWith('/ipfs/') &&
+    !pathname.startsWith('/assets/') &&
+    !STATIC_EXT_REGEX.test(pathname)
+  ) {
+    if (pathname.length > 1 && pathname.endsWith('/')) {
+      const target = new URL(url.toString());
+      target.pathname = pathname.replace(/\/+$/, '') || '/';
+      return Response.redirect(target.toString(), 301);
+    }
+    if (lowerPath === '/trust') {
+      const target = new URL(url.toString());
+      target.pathname = '/docs/trust-and-contracts';
+      return Response.redirect(target.toString(), 301);
+    }
+    if (lowerPath === '/facts') {
+      const target = new URL(url.toString());
+      target.pathname = '/docs/facts';
+      return Response.redirect(target.toString(), 301);
+    }
+  }
+
   const origin = normalizeOrigin(env.SITE_ORIGIN || url.origin);
   const projectId = env.FIREBASE_PROJECT_ID || 'mintmarket1';
   const indexNowKey = resolveIndexNowKey(env.INDEXNOW_KEY);
@@ -194,7 +219,12 @@ export const onRequest: PagesFunction<PagesEnv> = async ({
       return raw.length > 0 && !raw.startsWith('data:') && !raw.startsWith('blob:');
     });
     return textResponse(
-      buildSitemapIndexXml(origin, { hasListings, hasCreators, hasImages }),
+      buildSitemapIndexXml(origin, {
+        hasListings,
+        hasCreators,
+        hasImages,
+        hasInsights: true,
+      }),
       'application/xml; charset=utf-8'
     );
   }
@@ -216,6 +246,13 @@ export const onRequest: PagesFunction<PagesEnv> = async ({
   if (pathname === '/sitemap-docs.xml') {
     return textResponse(
       buildDocsSitemapXml(origin),
+      'application/xml; charset=utf-8'
+    );
+  }
+
+  if (pathname === '/sitemap-insights.xml') {
+    return textResponse(
+      buildInsightsSitemapXml(origin),
       'application/xml; charset=utf-8'
     );
   }
@@ -398,6 +435,11 @@ export const onRequest: PagesFunction<PagesEnv> = async ({
         el.setAttribute('content', seo.ogImage);
       },
     })
+    .on('meta[property="og:image:alt"]', {
+      element(el) {
+        el.setAttribute('content', seo.ogImageAlt);
+      },
+    })
     .on('meta[name="twitter:title"]', {
       element(el) {
         el.setAttribute('content', seo.title);
@@ -408,6 +450,11 @@ export const onRequest: PagesFunction<PagesEnv> = async ({
         el.setAttribute('content', seo.description);
       },
     })
+    .on('meta[name="twitter:image"]', {
+      element(el) {
+        el.setAttribute('content', seo.ogImage);
+      },
+    })
     .on('link[rel="alternate"][type="text/markdown"]', {
       element(el) {
         el.setAttribute('href', seo.markdownUrl);
@@ -416,10 +463,9 @@ export const onRequest: PagesFunction<PagesEnv> = async ({
     .on('head', {
       element(el) {
         el.append(
-          `<meta property="og:image:alt" content="${escapeHtml(seo.ogImageAlt)}" />` +
-            `<script id="mm-jsonld" type="application/ld+json">${escapeJsonForHtmlScript(
-              seo.jsonLd
-            )}</script>`,
+          `<script id="mm-jsonld" type="application/ld+json">${escapeJsonForHtmlScript(
+            seo.jsonLd
+          )}</script>`,
           { html: true }
         );
       },
@@ -444,18 +490,7 @@ export const onRequest: PagesFunction<PagesEnv> = async ({
   const headers = new Headers(rewritten.headers);
   headers.set('Content-Type', 'text/html; charset=utf-8');
   headers.set('X-Content-Type-Options', 'nosniff');
-  headers.set('X-Frame-Options', 'SAMEORIGIN');
   headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
-  headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
-  headers.set(
-    'Permissions-Policy',
-    'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()'
-  );
-  headers.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
-  headers.set(
-    'Content-Security-Policy',
-    "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://www.clarity.ms https://scripts.clarity.ms https://www.google.com https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data: blob:; connect-src 'self' https: wss:; frame-src 'self' https://mintmarket1.firebaseapp.com https://accounts.google.com https://www.google.com https://recaptcha.google.com; upgrade-insecure-requests"
-  );
   headers.set('Vary', 'Accept');
   headers.set('Content-Signal', CONTENT_SIGNAL_HEADER);
   headers.set('X-Robots-Tag', seo.robotsContent);

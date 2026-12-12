@@ -201,9 +201,19 @@ export function buildStandardMetadataPayload(params: {
     ? params.origin.replace(/\/$/, '')
     : 'https://mintmarket.org';
 
-  const fullImageUrl = params.imageUrl.startsWith('https://')
-    ? params.imageUrl
-    : `${safeOrigin}${params.imageUrl.startsWith('/') ? '' : '/'}${params.imageUrl}`;
+  let fullImageUrl: string;
+  if (params.imageUrl.startsWith('https://')) {
+    fullImageUrl = params.imageUrl;
+  } else if (params.imageUrl.startsWith('http://')) {
+    try {
+      const parsedImg = new URL(params.imageUrl);
+      fullImageUrl = `${safeOrigin}${parsedImg.pathname}${parsedImg.search}`;
+    } catch {
+      fullImageUrl = `${safeOrigin}${params.imageUrl.startsWith('/') ? '' : '/'}${params.imageUrl}`;
+    }
+  } else {
+    fullImageUrl = `${safeOrigin}${params.imageUrl.startsWith('/') ? '' : '/'}${params.imageUrl}`;
+  }
 
   const baseAttributes = [
     { trait_type: 'Type', value: params.nftType },

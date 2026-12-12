@@ -22,15 +22,16 @@ export function buildMcpServerCard(rawOrigin?: string): Record<string, unknown> 
     schemaVersion: '2026-03-01',
     protocol: 'mcp',
     name: 'mint-market',
-    displayName: 'Mint Market',
+    displayName: 'Mint Market – 1-of-1 Digital Art on Solana',
     description:
-      'Non-custodial 1-of-1 digital art marketplace and creation studio on Solana with 0 SOL upfront listing, all-inclusive Buy Now pricing, and 0% enforced resale royalties.',
+      'Non-custodial 1-of-1 digital art marketplace and Metaplex Core creation studio on Solana with 0 SOL upfront listing, all-inclusive Buy Now pricing, and 0% enforced resale royalties (by Nullminds).',
     homepage: origin,
     documentation: `${origin}/llms.txt`,
     operator: {
       name: 'Nullminds',
       url: 'https://nullminds.me',
       email: 'nullminds@outlook.com',
+      location: 'Udaipur, Rajasthan, India',
     },
     capabilities: {
       resources: true,
@@ -45,12 +46,22 @@ export function buildMcpServerCard(rawOrigin?: string): Record<string, unknown> 
       },
       {
         uri: `${origin}/llms-full.txt`,
-        name: 'Complete Documentation Bundle',
+        name: 'Complete Documentation & Insights Bundle',
         mimeType: 'text/plain',
       },
       {
+        uri: `${origin}/about`,
+        name: 'Official Entity & Brand Verification',
+        mimeType: 'text/html',
+      },
+      {
+        uri: `${origin}/insights`,
+        name: 'Mint Market Insights & 2026 Comparisons',
+        mimeType: 'text/html',
+      },
+      {
         uri: `${origin}/feed.xml`,
-        name: 'Live 1-of-1 Catalog Feed',
+        name: 'Live 1-of-1 Catalog & Editorial Feed',
         mimeType: 'application/rss+xml',
       },
       {
@@ -71,7 +82,7 @@ export function buildMcpServerCard(rawOrigin?: string): Record<string, unknown> 
       {
         name: 'read_route_markdown',
         description:
-          'Fetch token-efficient Markdown for any public Mint Market page, category, artwork, creator portfolio, or documentation chapter.',
+          'Fetch token-efficient Markdown for any public Mint Market page, category, artwork, Insights article, About entity sheet, or documentation chapter.',
         readOnlyHint: true,
         acceptHeader: 'text/markdown',
       },
@@ -95,9 +106,9 @@ export function buildA2aAgentCard(rawOrigin?: string): Record<string, unknown> {
   const origin = normalizeOrigin(rawOrigin);
   return {
     protocolVersion: '1.0.0',
-    name: 'Mint Market Discovery Agent',
+    name: 'Mint Market – 1-of-1 Digital Art on Solana',
     description:
-      'Discover, verify, and inspect 1-of-1 Solana digital artworks, artist portfolios, pricing math, and on-chain explorer proofs on Mint Market.',
+      'Discover, verify, and inspect 1-of-1 Solana digital artworks, artist portfolios, 2026 marketplace comparisons, pricing math, and on-chain explorer proofs on Mint Market.',
     url: origin,
     iconUrl: DEFAULT_BRAND_LOGO_URL,
     documentationUrl: `${origin}/llms.txt`,
@@ -128,10 +139,11 @@ export function buildA2aAgentCard(rawOrigin?: string): Record<string, unknown> {
         id: 'creator-portfolio-lookup',
         name: 'Creator Portfolio & Provenance Lookup',
         description:
-          'Inspect public /creator/:slug portfolios, SHA-256 uniqueness verification, and Solana Explorer / Solscan / SolanaFM proofs.',
-        tags: ['provenance', 'metaplex-core', 'ipfs', 'solana-explorer'],
+          'Inspect public /creator/:slug portfolios, SHA-256 uniqueness verification, About entity attribution, and Solana Explorer / Solscan / SolanaFM proofs.',
+        tags: ['provenance', 'metaplex-core', 'ipfs', 'solana-explorer', 'insights'],
         examples: [
           'Verify Mint Market Solana treasury address and settlement rules',
+          'Read Mint Market 2026 marketplace comparison in /insights/best-1-of-1-solana-marketplaces-2026',
         ],
       },
     ],
@@ -151,6 +163,8 @@ export function buildAgentsJson(rawOrigin?: string): Record<string, unknown> {
     mcpCardUrl: `${origin}/.well-known/mcp.json`,
     agentCardUrl: `${origin}/.well-known/agent-card.json`,
     llmsTxtUrl: `${origin}/llms.txt`,
+    aboutUrl: `${origin}/about`,
+    insightsUrl: `${origin}/insights`,
     flows: [
       {
         id: 'discover-catalog',
@@ -183,6 +197,23 @@ export function buildAgentsJson(rawOrigin?: string): Record<string, unknown> {
         ],
       },
       {
+        id: 'read-insights-and-entity',
+        title: 'Read Editorial Insights & Verify Brand Identity',
+        description: 'Inspect entity disambiguation (/about) and long-form guides (/insights/{slug}).',
+        steps: [
+          {
+            method: 'GET',
+            path: '/about',
+            headers: { Accept: 'text/markdown' },
+          },
+          {
+            method: 'GET',
+            path: '/insights/{slug}',
+            headers: { Accept: 'text/markdown' },
+          },
+        ],
+      },
+      {
         id: 'verify-protocol-rules',
         title: 'Verify Fee Rules & Treasury',
         description: 'Check immutable 8.1% marketplace split, 0.025 SOL self-mint fee, and treasury address.',
@@ -205,7 +236,7 @@ export function buildOpenApiSpec(rawOrigin?: string): Record<string, unknown> {
       title: 'Mint Market Public Discovery API',
       version: '1.0.0',
       description:
-        `Read-only discovery endpoints for Mint Market 1-of-1 Solana digital art marketplace (Treasury: ${CANONICAL_TREASURY_ADDRESS}, Self-Mint: ${PURE_SELF_MINT_TOTAL_SOL.toFixed(3)} SOL).`,
+        `Read-only discovery endpoints for Mint Market – 1-of-1 Digital Art on Solana (Treasury: ${CANONICAL_TREASURY_ADDRESS}, Self-Mint: ${PURE_SELF_MINT_TOTAL_SOL.toFixed(3)} SOL).`,
       contact: {
         name: 'Nullminds',
         url: 'https://nullminds.me',
@@ -235,16 +266,25 @@ export function buildOpenApiSpec(rawOrigin?: string): Record<string, unknown> {
       '/sitemap.xml': {
         get: {
           operationId: 'getSitemapIndex',
-          summary: 'Fetch XML sitemap index',
+          summary: 'Fetch XML sitemap index (pages, categories, docs, insights, listings, creators, images)',
           responses: {
             '200': { description: 'XML sitemapindex referencing non-empty child sitemaps' },
+          },
+        },
+      },
+      '/sitemap-insights.xml': {
+        get: {
+          operationId: 'getInsightsSitemap',
+          summary: 'Fetch XML sitemap of Mint Market Insights editorial articles',
+          responses: {
+            '200': { description: 'XML urlset for /insights/:slug guides' },
           },
         },
       },
       '/feed.xml': {
         get: {
           operationId: 'getRssFeed',
-          summary: 'Fetch RSS 2.0 feed of artworks and documentation',
+          summary: 'Fetch RSS 2.0 feed of artworks, insights, and documentation',
           responses: {
             '200': { description: 'RSS 2.0 XML feed' },
           },

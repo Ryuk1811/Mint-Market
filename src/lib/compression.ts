@@ -32,7 +32,7 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
     .join('');
 }
 
-export const MAX_DECOMPRESSED_BYTES = 4 * 1024 * 1024; // 4 MB safety ceiling against decompression bombs
+export const MAX_DECOMPRESSED_BYTES = 6 * 1024 * 1024; // 6 MB safety ceiling supporting 5 MB artwork uploads without decompression bombs
 
 async function readStreamToBytes(
   stream: ReadableStream<Uint8Array>,

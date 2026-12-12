@@ -1,6 +1,12 @@
 import type { LazyMintMetadata, LazyMintVoucher } from '../lib/lazyMintVoucher';
 
-export type NavTabId = 'home' | 'docs' | 'mint-market' | 'mint-machine' | 'portfolio';
+export type NavTabId =
+  | 'home'
+  | 'docs'
+  | 'insights'
+  | 'mint-market'
+  | 'mint-machine'
+  | 'portfolio';
 
 export type NftType =
   | 'Art'
@@ -214,4 +220,38 @@ export interface WalletCoreAsset {
   collectionAddress?: string;
   royaltyBps?: number;
   interfaceType: string;
+}
+
+export type InsightCategory =
+  | 'Comparisons'
+  | 'Collector Guides'
+  | 'Artist Guides'
+  | 'Architecture & Security'
+  | 'Medium Spotlights';
+
+export interface InsightFaqItem {
+  question: string;
+  answer: string;
+}
+
+export interface InsightArticle {
+  slug: string;
+  number: string;
+  category: InsightCategory;
+  title: string;
+  seoTitle: string;
+  subtitle: string;
+  description: string;
+  directAnswer: string;
+  publishedIso: string;
+  updatedIso: string;
+  updatedLabel: string;
+  readTimeLabel: string;
+  featured?: boolean;
+  keywords: readonly string[];
+  relatedMediums: readonly NftType[];
+  relatedDocs: readonly string[];
+  relatedInsights: readonly string[];
+  faqs: readonly InsightFaqItem[];
+  markdownSource: string;
 }

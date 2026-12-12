@@ -13,6 +13,7 @@ interface NativeArtworkFrameProps {
   stageClassName?: string;
   frameClassName?: string;
   fallbackTitle?: string;
+  fetchPriority?: 'high' | 'low' | 'auto';
 }
 
 /**
@@ -34,6 +35,7 @@ export function NativeArtworkFrame({
   stageClassName = '',
   frameClassName = '',
   fallbackTitle,
+  fetchPriority,
 }: NativeArtworkFrameProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
@@ -223,6 +225,7 @@ export function NativeArtworkFrame({
             referrerPolicy="no-referrer"
             loading="eager"
             decoding="async"
+            fetchPriority={fetchPriority}
             onLoad={(e) => {
               const nw = e.currentTarget.naturalWidth;
               const nh = e.currentTarget.naturalHeight;

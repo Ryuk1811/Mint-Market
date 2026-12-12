@@ -306,13 +306,14 @@ export async function fetchEdgeListings(
   const projectId =
     typeof projectIdOrEnv === 'string' ? projectIdOrEnv : env?.FIREBASE_PROJECT_ID;
 
-  // Tier 1: D1 lazy_listings (when bound to functions/schema.sql)
+  // Tier 1: D1 lazy_listings (when bound)
   if (env?.MINT_MARKET_DB) {
     try {
       const rows = await env.MINT_MARKET_DB.prepare(
-        `SELECT listing_id, creator_pubkey, name, metadata_uri, metadata_json,
-                price_lamports, royalty_bps, status, mint_tx_signature,
-                minted_asset_address, created_at
+        `SELECT listing_id, creator_pubkey, creator_uid, collection_address, title, nft_type,
+                sidenote, price_sol, metadata_json, status, mint_tx_signature,
+                minted_asset_address, permanent_image_uri, permanent_metadata_uri,
+                created_at, minted_at
          FROM lazy_listings
          WHERE status != 'cancelled'
          ORDER BY created_at DESC
@@ -321,61 +322,23 @@ export async function fetchEdgeListings(
       const mapped = (rows.results ?? [])
         .map((row): MarketplaceEdition | null => {
           const id = asString(row.listing_id);
-          const title = asString(row.name).trim();
-          const priceLamports = Number(row.price_lamports ?? 0);
-          const priceSol = priceLamports > 0 ? priceLamports / 1e9 : 0;
+          const title = asString(row.title).trim();
+          const priceSol = Number(row.price_sol ?? 0);
           if (!id || !title || priceSol <= 0) return null;
-
-          let parsedMeta: Record<string, unknown> = {};
-          const rawJson = asString(row.metadata_json);
-          if (rawJson) {
-            try {
-              const p = JSON.parse(rawJson);
-              if (p && typeof p === 'object') parsedMeta = p as Record<string, unknown>;
-            } catch {
-              parsedMeta = {};
-            }
-          }
-
-          const metaProps =
-            parsedMeta.properties && typeof parsedMeta.properties === 'object'
-              ? (parsedMeta.properties as Record<string, unknown>)
-              : {};
-          const attrMedium = Array.isArray(parsedMeta.attributes)
-            ? parsedMeta.attributes.find((attr) => {
-                if (!attr || typeof attr !== 'object') return false;
-                const t = String((attr as Record<string, unknown>).trait_type ?? '').toLowerCase();
-                return t === 'medium' || t === 'category';
-              })
-            : undefined;
-          const attrMediumValue =
-            attrMedium && typeof attrMedium === 'object'
-              ? (attrMedium as Record<string, unknown>).value
-              : undefined;
-
-          const createdUnix = Number(row.created_at ?? 0);
-          const publishedAtIso =
-            Number.isFinite(createdUnix) && createdUnix > 0
-              ? new Date(createdUnix * 1000).toISOString()
-              : asString(metaProps.publishedAtIso, new Date().toISOString());
-
-          const imageUrl = asString(parsedMeta.image);
-          const metadataUri = asOptString(row.metadata_uri);
-
+          const publishedAtIso = asString(row.created_at, new Date().toISOString());
           return {
             id,
             slug: getListingSlug({ id, title }),
-            code: asString(metaProps.code, `MM-${id.slice(0, 6).toUpperCase()}`),
+            code: `MM-${id.slice(0, 6).toUpperCase()}`,
             title,
-            craftedBy: asString(metaProps.craftedBy, 'Independent Artist'),
-            creatorUid: asOptString(metaProps.creatorUid),
-            creatorSlug: asOptString(metaProps.creatorSlug),
-            nftType: asNftType(metaProps.nftType ?? attrMediumValue),
-            sidenote: asString(parsedMeta.description),
+            craftedBy: asString(row.crafted_by, 'Independent Artist'),
+            creatorUid: asOptString(row.creator_uid),
+            nftType: asNftType(row.nft_type),
+            sidenote: asString(row.sidenote),
             priceSol,
-            imageUrl,
-            permanentImageUri: imageUrl || undefined,
-            permanentMetadataUri: metadataUri,
+            imageUrl: asOptString(row.permanent_image_uri) || '',
+            permanentImageUri: asOptString(row.permanent_image_uri),
+            permanentMetadataUri: asOptString(row.permanent_metadata_uri),
             aspect: '1:1',
             curatorScore: 80,
             publishedAtIso,
@@ -384,7 +347,7 @@ export async function fetchEdgeListings(
             beneficiaryAddress: asString(row.creator_pubkey),
             listingMode: 'lazy-voucher',
             status: row.status === 'minted' ? 'minted' : 'listed',
-            royaltyBps: Number(row.royalty_bps ?? 0),
+            royaltyBps: 0,
             supplyCap: 1,
             mintedAssetAddress: asOptString(row.minted_asset_address),
             mintTxSignature: asOptString(row.mint_tx_signature),

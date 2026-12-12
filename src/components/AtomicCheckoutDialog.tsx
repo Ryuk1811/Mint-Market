@@ -400,12 +400,12 @@ export function AtomicCheckoutDialog({
                     type="tx"
                     target={confirmedTx.txSignature}
                     variant="compact"
-                    titlePrefix="View transaction on"
+                    titlePrefix="Audit transaction on"
                   />
                 </div>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 py-1">
-                <span className="text-[#4B4039] font-medium">Collectible ID:</span>
+                <span className="text-[#4B4039] font-medium">Minted Core Asset:</span>
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-[11px] text-[#1F1916] tabular-nums">
                     {truncateAddress(confirmedTx.assetAddress, 4, 4)}
@@ -414,7 +414,7 @@ export function AtomicCheckoutDialog({
                     type="address"
                     target={confirmedTx.assetAddress}
                     variant="compact"
-                    titlePrefix="View collectible on"
+                    titlePrefix="Inspect asset on"
                   />
                 </div>
               </div>

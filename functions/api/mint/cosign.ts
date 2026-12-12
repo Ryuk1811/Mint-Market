@@ -65,7 +65,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   });
   if (!guard.ok) return guard.response;
 
-  const cosignerSecret = env.MARKETPLACE_COSIGNER_SECRET?.trim();
+  const cosignerSecret =
+    env.MARKETPLACE_COSIGNER_SECRET?.trim() || env.E2EE_MASTER_SECRET?.trim();
   if (!cosignerSecret) {
     return Response.json(
       { ok: false, error: 'Minting service is temporarily unavailable. Please try again later.' },
@@ -84,7 +85,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const parsed = CosignMintSchema.safeParse(bodyState.body);
   if (!parsed.success) {
     return bodyState.respondJson(
-      { ok: false, error: 'Unable to confirm this transaction request.' },
+      { ok: false, error: 'Invalid cosign request.', issues: parsed.error.issues },
       400
     );
   }

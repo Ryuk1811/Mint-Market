@@ -33,6 +33,7 @@ interface TopNavBarProps {
 const NAV_ITEMS: Array<{ id: NavTabId; label: string }> = [
   { id: 'home', label: 'Home' },
   { id: 'docs', label: 'Docs' },
+  { id: 'insights', label: 'Insights' },
   { id: 'mint-market', label: 'Mint Market' },
   { id: 'mint-machine', label: 'Mint Machine' },
   { id: 'portfolio', label: 'Portfolio' },
@@ -180,7 +181,7 @@ export function TopNavBar({
 
         {/* Zone 2 (Center): Single-line Navigation Tabs (never shifts layout) */}
         <nav
-          className="hidden lg:flex items-center justify-center lg:justify-self-center gap-1.5 xl:gap-3"
+          className="hidden lg:flex items-center justify-center lg:justify-self-center gap-1 xl:gap-2"
           aria-label="Primary Views"
           role="tablist"
         >
@@ -193,7 +194,7 @@ export function TopNavBar({
                 role="tab"
                 aria-selected={isActive}
                 onClick={(e) => handleNavAnchorClick(e, item.id)}
-                className={`relative px-3 py-2 rounded-xl font-heading text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer border no-underline ${
+                className={`relative px-2.5 xl:px-3 py-2 rounded-xl font-heading text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer border no-underline ${
                   isActive
                     ? 'text-[#1F1916] border-[#FFF8EE]/75 shadow-sm'
                     : 'text-[#4B4039] hover:text-[#1F1916] border-transparent hover:bg-[#98E2C6]/25'

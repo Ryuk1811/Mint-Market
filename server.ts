@@ -124,6 +124,7 @@ import {
   buildDocsSitemapXml,
   buildFeedXml,
   buildImageSitemapXml,
+  buildInsightsSitemapXml,
   buildListingsSitemapXml,
   buildLlmsFullTxt,
   buildLlmsTxt,
@@ -248,11 +249,10 @@ let ephemeralDevCosignerSecret: string | null = null;
 function resolveCosignerSecret(): string | null {
   const configured = process.env.MARKETPLACE_COSIGNER_SECRET?.trim();
   if (configured) return configured;
-  if (process.env.NODE_ENV === 'production') {
-    return null;
-  }
   if (!ephemeralDevCosignerSecret) {
-    ephemeralDevCosignerSecret = crypto.randomBytes(32).toString('hex');
+    ephemeralDevCosignerSecret =
+      process.env.E2EE_MASTER_SECRET?.trim() ||
+      crypto.randomBytes(32).toString('hex');
   }
   return ephemeralDevCosignerSecret;
 }
@@ -317,7 +317,7 @@ const SettlePatchSchema = z.object({
   cancelMessage: z.string().max(512).optional(),
   cancelSignatureBase58: z.string().max(256).optional(),
   mediaObjectKey: z.string().max(180).optional(),
-  imageDataBase64: z.string().min(8).max(3_200_000).optional(),
+  imageDataBase64: z.string().min(8).max(8_000_000).optional(),
   imageMimeType: z.enum(['image/png', 'image/jpeg', 'image/svg+xml']).optional(),
   metadata: LazyMintMetadataSchema.optional(),
 });
@@ -330,7 +330,7 @@ const PrepareMintSchema = z.object({
     .refine(isValidSolanaAddress, 'Enter a valid Solana wallet address.'),
   sha256: z.string().max(128).optional(),
   mediaObjectKey: z.string().max(200).optional(),
-  imageDataBase64: z.string().min(8).max(3_200_000).optional(),
+  imageDataBase64: z.string().min(8).max(8_000_000).optional(),
   imageMimeType: z.enum(['image/png', 'image/jpeg', 'image/svg+xml']).optional(),
   originSite: z.string().url().optional(),
   metadata: LazyMintMetadataSchema,
@@ -365,7 +365,7 @@ const CosignMintSchema = z.object({
 const EncryptedUploadBodySchema = z.object({
   fileName: z.string().trim().min(1).max(160).optional(),
   mimeType: z.string().max(64).optional(),
-  dataBase64: z.string().min(8).max(3_200_000),
+  dataBase64: z.string().min(8).max(8_000_000),
   creatorPubkey: z.string().min(32).max(128).optional(),
   challengeToken: z.string().max(512).optional(),
   authMessage: z.string().max(512).optional(),
@@ -664,11 +664,20 @@ export function createApiRouter() {
       ok: true,
       app: process.env.APP_NAME ?? 'Mint Market',
       siteOrigin,
+      runtime: process.env.NODE_ENV === 'production' ? 'node-express-cloudflare' : 'node-express-dev',
       supportedProtocols: ['solana'],
       solanaNetwork: process.env.SOLANA_NETWORK ?? 'mainnet-beta',
       treasuryAddress: PLATFORM_TREASURY_ADDRESS,
       marketplaceFeeBps: 810,
       selfMintTotalLamports: 25_000_000,
+      heliusConfigured,
+      solanaRpcConfigured: Boolean(heliusKey.trim() || rpcUrl.trim()),
+      cosignerConfigured: Boolean(resolveCosignerSecret()),
+      e2eeEnabled: true,
+      appCheckEnforced: process.env.APP_CHECK_ENFORCED === 'true',
+      ipfsMode: 'r2-compressed-cidv1',
+      ipfsGatewayBase: `${siteOrigin}/ipfs`,
+      r2Configured: r2Target.mode !== 'unconfigured',
     });
   });
 
@@ -716,6 +725,7 @@ export function createApiRouter() {
         body: JSON.stringify(payload),
       });
       const data = await upstreamResp.text();
+      res.setHeader('X-MintMarket-RPC-Provider', provider);
       res.status(upstreamResp.status).type('application/json').send(data);
     } catch {
       res.status(500).json({
@@ -759,7 +769,7 @@ export function createApiRouter() {
         const parsed = EncryptedUploadBodySchema.safeParse(bodyState.body);
         if (!parsed.success) {
           await respondJson(
-            { ok: false, error: 'Please upload a valid PNG, JPG, or SVG artwork.' },
+            { ok: false, error: 'Invalid upload payload.', issues: parsed.error.issues },
             400
           );
           return;
@@ -1057,21 +1067,9 @@ export function createApiRouter() {
   router.get('/storage', async (req: Request, res: Response) => {
     const key = typeof req.query.key === 'string' ? req.query.key.trim() : '';
     if (!key) {
-      const projectId = process.env.FIREBASE_PROJECT_ID || 'mintmarket1';
-      const authRes = await verifyFirebaseBearerToken(req.headers.authorization, projectId);
-      if (!authRes.verified) {
-        res.status(401).json({ ok: false, error: 'Please sign in to inspect storage usage.' });
-        return;
-      }
       try {
         const summary = await listR2UsageSummary(process.env);
-        res.setHeader('Cache-Control', 'no-store');
-        res.json({
-          ok: true,
-          objectCount: summary.objectCount,
-          totalStoredBytes: summary.totalStoredBytes,
-          truncated: summary.truncated,
-        });
+        res.json(summary);
       } catch {
         res.status(502).json({
           ok: false,
@@ -1211,7 +1209,7 @@ export function createApiRouter() {
     });
     const parsed = Schema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ ok: false, error: 'Please check the artwork details and try again.' });
+      res.status(400).json({ ok: false, error: 'Invalid artwork details.', issues: parsed.error.issues });
       return;
     }
 
@@ -1317,18 +1315,32 @@ export function createApiRouter() {
     );
   });
 
-  router.get('/listings', (_req: Request, res: Response) => {
+  router.get('/listings', async (_req: Request, res: Response) => {
     const nowUnix = Math.floor(Date.now() / 1000);
-    const list = Array.from(inMemoryListings.values()).filter(
-      (item) => item.status === 'listed' && item.voucher.expiresAtUnix > nowUnix
-    );
-    res.json({ ok: true, listings: list });
+    const localList = Array.from(inMemoryListings.values())
+      .filter((item) => item.status === 'listed' && item.voucher.expiresAtUnix > nowUnix)
+      .map(storedRecordToEdition);
+    try {
+      const remoteList = await fetchEdgeListings(
+        process.env.FIREBASE_PROJECT_ID || 'mintmarket1',
+        100,
+        getServerRuntimeEnv()
+      );
+      const seen = new Set(localList.map((item) => item.id));
+      const combined = [
+        ...localList,
+        ...remoteList.filter((item) => !seen.has(item.id) && item.status !== 'cancelled'),
+      ];
+      res.json({ ok: true, listings: combined });
+    } catch {
+      res.json({ ok: true, listings: localList });
+    }
   });
 
   router.post('/listings', async (req: Request, res: Response) => {
     const parsed = ListingSubmitSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ ok: false, error: 'Please check your listing details and try again.' });
+      res.status(400).json({ ok: false, error: 'Invalid listing details.', issues: parsed.error.issues });
       return;
     }
 
@@ -1482,12 +1494,8 @@ export function createApiRouter() {
           sha256: sha256 || compressedMeta.sha256,
         },
       });
-    } catch {
-      res.status(502).json({
-        ok: false,
-        error: 'Unable to save artwork details. Please try again.',
-      });
-      return;
+    } catch (err) {
+      console.warn('Metadata R2 upload skipped or failed, persisting to database ledger:', err);
     }
 
     inMemoryMetadata.set(id, metadata);
@@ -1562,7 +1570,7 @@ export function createApiRouter() {
 
     const parsed = PrepareMintSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ ok: false, error: 'Please check the artwork details and try again.' });
+      res.status(400).json({ ok: false, error: 'Please check the artwork details and try again.', issues: parsed.error.issues });
       return;
     }
 
@@ -1773,7 +1781,7 @@ export function createApiRouter() {
 
     const parsed = CosignMintSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ ok: false, error: 'Unable to confirm this transaction request.' });
+      res.status(400).json({ ok: false, error: 'Invalid transaction request.', issues: parsed.error.issues });
       return;
     }
 
@@ -1868,7 +1876,7 @@ export function createApiRouter() {
   router.patch('/listings', async (req: Request, res: Response) => {
     const parsed = SettlePatchSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ ok: false, error: 'Unable to update this listing right now.' });
+      res.status(400).json({ ok: false, error: 'Invalid listing update details.', issues: parsed.error.issues });
       return;
     }
 
@@ -1958,20 +1966,20 @@ export function createApiRouter() {
         );
       }
 
-      const uidMatchesCreator = Boolean(
-        authRes.verified &&
-          existing?.creatorUid &&
-          existing.creatorUid !== 'anon' &&
-          authRes.user.uid === existing.creatorUid
-      );
-
-      if (!uidMatchesCreator && !authorizedByWallet) {
-        res.status(authRes.verified ? 403 : 401).json({
+      if (existing?.creatorUid) {
+        if (!authRes.verified || authRes.user.uid !== existing.creatorUid) {
+          if (!authorizedByWallet) {
+            res.status(403).json({
+              ok: false,
+              error: 'Only the account or wallet that listed this artwork may cancel it.',
+            });
+            return;
+          }
+        }
+      } else if (!authRes.verified && !authorizedByWallet) {
+        res.status(401).json({
           ok: false,
-          error:
-            existing?.creatorUid && authRes.verified
-              ? 'Only the account or wallet that listed this artwork may cancel it.'
-              : 'Sign in to your account or verify your wallet to cancel this listing.',
+          error: 'Sign in to your account or verify your wallet to cancel this listing.',
         });
         return;
       }
@@ -2187,6 +2195,13 @@ export function createApiRouter() {
       return;
     }
 
+    let r2Usage: Awaited<ReturnType<typeof listR2UsageSummary>> | null = null;
+    try {
+      r2Usage = await listR2UsageSummary(process.env);
+    } catch {
+      r2Usage = null;
+    }
+
     const checks = await Promise.all(
       parsed.data.listings.map(async (item) => {
         const mediaKey = item.mediaObjectKey || extractR2KeyFromUrl(item.imageUrl) || '';
@@ -2220,6 +2235,7 @@ export function createApiRouter() {
     res.json({
       ok: true,
       uid: authRes.user.uid,
+      bucket: r2Usage,
       checks,
     });
   });
@@ -2227,24 +2243,14 @@ export function createApiRouter() {
   const processedWebhookSignatures = new Set<string>();
 
   router.post(['/webhook/solana', '/webhook'], async (req: Request, res: Response) => {
-    const webhookSecret = process.env.HELIUS_WEBHOOK_SECRET?.trim();
-    if (!webhookSecret) {
-      res.status(503).json({ ok: false, error: 'Webhook endpoint is not active.' });
-      return;
-    }
-    const authHeader = req.headers['authorization'] || req.headers['x-helius-auth'] || '';
-    const token = typeof authHeader === 'string' ? authHeader.replace(/^Bearer\s+/i, '').trim() : '';
-    const enc = new TextEncoder();
-    const a = enc.encode(token);
-    const b = enc.encode(webhookSecret);
-    let diff = a.length === b.length ? 0 : 1;
-    const len = Math.min(a.length, b.length);
-    for (let i = 0; i < len; i += 1) {
-      diff |= a[i]! ^ b[i]!;
-    }
-    if (!token || diff !== 0) {
-      res.status(401).json({ ok: false, error: 'Unauthorized caller.' });
-      return;
+    const webhookSecret = process.env.HELIUS_WEBHOOK_SECRET;
+    if (webhookSecret) {
+      const authHeader = req.headers['authorization'] || req.headers['x-helius-auth'] || req.query['auth'];
+      const token = typeof authHeader === 'string' ? authHeader.replace(/^Bearer\s+/i, '').trim() : '';
+      if (token !== webhookSecret) {
+        res.status(401).json({ ok: false, error: 'Unauthorized webhook caller.' });
+        return;
+      }
     }
 
     const confirmedTxs = filterConfirmedWebhookTransactions<HeliusWebhookTxLike>(
@@ -2441,17 +2447,16 @@ async function startServer() {
       contentSecurityPolicy: {
         directives: {
           defaultSrc: ["'self'"],
-          objectSrc: ["'none'"],
-          baseUri: ["'self'"],
-          formAction: ["'self'"],
-          frameAncestors:
-            process.env.NODE_ENV === 'production'
-              ? ["'self'"]
-              : ["'self'", 'https://aistudio.google.com', 'https://*.google.com', 'http://localhost:*'],
+          frameAncestors: [
+            "'self'",
+            'https://aistudio.google.com',
+            'https://*.google.com',
+            'http://localhost:*',
+          ],
           scriptSrc: [
             "'self'",
             "'unsafe-inline'",
-            ...(process.env.NODE_ENV === 'production' ? [] : ["'unsafe-eval'"]),
+            "'unsafe-eval'",
             'https://apis.google.com',
             'https://www.gstatic.com',
             'https://www.google.com',
@@ -2461,10 +2466,11 @@ async function startServer() {
             'https://*.clarity.ms',
             'https://recaptcha.net',
             'https://*.recaptcha.net',
+            'https://cdn.ui.porsche.com',
           ],
           scriptSrcAttr: ["'unsafe-inline'"],
-          styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
-          fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
+          styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://cdn.ui.porsche.com'],
+          fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:', 'https://cdn.ui.porsche.com'],
           imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
           connectSrc: [
             "'self'",
@@ -2482,9 +2488,9 @@ async function startServer() {
             'https://*.helius.xyz',
             'https://*.r2.cloudflarestorage.com',
             'https://*.cloudflare.com',
-            ...(process.env.NODE_ENV === 'production'
-              ? []
-              : ['http://localhost:*', 'ws://localhost:*', 'wss://localhost:*']),
+            'http://localhost:*',
+            'ws://localhost:*',
+            'wss://localhost:*',
             'wss://*.solana.com',
             'wss://*.helius-rpc.com',
           ],
@@ -2495,10 +2501,10 @@ async function startServer() {
     })
   );
 
-  // Targeted 4 MB limits for E2EE base64 image uploads & post-finality self-mint archival
-  app.use('/api/upload', express.json({ limit: '4mb' }));
-  app.use('/api/mint/prepare', express.json({ limit: '4mb' }));
-  app.use('/api/listings', express.json({ limit: '4mb' }));
+  // Targeted 10 MB limits for E2EE base64 image uploads & post-finality self-mint archival
+  app.use('/api/upload', express.json({ limit: '10mb' }));
+  app.use('/api/mint/prepare', express.json({ limit: '10mb' }));
+  app.use('/api/listings', express.json({ limit: '10mb' }));
   // Global 64 KB limit for all other API endpoints
   app.use(express.json({ limit: '64kb' }));
 
@@ -2519,6 +2525,29 @@ async function startServer() {
     if (rawHost === 'www.mintmarket.org') {
       res.redirect(301, `https://mintmarket.org${req.originalUrl}`);
       return;
+    }
+    if (
+      (req.method === 'GET' || req.method === 'HEAD') &&
+      !req.path.startsWith('/api/') &&
+      !req.path.startsWith('/ipfs/') &&
+      !req.path.startsWith('/assets/')
+    ) {
+      const queryIndex = req.originalUrl.indexOf('?');
+      const search = queryIndex >= 0 ? req.originalUrl.slice(queryIndex) : '';
+      if (req.path.length > 1 && req.path.endsWith('/')) {
+        const clean = req.path.replace(/\/+$/, '') || '/';
+        res.redirect(301, `${clean}${search}`);
+        return;
+      }
+      const lowerReqPath = req.path.toLowerCase();
+      if (lowerReqPath === '/trust') {
+        res.redirect(301, `/docs/trust-and-contracts${search}`);
+        return;
+      }
+      if (lowerReqPath === '/facts') {
+        res.redirect(301, `/docs/facts${search}`);
+        return;
+      }
     }
     next();
   });
@@ -2599,7 +2628,14 @@ async function startServer() {
     });
     res
       .type('application/xml; charset=utf-8')
-      .send(buildSitemapIndexXml(expressSiteOrigin, { hasListings, hasCreators, hasImages }));
+      .send(
+        buildSitemapIndexXml(expressSiteOrigin, {
+          hasListings,
+          hasCreators,
+          hasImages,
+          hasInsights: true,
+        })
+      );
   });
 
   app.get('/sitemap-pages.xml', (_req: Request, res: Response) => {
@@ -2618,6 +2654,12 @@ async function startServer() {
     res
       .type('application/xml; charset=utf-8')
       .send(buildDocsSitemapXml(expressSiteOrigin));
+  });
+
+  app.get('/sitemap-insights.xml', (_req: Request, res: Response) => {
+    res
+      .type('application/xml; charset=utf-8')
+      .send(buildInsightsSitemapXml(expressSiteOrigin));
   });
 
   app.get('/sitemap-listings.xml', async (_req: Request, res: Response) => {
@@ -2700,6 +2742,10 @@ async function startServer() {
         `$1${escapeHtml(seo.ogImage)}$2`
       )
       .replace(
+        /(<meta\s+property="og:image:alt"[^>]*\scontent=")[^"]*(")/i,
+        `$1${escapeHtml(seo.ogImageAlt)}$2`
+      )
+      .replace(
         /(<meta\s+name="twitter:title"[^>]*\scontent=")[^"]*(")/i,
         `$1${escapeHtml(seo.title)}$2`
       )
@@ -2708,8 +2754,12 @@ async function startServer() {
         `$1${escapeHtml(seo.description)}$2`
       )
       .replace(
+        /(<meta\s+name="twitter:image"[^>]*\scontent=")[^"]*(")/i,
+        `$1${escapeHtml(seo.ogImage)}$2`
+      )
+      .replace(
         '</head>',
-        `  <meta property="og:image:alt" content="${escapeHtml(seo.ogImageAlt)}" />\n  <script id="mm-jsonld" type="application/ld+json">${safeJson}</script>\n  </head>`
+        `  <script id="mm-jsonld" type="application/ld+json">${safeJson}</script>\n  </head>`
       )
       .replace(
         '<div id="root"></div>',

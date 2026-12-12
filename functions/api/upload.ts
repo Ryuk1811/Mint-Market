@@ -28,7 +28,7 @@ import { buildCorsHeaders, sanitizeAndValidateSvg } from '../../src/lib/security
 const EncryptedUploadBodySchema = z.object({
   fileName: z.string().trim().min(1).max(160).optional(),
   mimeType: z.string().max(64).optional(),
-  dataBase64: z.string().min(8).max(3_200_000),
+  dataBase64: z.string().min(8).max(8_000_000),
   creatorPubkey: z.string().min(32).max(128).optional(),
   challengeToken: z.string().max(512).optional(),
   authMessage: z.string().max(512).optional(),
@@ -85,7 +85,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       env,
       pathname: '/api/upload',
       corsHeaders: guard.corsHeaders,
-      maxBodyBytes: 4 * 1024 * 1024,
+      maxBodyBytes: 10 * 1024 * 1024,
     });
     if (!bodyState.ok) return bodyState.response;
     respondJson = bodyState.respondJson;
@@ -93,7 +93,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     const parsed = EncryptedUploadBodySchema.safeParse(bodyState.body);
     if (!parsed.success) {
       return respondJson(
-        { ok: false, error: 'Please upload a valid PNG, JPG, or SVG artwork.' },
+        { ok: false, error: 'Invalid upload payload.', issues: parsed.error.issues },
         400
       );
     }

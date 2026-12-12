@@ -12,13 +12,7 @@ import {
 import { fetchPublicCreatorPortfolioData } from '../lib/firestoreLedger';
 import { ExplorerButtonGroup } from './ExplorerButtonGroup';
 import { getNftTypeMeta } from '../lib/nftTypes';
-import {
-  getCreatorPath,
-  getDocPath,
-  getMarketCategoryPath,
-  getMarketFilterPath,
-  getMarketListingPath,
-} from '../lib/routes';
+import { getCreatorPath, getMarketFilterPath, getMarketListingPath } from '../lib/routes';
 import type { CreatorProfile, MarketplaceEdition } from '../types/marketplace';
 import {
   formatSol,
@@ -447,7 +441,7 @@ export function CreatorProfileView({
                           type="tx"
                           target={edition.mintTxSignature}
                           variant="compact"
-                          titlePrefix="View transaction on"
+                          titlePrefix="Audit self-mint tx on"
                         />
                       )}
                     </>
@@ -488,79 +482,6 @@ export function CreatorProfileView({
           })}
         </div>
       )}
-
-      {/* Cross-Navigation Directory */}
-      <nav
-        aria-label="Explore Mint Market Pages"
-        className="mm-glass-card rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 font-heading text-xs"
-      >
-        <span className="font-bold text-[#1F1916]">Explore More on Mint Market</span>
-        <div className="flex flex-wrap items-center gap-3 font-semibold">
-          <a
-            href="/"
-            onClick={(e) => handleLinkClick(e, '/')}
-            className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline"
-          >
-            Home Overview
-          </a>
-          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
-          <a
-            href="/market"
-            onClick={(e) => handleLinkClick(e, '/market')}
-            className="text-[#D81B80] hover:underline no-underline"
-          >
-            Browse Full Gallery
-          </a>
-          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
-          <a
-            href={getMarketCategoryPath('Art')}
-            onClick={(e) => handleLinkClick(e, getMarketCategoryPath('Art'))}
-            className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline"
-          >
-            Art Category
-          </a>
-          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
-          <a
-            href="/mint"
-            onClick={(e) => handleLinkClick(e, '/mint')}
-            className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline"
-          >
-            Create in Mint Machine
-          </a>
-          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
-          <a
-            href="/portfolio"
-            onClick={(e) => handleLinkClick(e, '/portfolio')}
-            className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline"
-          >
-            Manage Portfolio
-          </a>
-          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
-          <a
-            href={getDocPath('buyer-guide')}
-            onClick={(e) => handleLinkClick(e, getDocPath('buyer-guide'))}
-            className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline"
-          >
-            Collector Guide
-          </a>
-          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
-          <a
-            href="/trust"
-            onClick={(e) => handleLinkClick(e, '/trust')}
-            className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline"
-          >
-            Trust &amp; Safety
-          </a>
-          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
-          <a
-            href="/facts"
-            onClick={(e) => handleLinkClick(e, '/facts')}
-            className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline"
-          >
-            Key Facts
-          </a>
-        </div>
-      </nav>
     </div>
   );
 }

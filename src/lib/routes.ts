@@ -1,13 +1,16 @@
-import type { NavTabId, NftType } from '../types/marketplace';
+import type { InsightCategory, NavTabId, NftType } from '../types/marketplace';
 import { getListingSlug } from './slugs';
 
 export type AppRoute =
   | { kind: 'home'; pathname: '/' }
+  | { kind: 'about'; pathname: '/about' }
   | { kind: 'market'; pathname: string; category?: NftType; creatorSlug?: string }
   | { kind: 'listing'; pathname: string; slug: string }
   | { kind: 'mint'; pathname: '/mint' }
   | { kind: 'portfolio'; pathname: '/portfolio' }
   | { kind: 'creator'; pathname: string; slug: string }
+  | { kind: 'insights'; pathname: '/insights'; category?: InsightCategory }
+  | { kind: 'insight-detail'; pathname: string; slug: string }
   | { kind: 'docs'; pathname: string; docSlug?: string }
   | { kind: 'not-found'; pathname: string };
 
@@ -23,6 +26,32 @@ const NFT_TYPE_BY_LOWER = new Map<string, NftType>([
   ['pixel', 'Pixel'],
   ['collectible', 'Collectible'],
 ]);
+
+const INSIGHT_CATEGORY_BY_SLUG = new Map<string, InsightCategory>([
+  ['comparisons', 'Comparisons'],
+  ['collector-guides', 'Collector Guides'],
+  ['artist-guides', 'Artist Guides'],
+  ['architecture-and-security', 'Architecture & Security'],
+  ['medium-spotlights', 'Medium Spotlights'],
+]);
+
+export function resolveInsightCategorySegment(raw?: string | null): InsightCategory | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim().toLowerCase();
+  const direct = INSIGHT_CATEGORY_BY_SLUG.get(trimmed);
+  if (direct) return direct;
+  for (const [, val] of INSIGHT_CATEGORY_BY_SLUG.entries()) {
+    if (val.toLowerCase() === trimmed) return val;
+  }
+  return undefined;
+}
+
+export function getInsightCategorySlug(category: InsightCategory): string {
+  for (const [slug, val] of INSIGHT_CATEGORY_BY_SLUG.entries()) {
+    if (val === category) return slug;
+  }
+  return category.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+}
 
 export function resolveNftTypeFromSegment(segment: string): NftType | undefined {
   return NFT_TYPE_BY_LOWER.get(segment.trim().toLowerCase());
@@ -65,6 +94,7 @@ export function parseAppRoute(
   rawSearch: string = ''
 ): AppRoute {
   const pathname = normalizePathname(rawPathname);
+  const lowerPath = pathname.toLowerCase();
   const searchParams = new URLSearchParams(
     rawSearch.startsWith('?') ? rawSearch.slice(1) : rawSearch
   );
@@ -73,7 +103,7 @@ export function parseAppRoute(
   const legacyPage = searchParams.get('page')?.trim().toLowerCase();
   const legacyDoc = searchParams.get('doc')?.trim().toLowerCase();
 
-  if (pathname === '/' && legacyPage) {
+  if (lowerPath === '/' && legacyPage) {
     if (legacyPage === 'mint-market' || legacyPage === 'market') {
       const cat = searchParams.get('category')?.trim().toLowerCase();
       const creator = searchParams.get('creator')?.trim().toLowerCase();
@@ -91,6 +121,13 @@ export function parseAppRoute(
     if (legacyPage === 'portfolio') {
       return { kind: 'portfolio', pathname: '/portfolio' };
     }
+    if (legacyPage === 'about') {
+      return { kind: 'about', pathname: '/about' };
+    }
+    if (legacyPage === 'insights') {
+      const cat = resolveInsightCategorySegment(searchParams.get('category'));
+      return { kind: 'insights', pathname: '/insights', ...(cat ? { category: cat } : {}) };
+    }
     if (legacyPage === 'docs') {
       return {
         kind: 'docs',
@@ -100,7 +137,7 @@ export function parseAppRoute(
     }
   }
 
-  if (pathname === '/' && legacyDoc) {
+  if (lowerPath === '/' && legacyDoc) {
     return {
       kind: 'docs',
       pathname: `/docs/${legacyDoc}`,
@@ -108,11 +145,32 @@ export function parseAppRoute(
     };
   }
 
-  if (pathname === '/' || pathname === '/index.html') {
+  if (lowerPath === '/' || lowerPath === '/index.html') {
     return { kind: 'home', pathname: '/' };
   }
 
-  if (pathname === '/market') {
+  if (lowerPath === '/about') {
+    return { kind: 'about', pathname: '/about' };
+  }
+
+  if (lowerPath === '/insights') {
+    const cat = resolveInsightCategorySegment(searchParams.get('category'));
+    return {
+      kind: 'insights',
+      pathname: '/insights',
+      ...(cat ? { category: cat } : {}),
+    };
+  }
+
+  if (lowerPath.startsWith('/insights/')) {
+    const slug = safeDecodeSegment(lowerPath.slice('/insights/'.length)).toLowerCase();
+    if (!slug || slug.includes('/')) {
+      return { kind: 'not-found', pathname };
+    }
+    return { kind: 'insight-detail', pathname: `/insights/${slug}`, slug };
+  }
+
+  if (lowerPath === '/market') {
     const rawCat = searchParams.get('category')?.trim().toLowerCase();
     const rawCreator = searchParams.get('creator')?.trim().toLowerCase();
     return {
@@ -123,7 +181,7 @@ export function parseAppRoute(
     };
   }
 
-  if (pathname.startsWith('/market/')) {
+  if (lowerPath.startsWith('/market/')) {
     const seg = safeDecodeSegment(pathname.slice('/market/'.length));
     if (!seg || seg.includes('/')) {
       return { kind: 'not-found', pathname };
@@ -141,43 +199,43 @@ export function parseAppRoute(
     return { kind: 'listing', pathname: `/market/${seg}`, slug: seg };
   }
 
-  if (pathname === '/mint') {
+  if (lowerPath === '/mint') {
     return { kind: 'mint', pathname: '/mint' };
   }
 
-  if (pathname === '/portfolio') {
+  if (lowerPath === '/portfolio') {
     return { kind: 'portfolio', pathname: '/portfolio' };
   }
 
-  if (pathname.startsWith('/creator/')) {
-    const slug = safeDecodeSegment(pathname.slice('/creator/'.length)).toLowerCase();
+  if (lowerPath.startsWith('/creator/')) {
+    const slug = safeDecodeSegment(lowerPath.slice('/creator/'.length)).toLowerCase();
     if (!slug || slug.includes('/')) {
       return { kind: 'not-found', pathname };
     }
     return { kind: 'creator', pathname: `/creator/${slug}`, slug };
   }
 
-  if (pathname === '/docs') {
+  if (lowerPath === '/docs') {
     return { kind: 'docs', pathname: '/docs' };
   }
 
-  if (pathname.startsWith('/docs/')) {
-    const docSlug = safeDecodeSegment(pathname.slice('/docs/'.length)).toLowerCase();
+  if (lowerPath.startsWith('/docs/')) {
+    const docSlug = safeDecodeSegment(lowerPath.slice('/docs/'.length)).toLowerCase();
     if (!docSlug || docSlug.includes('/')) {
       return { kind: 'not-found', pathname };
     }
     return { kind: 'docs', pathname: `/docs/${docSlug}`, docSlug };
   }
 
-  // Convenient aliases
-  if (pathname === '/trust') {
+  // Convenient aliases that canonicalize cleanly to /docs/...
+  if (lowerPath === '/trust') {
     return {
       kind: 'docs',
       pathname: '/docs/trust-and-contracts',
       docSlug: 'trust-and-contracts',
     };
   }
-  if (pathname === '/facts') {
+  if (lowerPath === '/facts') {
     return {
       kind: 'docs',
       pathname: '/docs/facts',
@@ -191,6 +249,7 @@ export function parseAppRoute(
 export function routeToActiveNavTab(route: AppRoute): NavTabId {
   switch (route.kind) {
     case 'home':
+    case 'about':
       return 'home';
     case 'market':
     case 'listing':
@@ -200,6 +259,9 @@ export function routeToActiveNavTab(route: AppRoute): NavTabId {
     case 'portfolio':
     case 'creator':
       return 'portfolio';
+    case 'insights':
+    case 'insight-detail':
+      return 'insights';
     case 'docs':
       return 'docs';
     default:
@@ -213,6 +275,8 @@ export function getNavTabPath(tab: NavTabId): string {
       return '/';
     case 'docs':
       return '/docs';
+    case 'insights':
+      return '/insights';
     case 'mint-market':
       return '/market';
     case 'mint-machine':
@@ -220,6 +284,19 @@ export function getNavTabPath(tab: NavTabId): string {
     case 'portfolio':
       return '/portfolio';
   }
+}
+
+export function getAboutPath(): string {
+  return '/about';
+}
+
+export function getInsightsPath(category?: InsightCategory): string {
+  if (!category) return '/insights';
+  return `/insights?category=${encodeURIComponent(getInsightCategorySlug(category))}`;
+}
+
+export function getInsightDetailPath(slug: string): string {
+  return `/insights/${encodeURIComponent(slug.trim().toLowerCase())}`;
 }
 
 export function getDocPath(docId?: string): string {

@@ -190,13 +190,12 @@ export function formatAppError(
     return { code: 'MM-AUTH-002', message: msg, display: msg };
   }
   if (lower.includes('auth/unauthorized-domain')) {
-    const msg =
-      'Google sign-in is unavailable from this web address right now. Please sign in with email and password below, or visit https://mintmarket.org.';
+    const currentHost = typeof window !== 'undefined' ? window.location.hostname : 'mintmarket.org';
+    const msg = `Google sign-in requires "${currentHost}" to be added to Authorized Domains in Firebase Console (Authentication > Settings > Authorized domains). You can also sign in with email and password below.`;
     return { code: 'MM-AUTH-403', message: msg, display: msg };
   }
   if (lower.includes('auth/operation-not-allowed')) {
-    const msg =
-      'This sign-in option is currently unavailable. Please choose another sign-in method or contact support at nullminds@outlook.com.';
+    const msg = 'This sign-in method is not enabled in Firebase Console. Please enable it in Firebase Console under Authentication > Sign-in method.';
     return { code: 'MM-AUTH-403', message: msg, display: msg };
   }
   if (

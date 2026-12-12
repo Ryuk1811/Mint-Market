@@ -50,9 +50,7 @@ if (typeof window !== 'undefined') {
       });
       registerClientAppCheck(appCheck);
     } catch (err) {
-      if (import.meta.env.DEV) {
-        console.warn('App verification initialization skipped:', err);
-      }
+      console.warn('Firebase App Check initialization failed:', err);
     }
   }
 }
@@ -90,9 +88,7 @@ export async function syncUserProfile(user: User): Promise<void> {
       { merge: true }
     );
   } catch (err) {
-    if (import.meta.env.DEV) {
-      console.warn('Could not sync user profile:', err);
-    }
+    console.warn('Could not sync user profile to Firestore:', err);
   }
 }
 

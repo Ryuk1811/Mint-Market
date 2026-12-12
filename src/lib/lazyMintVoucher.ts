@@ -92,10 +92,10 @@ export const LazyMintVoucherSchema = z.object({
   listingId: z.string().uuid(),
   creator: z
     .string()
-    .refine(isValidSolanaAddress, 'Creator wallet must be a valid Solana address'),
+    .refine(isValidSolanaAddress, 'Creator signer must be a valid Solana Mainnet public key'),
   beneficiary: z
     .string()
-    .refine(isValidSolanaAddress, 'Payout wallet must be a valid Solana address'),
+    .refine(isValidSolanaAddress, 'Beneficiary address must be a valid Solana Mainnet public key'),
   nftType: z.enum(NFT_TYPE_VALUES),
   craftedBy: z.string().trim().min(1).max(64),
   metadataUri: z
@@ -226,7 +226,7 @@ export interface SiwsChallengeInput {
 
 export function buildSiwsStatement(input: SiwsChallengeInput): string {
   if (!isValidSolanaAddress(input.address)) {
-    throw new Error('Invalid Solana wallet address.');
+    throw new Error('Invalid Solana Mainnet wallet address.');
   }
   const issuedAt = input.issuedAtIso ?? new Date().toISOString();
   const ttlMinutes = Math.max(1, Math.min(60, input.expirationMinutes ?? 10));

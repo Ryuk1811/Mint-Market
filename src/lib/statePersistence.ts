@@ -59,6 +59,21 @@ export interface PersistedPortfolioState {
   searchQuery: string;
 }
 
+export const DEFAULT_STUDIO_CONFIG: MintStudioConfig = {
+  name: '',
+  craftedBy: '',
+  nftType: 'Art',
+  sidenote: '',
+  protocol: 'solana',
+  beneficiaryAddress: '',
+  priceSol: MIN_LISTING_PRICE_SOL,
+  publishMode: 'mintmarket-listing',
+  symbol: 'MM1',
+  externalUrl: '',
+  customTraits: [],
+  uploadedMedia: null,
+};
+
 export interface PersistedUiPrefs {
   studioOptionalOpen: boolean;
   marketFiltersExpanded: boolean;
@@ -646,10 +661,7 @@ export function sanitizeUiPrefs(raw: unknown): PersistedUiPrefs {
   if (typeof obj.customRpcUrl === 'string' && obj.customRpcUrl.trim()) {
     try {
       const parsed = new URL(obj.customRpcUrl.trim());
-      const isLocalHttp =
-        parsed.protocol === 'http:' &&
-        (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
-      if (parsed.protocol === 'https:' || isLocalHttp) {
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
         customRpcUrl = parsed.toString();
       }
     } catch {

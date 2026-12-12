@@ -8,9 +8,15 @@
  */
 
 import { DOCS_PAGES } from '../data/docsContent';
+import {
+  INSIGHTS_ARTICLES,
+  INSIGHT_CATEGORIES,
+  getInsightBySlug,
+} from '../data/insightsContent';
 import type {
   CreatorProfile,
   DocsSectionPage,
+  InsightArticle,
   MarketplaceEdition,
   NftType,
 } from '../types/marketplace';
@@ -20,8 +26,11 @@ import {
   PURE_SELF_MINT_TOTAL_SOL,
 } from './pricingMath';
 import {
+  getAboutPath,
   getCreatorPath,
   getDocPath,
+  getInsightDetailPath,
+  getInsightsPath,
   getMarketCategoryPath,
   getMarketListingPath,
   parseAppRoute,
@@ -39,94 +48,280 @@ export const CANONICAL_TREASURY_ADDRESS =
   '98iB5m7uiZgjnSaLSovHS4qyNpzrZdzgCdFLegTNZqWa';
 export const CONTENT_SIGNAL_HEADER = 'search=yes, ai-input=yes, ai-train=yes';
 
-const STATIC_DOCS_LASTMOD = '2026-12-11';
+const STATIC_DOCS_LASTMOD = '2026-12-12';
 
-interface MediumSeoMetadata {
-  headline: string;
-  summary: string;
-  faqQuestion: string;
-  faqAnswer: string;
+interface MediumFaqItem {
+  question: string;
+  answer: string;
 }
 
-const MEDIUM_SEO_COPY: Record<NftType, MediumSeoMetadata> = {
+export interface MediumSeoMetadata {
+  seoTitle: string;
+  headline: string;
+  summary: string;
+  collectorNotes: string;
+  relatedInsightSlug: string;
+  faqs: MediumFaqItem[];
+}
+
+export const MEDIUM_SEO_COPY: Record<NftType, MediumSeoMetadata> = {
   Art: {
-    headline: 'Original 1-of-1 Digital Art on Solana',
+    seoTitle: '1-of-1 Digital Art on Solana | Mint Market',
+    headline: '1-of-1 Digital Art on Solana',
     summary:
-      'Collect one-of-one paintings, digital illustrations, and studio editions listed with 0 SOL upfront, all-inclusive Buy Now pricing, and 0% enforced resale royalties.',
-    faqQuestion: 'How do 1-of-1 digital art editions settle on Mint Market?',
-    faqAnswer:
-      'Every piece is strictly 1 of 1 and created directly in the collector wallet upon purchase with single-approval settlement: 91.9% goes directly to the artist and 8.1% goes to Mint Market.',
+      'Collect one-of-one paintings, digital illustrations, and studio editions on Solana listed with 0 SOL upfront, all-inclusive Buy Now pricing, and 0% enforced resale royalties.',
+    collectorNotes:
+      'Every piece in the Mint Market Art category is restricted strictly to a 1-of-1 Metaplex Core edition minted directly to your wallet upon Buy Now checkout. Portrait, square, and landscape compositions render in native proportions without forced cropping, while SHA-256 fingerprint locking prevents duplicate uploads.',
+    relatedInsightSlug: 'how-to-mint-and-sell-1-of-1-art-on-solana',
+    faqs: [
+      {
+        question: 'How do 1-of-1 digital art editions settle on Mint Market?',
+        answer:
+          'Every piece is strictly 1 of 1 and created directly in the collector wallet upon purchase with single-approval settlement: 91.9% goes directly to the artist and 8.1% goes to Mint Market.',
+      },
+      {
+        question: 'Can artists list paintings on Mint Market without paying SOL upfront?',
+        answer:
+          'Yes. Creators signed into Mint Market can list PNG, JPG, or safe SVG artworks at 1.00 SOL or higher with 0.000 SOL upfront cost; on-chain minting happens only when a collector buys.',
+      },
+      {
+        question: 'Do 1-of-1 artworks on Mint Market keep their native aspect ratios?',
+        answer:
+          'Yes. Every artwork renders inside a native-proportion frame across the marketplace, detail pages, and creator portfolios without forced square cropping.',
+      },
+    ],
   },
   Photo: {
+    seoTitle: '1-of-1 Fine Art Photography on Solana | Mint Market',
     headline: '1-of-1 Fine Art Photography on Solana',
     summary:
       'Browse high-resolution archival photographs, documentary plates, and camera studies verified as single-edition Metaplex Core collectibles with permanent IPFS CID archiving.',
-    faqQuestion: 'Are photographs on Mint Market stored in full resolution?',
-    faqAnswer:
-      'Yes. Mint Market verifies minimum 720px shortest-edge resolution, checks SHA-256 uniqueness across the catalog, and archives permanent IPFS CIDs upon transaction finality.',
+    collectorNotes:
+      'Photographers on Mint Market release singular 1-of-1 camera plates instead of inflated multi-copy drops. All image uploads enforce at least 720px along the shortest edge, strip non-essential bloat, lock a unique SHA-256 hash on-chain, and anchor permanent IPFS CIDv1 assets.',
+    relatedInsightSlug: 'fine-art-photography-and-3d-collecting-solana',
+    faqs: [
+      {
+        question: 'Are photographs on Mint Market archived in full resolution?',
+        answer:
+          'Yes. Mint Market verifies minimum 720px shortest-edge resolution, checks SHA-256 uniqueness across the catalog, and archives permanent IPFS CIDs upon transaction finality.',
+      },
+      {
+        question: 'Why do photographers choose Mint Market for 1-of-1 camera work?',
+        answer:
+          'Because creators pay 0.000 SOL upfront to publish listings, keep 91.9% of primary sales instantaneously, and display wide or vertical plates without cropping.',
+      },
+      {
+        question: 'Does buying a 1-of-1 photograph transfer underlying copyright?',
+        answer:
+          'No. Collectors gain permanent ownership of the unfrozen 1-of-1 Solana collectible and personal display rights, while copyright remains with the photographer unless transferred separately.',
+      },
+    ],
   },
   Meme: {
+    seoTitle: '1-of-1 Meme Art & Internet Culture NFTs on Solana | Mint Market',
     headline: '1-of-1 Meme Art & Internet Culture Collectibles',
     summary:
       'Discover singular internet artifacts, satirical compositions, and original cultural works authenticated as 1-of-1 Solana collectibles without supply dilution.',
-    faqQuestion: 'Can duplicate meme uploads be listed multiple times?',
-    faqAnswer:
-      'No. Every artwork undergoes SHA-256 content normalization and on-chain uniqueness lock checks so each digital image can only be minted once on Mint Market.',
+    collectorNotes:
+      'Internet satire loses provenance quickly when copies proliferate everywhere. Mint Market enforces a single-edition rule and SHA-256 binary deduplication lock so verified original internet artifacts carry permanent on-chain origin pointers on Solana.',
+    relatedInsightSlug: 'pixel-art-and-internet-culture-1-of-1-guide',
+    faqs: [
+      {
+        question: 'Can duplicate meme uploads be listed multiple times on Mint Market?',
+        answer:
+          'No. Every artwork undergoes SHA-256 content normalization and on-chain uniqueness lock checks so each digital image can only be minted once on Mint Market.',
+      },
+      {
+        question: 'What is the minimum price for 1-of-1 Meme works?',
+        answer:
+          'All Mint Market creator listings start at a 1.00 SOL minimum floor to discourage spam drops and preserve curatorial clarity.',
+      },
+      {
+        question: 'Are Meme collectibles unfrozen after purchase?',
+        answer:
+          'Yes. Every edition mints as an unfrozen Metaplex Core asset with 0% enforced resale royalties.',
+      },
+    ],
   },
   Meta: {
+    seoTitle: 'Conceptual & Internet-Native Meta Art on Solana | Mint Market',
     headline: 'Conceptual & Internet-Native Meta Artworks',
     summary:
       'Explore conceptual systems, protocol commentary, and experimental internet-native works minted cleanly as unfrozen 1-of-1 Solana Core collectibles.',
-    faqQuestion: 'What makes Mint Market listings non-custodial?',
-    faqAnswer:
-      'Artists retain full control without transferring assets into escrow vaults; the 1-of-1 Core asset mints straight to the buyer wallet at the exact instant of payment.',
+    collectorNotes:
+      'Conceptual Meta works examine digital permanence, ownership architecture, and internet culture. Mint Market provides clean non-custodial execution without escrow vaults, storing permanent provenance memos and IPFS links natively on Solana Mainnet-Beta.',
+    relatedInsightSlug: 'non-custodial-vs-escrow-nft-marketplaces',
+    faqs: [
+      {
+        question: 'What makes Mint Market listings non-custodial?',
+        answer:
+          'Artists retain full control without transferring assets into escrow vaults; the 1-of-1 Core asset mints straight to the buyer wallet at the exact instant of payment.',
+      },
+      {
+        question: 'Can artists mint experimental vector SVG pieces in the Meta hub?',
+        answer:
+          'Yes. Safe static SVG files up to 5.00 MB are automatically sanitized of executable scripts and supported for both 0 SOL marketplace listings and Direct Self Mints.',
+      },
+      {
+        question: 'How do collectors verify a Meta edition on-chain?',
+        answer:
+          'Each listing and settled piece surfaces direct links to Solana Explorer, Solscan, and SolanaFM along with beneficiary payout wallets and SHA-256 fingerprints.',
+      },
+    ],
   },
   Aesthetic: {
+    seoTitle: '1-of-1 Aesthetic & Atmospheric Digital Studies on Solana | Mint Market',
     headline: '1-of-1 Aesthetic & Atmospheric Digital Studies',
     summary:
       'Curated light studies, architectural moods, and visual minimalism priced transparently in SOL with zero hidden fees or secondary transfer lock-ins.',
-    faqQuestion: 'Are secondary resales taxed with royalties?',
-    faqAnswer:
-      'No. Every Mint Market collectible ships strictly unfrozen with 0% enforced resale royalties.',
+    collectorNotes:
+      'Designed for atmospheric minimalists, ambient worldbuilders, and color theorists, Mint Market’s Aesthetic category showcases singular digital studies at all-inclusive fixed Buy Now prices with zero marketplace auction clutter.',
+    relatedInsightSlug: 'why-0-percent-royalties-matter-for-collectors',
+    faqs: [
+      {
+        question: 'Are secondary resales taxed with royalties?',
+        answer:
+          'No. Every Mint Market collectible ships strictly unfrozen with 0% enforced resale royalties.',
+      },
+      {
+        question: 'What currency settles Aesthetic 1-of-1 purchases?',
+        answer:
+          'All works settle directly wallet-to-wallet in native Solana (SOL) with one single all-inclusive price shown upfront.',
+      },
+      {
+        question: 'Can collectors transfer Aesthetic artworks to cold storage?',
+        answer:
+          'Yes. Because assets ship unfrozen on Metaplex Core with 0% transfer gates, works move freely to Ledger or external Solana wallets.',
+      },
+    ],
   },
   Random: {
+    seoTitle: 'Eclectic 1-of-1 Experimental Art on Solana | Mint Market',
     headline: 'Eclectic 1-of-1 Experimental Works',
     summary:
       'Unconventional studio experiments, mixed-media curiosities, and uncategorized 1-of-1 drops verified on Solana Mainnet-Beta.',
-    faqQuestion: 'What is the minimum Buy Now price on Mint Market?',
-    faqAnswer:
-      'Creator listings start at a 1.00 SOL base price floor, with an all-inclusive network creation fee computed clearly upfront before purchase.',
+    collectorNotes:
+      'When hybrid collage, glitched scanner plates, or cross-genre experiments resist rigid taxonomy, the Random hub ensures uncategorizable 1-of-1 studio pieces still get full metadata verification, single-approval checkout, and 91.9% artist payouts.',
+    relatedInsightSlug: 'all-inclusive-solana-nft-pricing-math',
+    faqs: [
+      {
+        question: 'What is the minimum Buy Now price on Mint Market?',
+        answer:
+          'Creator listings start at a 1.00 SOL base price floor, with an all-inclusive network creation fee computed clearly upfront before purchase.',
+      },
+      {
+        question: 'Are experimental works protected by the same duplicate lock?',
+        answer:
+          'Yes. Every uploaded work regardless of medium passes binary validation and SHA-256 uniqueness locking on Solana.',
+      },
+      {
+        question: 'How much does Direct Self Mint cost for experimental studies?',
+        answer: `Direct Self Mint costs a flat ${PURE_SELF_MINT_TOTAL_SOL.toFixed(3)} SOL to place an unfrozen 1-of-1 Metaplex Core collectible straight into your own wallet.`,
+      },
+    ],
   },
   Generative: {
+    seoTitle: '1-of-1 Generative & Algorithmic SVG Art on Solana | Mint Market',
     headline: '1-of-1 Generative & Algorithmic Art on Solana',
     summary:
-      'Algorithmic visuals, procedural geometry, and SVG/raster outputs published as authentic single-edition Solana collectibles with verifiable creator provenance.',
-    faqQuestion: 'Does Mint Market support pure vector SVG generative art?',
-    faqAnswer:
-      'Yes. Safe static PNG, JPG, and SVG artworks up to 5.00 MB are validated, deduplicated, and archived with permanent IPFS CIDv1 metadata.',
+      'Algorithmic visuals, procedural geometry, and pure vector SVG outputs published as authentic single-edition Solana collectibles with verifiable creator provenance.',
+    collectorNotes:
+      'Generative coders and plotter artists need crisp vector fidelity and zero wasted mint rent on iterative outputs. Mint Market accepts pure static SVG alongside high-res PNG/JPG exports, lets artists curate and publish winning outputs for 0 SOL upfront, and anchors permanent IPFS CIDv1 metadata upon sale.',
+    relatedInsightSlug: 'generative-and-svg-art-on-solana-guide',
+    faqs: [
+      {
+        question: 'Does Mint Market support pure vector SVG generative art?',
+        answer:
+          'Yes. Safe static PNG, JPG, and SVG artworks up to 5.00 MB are validated, stripped of unsafe scripts, deduplicated by normalized SHA-256 digest, and archived with permanent IPFS CIDv1 metadata.',
+      },
+      {
+        question: 'Can generative artists deploy 1-of-1 outputs without building a custom Candy Machine?',
+        answer:
+          'Yes. Mint Machine lets generative artists publish true 1-of-1 editions for 0.000 SOL upfront—no smart contract setup or multi-edition boilerplate needed.',
+      },
+      {
+        question: 'Does the 8.1% platform fee apply to Solana rent on generative purchases?',
+        answer:
+          'No. The 8.1% Mint Market fee is calculated strictly on the creator set price alone, never on Metaplex Core storage rent or validator transaction fees.',
+      },
+    ],
   },
   '3D': {
+    seoTitle: '1-of-1 3D Digital Sculptures & Spatial Art on Solana | Mint Market',
     headline: '1-of-1 3D Renders & Spatial Artwork',
     summary:
       'Sculptural renders, digital architecture, and spatial compositions minted cleanly as 1-of-1 Solana collectibles with direct creator wallet payouts.',
-    faqQuestion: 'How fast do 3D collectible purchases settle?',
-    faqAnswer:
-      'Purchases settle in a single Solana transaction that transfers SOL to the artist and treasury while minting the 1-of-1 asset directly to your wallet.',
+    collectorNotes:
+      '3D illustrators, Blender/Houdini artists, and architectural visualizers showcase singular stills up to 5.00 MB on Mint Market with zero compression cropping, 91.9% instant primary payouts, and permanent IPFS provenance.',
+    relatedInsightSlug: 'fine-art-photography-and-3d-collecting-solana',
+    faqs: [
+      {
+        question: 'How fast do 3D collectible purchases settle on Solana?',
+        answer:
+          'Purchases settle in a single Solana transaction that transfers SOL to the artist and treasury while minting the 1-of-1 asset directly to your wallet in seconds.',
+      },
+      {
+        question: 'What resolution should 3D stills meet before uploading?',
+        answer:
+          'PNG and JPG/JPEG renders must measure at least 720px on their shortest edge and stay within the 5.00 MB upload ceiling.',
+      },
+      {
+        question: 'Can 3D creators verify payouts before listing?',
+        answer:
+          'Yes. Artists specify their own Solana payout address when publishing, and buyers see that verified address on every listing card and detail view.',
+      },
+    ],
   },
   Pixel: {
+    seoTitle: '1-of-1 Pixel Art & Retro Digital Craft on Solana | Mint Market',
     headline: '1-of-1 Pixel Art & Retro Digital Craft',
     summary:
       'Hand-crafted sprites, isometric pixel scenes, and low-bit masterpieces verified as unique 1-of-1 collectibles with instant on-chain explorer proof.',
-    faqQuestion: 'Can creators self-mint pixel artworks directly to their wallet?',
-    faqAnswer: `Yes. Creators can either list on Mint Market for 0.000 SOL upfront or Direct Self Mint straight to their wallet for a flat ${PURE_SELF_MINT_TOTAL_SOL.toFixed(3)} SOL fee.`,
+    collectorNotes:
+      'Pixel artists work at disciplined sprite resolutions before exporting crisp integer-scaled master canvases (>= 720px or pure SVG grid masters). Mint Market preserves crisp presentation, supports 0.025 SOL Direct Self Minting, and routes 91.9% of sales straight to creators.',
+    relatedInsightSlug: 'pixel-art-and-internet-culture-1-of-1-guide',
+    faqs: [
+      {
+        question: 'Can creators self-mint pixel artworks directly to their wallet?',
+        answer: `Yes. Creators can either list on Mint Market for 0.000 SOL upfront or Direct Self Mint straight to their wallet for a flat ${PURE_SELF_MINT_TOTAL_SOL.toFixed(3)} SOL fee.`,
+      },
+      {
+        question: 'How should pixel artists export canvases for Mint Market?',
+        answer:
+          'Upscale using nearest-neighbor integer scaling to at least 720px on the shortest edge (PNG) or upload a clean vector SVG under 5.00 MB to preserve razor-sharp pixel edges.',
+      },
+      {
+        question: 'Can collectors cancel or reverse a completed pixel art sale?',
+        answer:
+          'No. Once confirmed on Solana Mainnet-Beta, purchases are permanent; creators can however cancel unsold listings at zero charge before a sale settles.',
+      },
+    ],
   },
   Collectible: {
+    seoTitle: 'Curated 1-of-1 Solana Digital Collectibles | Mint Market',
     headline: 'Curated 1-of-1 Digital Collectibles on Solana',
     summary:
       'Singular digital artifacts and verified 1-of-1 keepsakes backed by duplicate-hash locks, non-custodial settlement, and multi-explorer verification.',
-    faqQuestion: 'Which Solana explorers can verify Mint Market assets?',
-    faqAnswer:
-      'Every minted collectible and transaction links directly to Solana Explorer, Solscan, and SolanaFM for independent on-chain verification.',
+    collectorNotes:
+      'Rather than 10,000-unit algorithmic series, Mint Market’s Collectible medium focuses strictly on singular 1-of-1 digital keepsakes on Metaplex Core—paired with SHA-256 uniqueness verification, 0% resale royalties, and transparent treasury auditing.',
+    relatedInsightSlug: 'metaplex-core-architecture-guide',
+    faqs: [
+      {
+        question: 'Which Solana explorers can verify Mint Market collectibles?',
+        answer:
+          'Every minted collectible and transaction links directly to Solana Explorer, Solscan, and SolanaFM for independent on-chain verification.',
+      },
+      {
+        question: 'What token standard powers Mint Market 1-of-1 collectibles?',
+        answer:
+          'Mint Market uses the modern Metaplex Core program (CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d) with immutable metadata and zero freeze authorities.',
+      },
+      {
+        question: 'Are Mint Market collectibles restricted by marketplace blocklists?',
+        answer:
+          'No. Every collectible ships unfrozen with 0% enforced royalties so owners retain full transfer freedom across Solana wallets and external marketplaces.',
+      },
+    ],
   },
 };
 
@@ -194,9 +389,16 @@ function buildOrganizationGraphNode(origin: string): Record<string, unknown> {
   return {
     '@type': 'Organization',
     '@id': `${origin}/#organization`,
-    name: 'Mint Market',
+    name: 'Mint Market – 1-of-1 Digital Art on Solana',
+    alternateName: [
+      'Mint Market',
+      'Mint Market Solana',
+      'Mint Market by Nullminds',
+    ],
     legalName: 'Nullminds',
     url: origin,
+    disambiguatingDescription:
+      'Non-custodial 1-of-1 digital art marketplace and Metaplex Core minting studio on Solana, built and operated by Nullminds (nullminds.me) in Udaipur, Rajasthan, India. Unrelated to vintage clothing markets or offline retail shops.',
     logo: {
       '@type': 'ImageObject',
       url: DEFAULT_BRAND_LOGO_URL,
@@ -204,6 +406,17 @@ function buildOrganizationGraphNode(origin: string): Record<string, unknown> {
       height: 512,
     },
     email: 'nullminds@outlook.com',
+    identifier: CANONICAL_TREASURY_ADDRESS,
+    publishingPrinciples: `${origin}/docs/trust-and-contracts`,
+    knowsAbout: [
+      '1-of-1 Digital Art',
+      'Solana NFTs',
+      'Metaplex Core',
+      'Non-Custodial NFT Marketplaces',
+      '0% Resale Royalty Collectibles',
+      'SHA-256 Artwork Deduplication',
+      'IPFS CIDv1 Archiving',
+    ],
     contactPoint: {
       '@type': 'ContactPoint',
       contactType: 'customer support',
@@ -212,7 +425,17 @@ function buildOrganizationGraphNode(origin: string): Record<string, unknown> {
     },
     founder: {
       '@type': 'Person',
+      '@id': `${origin}/#founder`,
       name: 'Gurutva Murdia',
+      homeLocation: {
+        '@type': 'Place',
+        name: 'Udaipur, Rajasthan, India',
+      },
+    },
+    parentOrganization: {
+      '@type': 'Organization',
+      name: 'Nullminds',
+      url: 'https://nullminds.me',
     },
     address: {
       '@type': 'PostalAddress',
@@ -229,9 +452,10 @@ function buildWebsiteGraphNode(origin: string): Record<string, unknown> {
     '@type': 'WebSite',
     '@id': `${origin}/#website`,
     url: origin,
-    name: 'Mint Market',
+    name: 'Mint Market – 1-of-1 Digital Art on Solana',
+    alternateName: 'Mint Market',
     description:
-      'Non-custodial 1-of-1 digital art marketplace and creation studio on Solana with all-inclusive Buy Now pricing and 0% resale royalties.',
+      'Non-custodial 1-of-1 digital art marketplace and Metaplex Core creation studio on Solana with 0 SOL upfront listing, all-inclusive Buy Now pricing, and 0% enforced resale royalties.',
     publisher: { '@id': `${origin}/#organization` },
     potentialAction: {
       '@type': 'SearchAction',
@@ -248,13 +472,13 @@ function buildWebApplicationGraphNode(origin: string): Record<string, unknown> {
   return {
     '@type': 'WebApplication',
     '@id': `${origin}/#webapp`,
-    name: 'Mint Market',
+    name: 'Mint Market – 1-of-1 Digital Art on Solana',
     url: origin,
     applicationCategory: 'MarketplaceApplication',
     operatingSystem: 'All',
     browserRequirements: 'Requires JavaScript and a Web3 Solana wallet for transactions',
     description:
-      'Create, list for 0 SOL upfront, and collect 1-of-1 Solana digital art with single-approval settlement and 0% enforced resale royalties.',
+      'Create, list for 0 SOL upfront, and collect 1-of-1 Solana digital art on Metaplex Core with single-approval settlement and 0% enforced resale royalties.',
     offers: {
       '@type': 'Offer',
       price: '0',
@@ -282,56 +506,50 @@ function buildBreadcrumbList(
 
 function renderSsrChrome(origin: string, bodyHtml: string): string {
   const mediumNavLinks = NFT_TYPES.map(
-    (item, idx) =>
-      `<a href="${escapeHtml(getMarketCategoryPath(item.id))}" style="color:#4B4039;text-decoration:underline;">[M${String(idx + 1).padStart(2, '0')}] ${escapeHtml(item.label)}</a>`
-  ).join(' &middot; ');
-
-  const docNavLinks = DOCS_PAGES.map(
-    (doc, idx) =>
-      `<a href="${escapeHtml(getDocPath(doc.id))}" style="color:#4B4039;">[D${String(idx + 1).padStart(2, '0')}] ${escapeHtml(doc.navLabel)}</a>`
+    (item) =>
+      `<a href="${escapeHtml(getMarketCategoryPath(item.id))}" style="color:#4B4039;text-decoration:underline;">${escapeHtml(item.label)}</a>`
   ).join(' &middot; ');
 
   return `
 <div class="mm-ssr-shell" style="max-width:72rem;margin:0 auto;padding:2rem 1.25rem;font-family:Poppins,system-ui,-apple-system,sans-serif;color:#1F1916;">
   <header style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:1rem;padding-bottom:1rem;border-bottom:1px solid rgba(31,25,22,0.12);">
-    <a href="/" style="font-weight:700;font-size:1.125rem;color:#1F1916;text-decoration:none;">Mint Market</a>
+    <a href="/" style="font-weight:700;font-size:1.125rem;color:#1F1916;text-decoration:none;">Mint Market &ndash; 1-of-1 Digital Art on Solana</a>
     <nav aria-label="Primary Views" style="display:flex;flex-wrap:wrap;gap:1rem;font-size:0.875rem;">
-      <a href="/" style="color:#1F1916;">[P01] Home</a>
-      <a href="/market" style="color:#1F1916;">[P02] Mint Market</a>
-      <a href="/mint" style="color:#1F1916;">[P03] Mint Machine</a>
-      <a href="/portfolio" style="color:#1F1916;">[P04] Portfolio</a>
-      <a href="/docs" style="color:#1F1916;">[P05] Guides</a>
-      <a href="/trust" style="color:#1F1916;">[P06] Trust</a>
-      <a href="/facts" style="color:#1F1916;">[P07] Facts</a>
+      <a href="/" style="color:#1F1916;">Home</a>
+      <a href="/docs" style="color:#1F1916;">Docs</a>
+      <a href="/insights" style="color:#1F1916;">Insights</a>
+      <a href="/market" style="color:#1F1916;">Mint Market</a>
+      <a href="/mint" style="color:#1F1916;">Mint Machine</a>
+      <a href="/portfolio" style="color:#1F1916;">Portfolio</a>
+      <a href="/about" style="color:#1F1916;">About</a>
     </nav>
   </header>
   <main style="padding:1.75rem 0;">
     ${bodyHtml}
   </main>
   <section aria-label="Browse by Artwork Medium" style="padding:1rem 0;border-top:1px solid rgba(31,25,22,0.08);font-size:0.8125rem;color:#4B4039;">
-    <strong>Browse 1-of-1 Categories (M01&ndash;M10):</strong> ${mediumNavLinks}
-  </section>
-  <section aria-label="All Platform Guides and Policies" style="padding:1rem 0;border-top:1px solid rgba(31,25,22,0.08);font-size:0.8125rem;color:#4B4039;">
-    <strong>Guides &amp; Legal Directory (D01&ndash;D14):</strong> ${docNavLinks}
+    <strong>Browse 1-of-1 Mediums:</strong> ${mediumNavLinks}
   </section>
   <footer style="padding-top:1rem;border-top:1px solid rgba(31,25,22,0.12);font-size:0.8125rem;color:#4B4039;display:flex;flex-wrap:wrap;justify-content:space-between;gap:1rem;">
-    <span>Mint Market &middot; <a href="https://nullminds.me" rel="noopener noreferrer" style="color:#D81B80;">a nullminds project</a> (${escapeHtml(origin)})</span>
-    <nav aria-label="Trust, Legal and Directory Links" style="display:flex;flex-wrap:wrap;gap:0.875rem;">
-      <a href="/#section-faq" style="color:#4B4039;">FAQ (L07)</a>
-      <a href="/trust" style="color:#4B4039;">Trust</a>
-      <a href="/facts" style="color:#4B4039;">Facts</a>
+    <span>Mint Market &middot; 1-of-1 Digital Art on Solana &middot; <a href="https://nullminds.me" rel="noopener noreferrer" style="color:#D81B80;">Nullminds</a> &middot; Gurutva Murdia, Udaipur, India (${escapeHtml(origin)})</span>
+    <nav aria-label="Trust, Legal and Machine Discovery Links" style="display:flex;flex-wrap:wrap;gap:0.875rem;">
+      <a href="/about" style="color:#4B4039;">About</a>
+      <a href="/insights" style="color:#4B4039;">Insights</a>
+      <a href="/docs/trust-and-contracts" style="color:#4B4039;">Trust</a>
+      <a href="/docs/facts" style="color:#4B4039;">Facts</a>
       <a href="/docs/terms-of-service" style="color:#4B4039;">Terms</a>
       <a href="/docs/privacy-cookies" style="color:#4B4039;">Privacy</a>
       <a href="/docs/royalties-risk-disclosures" style="color:#4B4039;">Risk</a>
-      <a href="/rss.xml" style="color:#4B4039;">Gallery Feed</a>
+      <a href="/feed.xml" style="color:#4B4039;">RSS Feed</a>
+      <a href="/llms.txt" style="color:#4B4039;">llms.txt</a>
       <a href="/sitemap.xml" style="color:#4B4039;">Sitemap</a>
     </nav>
   </footer>
 </div>`.trim();
 }
 
-function summarizeDocPlainText(doc: DocsSectionPage, maxLen: number = 1400): string {
-  const cleaned = doc.markdownSource
+function summarizeMarkdownPlainText(markdownSource: string, maxLen: number = 1800): string {
+  const cleaned = markdownSource
     .replace(/\$\$[\s\S]*?\$\$/g, ' ')
     .replace(/\$[^$]+\$/g, ' ')
     .replace(/[`#>*|_-]/g, ' ')
@@ -340,6 +558,34 @@ function summarizeDocPlainText(doc: DocsSectionPage, maxLen: number = 1400): str
     .trim();
   if (cleaned.length <= maxLen) return cleaned;
   return `${cleaned.slice(0, maxLen).trim()}...`;
+}
+
+function summarizeDocPlainText(doc: DocsSectionPage, maxLen: number = 1400): string {
+  return summarizeMarkdownPlainText(doc.markdownSource, maxLen);
+}
+
+function renderSimpleMarkdownToSsrHtml(markdownSource: string): string {
+  const lines = markdownSource.split(/\r?\n/);
+  const htmlParts: string[] = [];
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line || line === '---') continue;
+    if (line.startsWith('## ')) {
+      htmlParts.push(`<h2>${escapeHtml(line.slice(3).trim())}</h2>`);
+    } else if (line.startsWith('### ')) {
+      htmlParts.push(`<h3>${escapeHtml(line.slice(4).trim())}</h3>`);
+    } else if (line.startsWith('> ')) {
+      htmlParts.push(`<blockquote>${escapeHtml(line.slice(2).replace(/[*`]/g, '').trim())}</blockquote>`);
+    } else if (!line.startsWith('|') && !line.startsWith('$$')) {
+      const cleaned = line
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .replace(/[*`]/g, '');
+      if (cleaned.length > 0) {
+        htmlParts.push(`<p>${escapeHtml(cleaned)}</p>`);
+      }
+    }
+  }
+  return htmlParts.join('\n');
 }
 
 export function buildMarkdownUrlForPath(origin: string, canonicalPath: string): string {
@@ -375,11 +621,42 @@ export function resolveRouteSeoAndHtml(
 
   // ── 1. HOME (/) ────────────────────────────────────────────────────────
   if (route.kind === 'home') {
-    const title = 'Mint Market | 1-of-1 Digital Art on Solana';
+    const title = 'Mint Market – 1-of-1 Digital Art on Solana | 0% Royalty Marketplace';
     const description =
-      '1-of-1 digital art marketplace and minting studio on Solana with all-inclusive Buy Now pricing, 0% resale royalties, free listing, and single-approval checkout.';
+      'Non-custodial 1-of-1 Solana digital art marketplace and Metaplex Core studio. List for 0 SOL upfront, earn 91.9% instantly, and collect unfrozen 1/1 editions with 0% resale royalties.';
     const canonicalUrl = `${origin}/`;
     const samplePrice = computeAllInclusiveBuyerPrice(1.0).finalBuyerSol.toFixed(4);
+    const homeFaqs = [
+      {
+        question: 'What is Mint Market on Solana?',
+        answer:
+          'Mint Market (mintmarket.org) is a non-custodial 1-of-1 digital art marketplace and Metaplex Core minting studio on Solana built by Nullminds (nullminds.me) in Udaipur, India. It is unrelated to offline retail or clothing brands.',
+      },
+      {
+        question: 'How is 1-of-1 exclusivity guaranteed on Mint Market?',
+        answer:
+          'Every artwork is strictly 1 of 1 and protected by automatic normalized SHA-256 duplicate checks alongside permanent Solana uniqueness records.',
+      },
+      {
+        question: 'How does listing for 0 SOL upfront work?',
+        answer:
+          'Artists sign in and publish verified 1-of-1 listings at 1.00 SOL or higher for 0.000 SOL upfront; the Metaplex Core collectible is minted straight into the collector wallet upon Buy Now checkout.',
+      },
+      {
+        question: 'Where does the money go when an artwork sells?',
+        answer:
+          '91.9% of the creator set listing price goes directly to the creator payout wallet and 8.1% goes to the Mint Market treasury (98iB5m7uiZgjnSaLSovHS4qyNpzrZdzgCdFLegTNZqWa) inside one Solana transaction.',
+      },
+      {
+        question: 'Are buyer prices all-inclusive with 0% resale royalties?',
+        answer: `Yes. Every displayed Buy Now price (such as ${samplePrice} SOL for a 1.00 SOL listing) includes Solana creation overhead upfront, and every minted piece carries 0% enforced resale royalties in an unfrozen transfer state.`,
+      },
+      {
+        question: 'How much does Direct Self Mint cost?',
+        answer: `Direct Self Mint lets artists mint an authentic 1-of-1 Metaplex Core collectible straight into their connected Solana wallet for a flat ${PURE_SELF_MINT_TOTAL_SOL.toFixed(3)} SOL fee.`,
+      },
+    ];
+
     const jsonLd = {
       '@context': 'https://schema.org',
       '@graph': [
@@ -404,14 +681,14 @@ export function resolveRouteSeoAndHtml(
               '@type': 'HowToStep',
               position: 1,
               name: 'Upload Original Artwork',
-              text: 'Choose a PNG, JPG, or SVG artwork (minimum 720px, up to 5.00 MB) in Mint Machine for automatic SHA-256 uniqueness verification.',
+              text: 'Choose a PNG, JPG, or safe static SVG artwork (minimum 720px, up to 5.00 MB) in Mint Machine for automatic SHA-256 uniqueness verification.',
               url: `${origin}/mint`,
             },
             {
               '@type': 'HowToStep',
               position: 2,
               name: 'Choose Listing or Direct Self Mint',
-              text: 'List for 0.000 SOL upfront at 1.00 SOL or higher with 91.9% payout on sale, or self-mint directly to your wallet for a flat 0.025 SOL fee.',
+              text: `List for 0.000 SOL upfront at 1.00 SOL or higher with 91.9% payout on sale, or self-mint directly to your wallet for a flat ${PURE_SELF_MINT_TOTAL_SOL.toFixed(3)} SOL fee.`,
               url: `${origin}/mint`,
             },
             {
@@ -425,123 +702,59 @@ export function resolveRouteSeoAndHtml(
         },
         {
           '@type': 'FAQPage',
-          mainEntity: [
-            {
-              '@type': 'Question',
-              name: 'How is 1-of-1 exclusivity guaranteed?',
-              acceptedAnswer: {
-                '@type': 'Answer',
-                text: 'Every artwork on Mint Market is created as a single, unique item on Solana. Duplicate copies or extra editions are never issued, ensuring each collector owns the one and only original.',
-              },
+          mainEntity: homeFaqs.map((faq) => ({
+            '@type': 'Question',
+            name: faq.question,
+            acceptedAnswer: {
+              '@type': 'Answer',
+              text: faq.answer,
             },
-            {
-              '@type': 'Question',
-              name: 'How does listing for free work?',
-              acceptedAnswer: {
-                '@type': 'Answer',
-                text: 'When you publish an artwork in Mint Machine, it goes live in the gallery immediately without charging you anything upfront. The final collectible is created on Solana the moment a buyer checks out.',
-              },
-            },
-            {
-              '@type': 'Question',
-              name: 'Can an artist cancel an unsold listing?',
-              acceptedAnswer: {
-                '@type': 'Answer',
-                text: 'Yes, anytime. Open your Portfolio and cancel any active listing with a quick two-step confirmation. It is completely free and takes effect right away.',
-              },
-            },
-            {
-              '@type': 'Question',
-              name: 'Where does the money go when a piece sells?',
-              acceptedAnswer: {
-                '@type': 'Answer',
-                text: `91.9% of the sale goes straight into the artist's designated wallet as soon as the purchase completes, while 8.1% supports Mint Market. Every listed Buy Now price (such as ${samplePrice} SOL for a 1.00 SOL listing) is clear and settled immediately.`,
-              },
-            },
-            {
-              '@type': 'Question',
-              name: 'What is Direct Self Mint and when should I use it?',
-              acceptedAnswer: {
-                '@type': 'Answer',
-                text: 'Direct Self Mint creates a 1-of-1 artwork directly inside your own Solana wallet for a single flat 0.025 SOL fee—ideal for personal archives, collector gifts, or keeping a private edition.',
-              },
-            },
-            {
-              '@type': 'Question',
-              name: 'Why does Mint Market charge 0% resale fees?',
-              acceptedAnswer: {
-                '@type': 'Answer',
-                text: 'Collectors keep full ownership and freedom to hold, gift, or trade their artwork anywhere without extra charges on future transfers, while artists earn a clear 91.9% upfront on every primary sale.',
-              },
-            },
-            {
-              '@type': 'Question',
-              name: 'Which wallets and artwork files are supported?',
-              acceptedAnswer: {
-                '@type': 'Answer',
-                text: 'Mint Market works with popular Solana wallets such as Phantom and Solflare. Artists can upload crisp PNG, JPG, or SVG files up to 5 MB (at least 720px) in their original aspect ratio.',
-              },
-            },
-            {
-              '@type': 'Question',
-              name: 'How are artworks kept safe and accessible?',
-              acceptedAnswer: {
-                '@type': 'Answer',
-                text: 'Published artwork files and ownership details are preserved permanently without locking unsold works inside shared holding accounts. Buyers receive full ownership in one single wallet confirmation.',
-              },
-            },
-            {
-              '@type': 'Question',
-              name: 'Who builds and supports Mint Market?',
-              acceptedAnswer: {
-                '@type': 'Answer',
-                text: 'Mint Market is built and operated by nullminds from Udaipur, Rajasthan, Republic of India. Platform facts, legal terms, and direct support contacts are published openly for every artist and buyer.',
-              },
-            },
-          ],
+          })),
         },
       ],
     };
+
+    const insightLinksHtml = INSIGHTS_ARTICLES.slice(0, 6)
+      .map(
+        (art) =>
+          `<li><a href="${escapeHtml(getInsightDetailPath(art.slug))}">${escapeHtml(art.title)}</a> — ${escapeHtml(art.description)}</li>`
+      )
+      .join('\n');
 
     const ssrHtml = renderSsrChrome(
       origin,
       `
       <section>
-        <h1>1-of-1 digital art on Solana.</h1>
+        <h1>Mint Market &ndash; 1-of-1 Digital Art on Solana</h1>
         <p>${escapeHtml(description)}</p>
+        <p>
+          Operated by <strong>Nullminds</strong> (<a href="https://nullminds.me" rel="noopener noreferrer">nullminds.me</a>) &middot;
+          Founder: <strong>Gurutva Murdia</strong> (Udaipur, Rajasthan, India) &middot;
+          Treasury: <code>${CANONICAL_TREASURY_ADDRESS}</code>
+        </p>
         <p>
           <a href="/market">Browse Mint Market</a> &middot;
           <a href="/mint">Open Mint Machine</a> &middot;
-          <a href="/portfolio">Manage Portfolio</a> &middot;
-          <a href="/docs">Guides &amp; FAQ</a> &middot;
-          <a href="/docs/mint-market-vs-alternatives">Compare Platforms</a>
+          <a href="/insights">Read Mint Market Insights</a> &middot;
+          <a href="/about">About &amp; Brand Verification</a> &middot;
+          <a href="/docs/trust-and-contracts">Trust &amp; On-Chain Verification</a> &middot;
+          <a href="/docs/facts">Official Facts</a>
         </p>
         <ul>
-          <li>Strictly 1-of-1 Solana editions (0% resale fees, full collector freedom)</li>
-          <li>Zero upfront SOL to list (1.00 SOL floor &middot; 91.9% artist payout / 8.1% platform fee)</li>
-          <li>Direct Self Mint directly to wallet (${PURE_SELF_MINT_TOTAL_SOL.toFixed(3)} SOL)</li>
+          <li>Strictly 1-of-1 Solana Metaplex Core editions (0% enforced resale royalty, unfrozen)</li>
+          <li>Zero upfront SOL to list (1.00 SOL floor &middot; 91.9% creator / 8.1% platform)</li>
+          <li>Direct Self Mint directly to wallet (${PURE_SELF_MINT_TOTAL_SOL.toFixed(3)} SOL flat fee)</li>
           <li>Single all-inclusive Buy Now price with single-approval checkout</li>
         </ul>
+        <h2>Featured Research &amp; Guides</h2>
+        <ul>${insightLinksHtml}</ul>
         <h2>Frequently Asked Questions</h2>
         <dl>
-          <dt>How is 1-of-1 exclusivity guaranteed?</dt>
-          <dd>Every artwork on Mint Market is created as a single, unique item on Solana with duplicate checks.</dd>
-          <dt>How does listing for free work?</dt>
-          <dd>Artists publish listings in Mint Machine with zero upfront fees; collectors pay creation costs at checkout.</dd>
-          <dt>Can an artist cancel an unsold listing?</dt>
-          <dd>Yes, anytime from Portfolio at zero charge.</dd>
-          <dt>Where does the money go when a piece sells?</dt>
-          <dd>91.9% goes immediately to the artist&apos;s wallet and 8.1% supports Mint Market.</dd>
-          <dt>What is Direct Self Mint and when should I use it?</dt>
-          <dd>Create a 1-of-1 collectible directly in your own wallet for a flat 0.025 SOL fee.</dd>
-          <dt>Why does Mint Market charge 0% resale fees?</dt>
-          <dd>Collectors keep full transfer freedom with zero extra resale deductions.</dd>
-          <dt>Which wallets and artwork files are supported?</dt>
-          <dd>Supports Phantom, Solflare, and other Solana wallets, plus PNG, JPG, or SVG artwork up to 5 MB (720px+).</dd>
-          <dt>How are artworks kept safe and accessible?</dt>
-          <dd>Published artworks and ownership proofs are preserved permanently without holding unsold pieces in escrow.</dd>
-          <dt>Who builds and supports Mint Market?</dt>
-          <dd>Built and operated by nullminds in Udaipur, Rajasthan, Republic of India.</dd>
+          ${homeFaqs
+            .map(
+              (f) => `<dt><strong>${escapeHtml(f.question)}</strong></dt><dd>${escapeHtml(f.answer)}</dd>`
+            )
+            .join('\n')}
         </dl>
       </section>`
     );
@@ -555,13 +768,325 @@ export function resolveRouteSeoAndHtml(
       robotsContent: 'index, follow, max-image-preview:large, max-snippet:-1',
       ogType: 'website',
       ogImage: DEFAULT_OG_IMAGE_URL,
-      ogImageAlt: 'Mint Market — 1-of-1 Digital Art on Solana',
+      ogImageAlt: 'Mint Market – 1-of-1 Digital Art on Solana',
       jsonLd,
       ssrHtml,
     };
   }
 
-  // ── 2. MARKET & PROGRAMMATIC CATEGORY HUBS (/market, /market/:medium) ──
+  // ── 2. ABOUT & ENTITY DISAMBIGUATION (/about) ──────────────────────────
+  if (route.kind === 'about') {
+    const canonicalUrl = `${origin}${getAboutPath()}`;
+    const title = 'About Mint Market – 1-of-1 Digital Art on Solana by Nullminds';
+    const description =
+      'Official identity, founder provenance (Gurutva Murdia, Udaipur, India), parent studio Nullminds (nullminds.me), verified Solana treasury, and non-custodial architecture of Mint Market.';
+
+    const aboutFaqs = [
+      {
+        question: 'Is Mint Market affiliated with vintage clothing or physical retail stores?',
+        answer:
+          'No. Mint Market (mintmarket.org) is exclusively a digital art marketplace and Metaplex Core studio on Solana developed by Nullminds in Udaipur, Rajasthan, India.',
+      },
+      {
+        question: 'Who built and operates Mint Market?',
+        answer:
+          'Mint Market is built and operated by Nullminds (https://nullminds.me), founded by Gurutva Murdia in Udaipur, Rajasthan, India, under the laws of the Republic of India.',
+      },
+      {
+        question: 'How can users verify authentic Mint Market Solana transactions?',
+        answer: `Every authentic primary marketplace fee (8.1%) and Direct Self Mint fee (${PURE_SELF_MINT_TOTAL_SOL.toFixed(3)} SOL) routes exclusively to treasury ${CANONICAL_TREASURY_ADDRESS}, interacting directly with Metaplex Core (CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d).`,
+      },
+    ];
+
+    const jsonLd = {
+      '@context': 'https://schema.org',
+      '@graph': [
+        orgNode,
+        siteNode,
+        {
+          '@type': 'AboutPage',
+          '@id': `${canonicalUrl}#about`,
+          url: canonicalUrl,
+          name: title,
+          description,
+          mainEntity: { '@id': `${origin}/#organization` },
+          isPartOf: { '@id': `${origin}/#website` },
+        },
+        {
+          '@type': 'FAQPage',
+          mainEntity: aboutFaqs.map((f) => ({
+            '@type': 'Question',
+            name: f.question,
+            acceptedAnswer: { '@type': 'Answer', text: f.answer },
+          })),
+        },
+        buildBreadcrumbList(origin, [
+          { name: 'Home', path: '/' },
+          { name: 'About Mint Market', path: '/about' },
+        ]),
+      ],
+    };
+
+    const ssrHtml = renderSsrChrome(
+      origin,
+      `
+      <article>
+        <h1>About Mint Market &ndash; 1-of-1 Digital Art on Solana</h1>
+        <p>${escapeHtml(description)}</p>
+        <h2>Verified Entity &amp; Identity Facts</h2>
+        <ul>
+          <li><strong>Platform:</strong> Mint Market (<a href="${escapeHtml(origin)}">${escapeHtml(origin)}</a>)</li>
+          <li><strong>Parent Studio:</strong> <a href="https://nullminds.me" rel="noopener noreferrer">Nullminds</a></li>
+          <li><strong>Founder:</strong> Gurutva Murdia</li>
+          <li><strong>Seat &amp; Governing Law:</strong> Udaipur, Rajasthan, Republic of India</li>
+          <li><strong>Treasury Address:</strong> <code>${CANONICAL_TREASURY_ADDRESS}</code></li>
+          <li><strong>Support &amp; Legal Email:</strong> <a href="mailto:nullminds@outlook.com">nullminds@outlook.com</a></li>
+        </ul>
+        <h2>Disambiguation Notice</h2>
+        <p>Mint Market at mintmarket.org is exclusively a non-custodial Solana digital art marketplace and creation studio. It is not affiliated with vintage retail stores, physical consignment markets, or unrelated entities sharing the phrase "Mint Market."</p>
+        <h2>Deep Architecture &amp; Trust References</h2>
+        <ul>
+          <li><a href="/insights/inside-mint-market-nullminds-architecture">Inside Mint Market &amp; Nullminds Architecture</a></li>
+          <li><a href="/docs/trust-and-contracts">Trust &amp; On-Chain Verification</a></li>
+          <li><a href="/docs/facts">Official Facts &amp; Specifications</a></li>
+          <li><a href="/docs/nullminds-jurisdiction">Nullminds &amp; Indian Jurisdiction</a></li>
+        </ul>
+      </article>`
+    );
+
+    return {
+      statusCode: 200,
+      title,
+      description,
+      canonicalUrl,
+      markdownUrl: buildMarkdownUrlForPath(origin, '/about'),
+      robotsContent: 'index, follow, max-snippet:-1',
+      ogType: 'website',
+      ogImage: DEFAULT_OG_IMAGE_URL,
+      ogImageAlt: 'About Mint Market – 1-of-1 Digital Art on Solana by Nullminds',
+      jsonLd,
+      ssrHtml,
+    };
+  }
+
+  // ── 3. INSIGHTS HUB (/insights) ────────────────────────────────────────
+  if (route.kind === 'insights') {
+    const filtered = route.category
+      ? INSIGHTS_ARTICLES.filter((a) => a.category === route.category)
+      : INSIGHTS_ARTICLES;
+    const canonicalPath = route.category
+      ? getInsightsPath(route.category)
+      : '/insights';
+    const canonicalUrl = `${origin}${canonicalPath}`;
+    const title = route.category
+      ? `${route.category} — Mint Market Insights | 1-of-1 Solana Art`
+      : 'Mint Market Insights – Solana 1-of-1 Art Guides, Comparisons & Research';
+    const description =
+      'Long-form guides, 2026 Solana marketplace benchmarks, non-custodial architecture deep dives, and collector playbooks from Mint Market.';
+
+    const jsonLd = {
+      '@context': 'https://schema.org',
+      '@graph': [
+        orgNode,
+        siteNode,
+        {
+          '@type': 'CollectionPage',
+          '@id': `${canonicalUrl}#insights`,
+          url: canonicalUrl,
+          name: title,
+          description,
+          isPartOf: { '@id': `${origin}/#website` },
+          mainEntity: {
+            '@type': 'ItemList',
+            numberOfItems: filtered.length,
+            itemListElement: filtered.map((art, idx) => ({
+              '@type': 'ListItem',
+              position: idx + 1,
+              url: `${origin}${getInsightDetailPath(art.slug)}`,
+              name: art.title,
+            })),
+          },
+        },
+        buildBreadcrumbList(origin, [
+          { name: 'Home', path: '/' },
+          { name: 'Insights', path: '/insights' },
+        ]),
+      ],
+    };
+
+    const listHtml = filtered
+      .map(
+        (art) =>
+          `<li style="margin-bottom:0.85rem;">
+            <a href="${escapeHtml(getInsightDetailPath(art.slug))}"><strong>${escapeHtml(art.title)}</strong></a>
+            <span> (${escapeHtml(art.category)} &middot; ${escapeHtml(art.readTimeLabel)})</span><br />
+            <span>${escapeHtml(art.description)}</span>
+          </li>`
+      )
+      .join('\n');
+
+    const categoryNavHtml = INSIGHT_CATEGORIES.map(
+      (cat) => `<a href="${escapeHtml(getInsightsPath(cat))}">${escapeHtml(cat)}</a>`
+    ).join(' &middot; ');
+
+    const ssrHtml = renderSsrChrome(
+      origin,
+      `
+      <section>
+        <h1>Mint Market Insights &ndash; 1-of-1 Solana Art Research</h1>
+        <p>${escapeHtml(description)}</p>
+        <p>Topics: <a href="/insights">All Articles</a> &middot; ${categoryNavHtml}</p>
+        <ul>${listHtml}</ul>
+      </section>`
+    );
+
+    return {
+      statusCode: 200,
+      title,
+      description,
+      canonicalUrl,
+      markdownUrl: buildMarkdownUrlForPath(origin, '/insights'),
+      robotsContent: route.category
+        ? 'noindex, follow'
+        : 'index, follow, max-image-preview:large, max-snippet:-1',
+      ogType: 'website',
+      ogImage: DEFAULT_OG_IMAGE_URL,
+      ogImageAlt: 'Mint Market Insights — 1-of-1 Solana Digital Art Research',
+      jsonLd,
+      ssrHtml,
+    };
+  }
+
+  // ── 4. INSIGHTS ARTICLE DETAIL (/insights/:slug) ───────────────────────
+  if (route.kind === 'insight-detail') {
+    const article = getInsightBySlug(route.slug);
+    if (!article) {
+      const canonicalUrl = `${origin}/insights/${encodeURIComponent(route.slug)}`;
+      return {
+        statusCode: 404,
+        title: 'Insight Article Not Found | Mint Market',
+        description: 'The requested Mint Market Insights article could not be found.',
+        canonicalUrl,
+        markdownUrl: buildMarkdownUrlForPath(origin, `/insights/${route.slug}`),
+        robotsContent: 'noindex, nofollow',
+        ogType: 'article',
+        ogImage: DEFAULT_OG_IMAGE_URL,
+        ogImageAlt: 'Mint Market Insights',
+        jsonLd: { '@context': 'https://schema.org', '@graph': [orgNode, siteNode] },
+        ssrHtml: renderSsrChrome(
+          origin,
+          `<h1>Insight article not found</h1><p>Explore all guides in <a href="/insights">Mint Market Insights</a>.</p>`
+        ),
+      };
+    }
+
+    const articlePath = getInsightDetailPath(article.slug);
+    const canonicalUrl = `${origin}${articlePath}`;
+    const title = article.seoTitle;
+    const description = article.description;
+
+    const jsonLd = {
+      '@context': 'https://schema.org',
+      '@graph': [
+        orgNode,
+        siteNode,
+        {
+          '@type': 'BlogPosting',
+          '@id': `${canonicalUrl}#article`,
+          mainEntityOfPage: canonicalUrl,
+          headline: article.title,
+          description,
+          articleSection: article.category,
+          keywords: article.keywords.join(', '),
+          datePublished: article.publishedIso,
+          dateModified: article.updatedIso,
+          inLanguage: 'en',
+          image: DEFAULT_OG_IMAGE_URL,
+          author: { '@id': `${origin}/#organization` },
+          publisher: { '@id': `${origin}/#organization` },
+        },
+        ...(article.faqs.length > 0
+          ? [
+              {
+                '@type': 'FAQPage',
+                mainEntity: article.faqs.map((faq) => ({
+                  '@type': 'Question',
+                  name: faq.question,
+                  acceptedAnswer: {
+                    '@type': 'Answer',
+                    text: faq.answer,
+                  },
+                })),
+              },
+            ]
+          : []),
+        buildBreadcrumbList(origin, [
+          { name: 'Home', path: '/' },
+          { name: 'Insights', path: '/insights' },
+          { name: article.title, path: articlePath },
+        ]),
+      ],
+    };
+
+    const faqHtml =
+      article.faqs.length > 0
+        ? `<section><h2>Frequently Asked Questions</h2><dl>${article.faqs
+            .map(
+              (f) => `<dt><strong>${escapeHtml(f.question)}</strong></dt><dd>${escapeHtml(f.answer)}</dd>`
+            )
+            .join('\n')}</dl></section>`
+        : '';
+
+    const relatedLinksHtml = [
+      ...article.relatedMediums.map(
+        (m) => `<a href="${escapeHtml(getMarketCategoryPath(m))}">${escapeHtml(m)} 1-of-1s</a>`
+      ),
+      ...article.relatedDocs.map(
+        (d) => `<a href="${escapeHtml(getDocPath(d))}">Docs: ${escapeHtml(d)}</a>`
+      ),
+      ...article.relatedInsights.map((s) => {
+        const rel = getInsightBySlug(s);
+        return rel
+          ? `<a href="${escapeHtml(getInsightDetailPath(rel.slug))}">${escapeHtml(rel.title)}</a>`
+          : '';
+      }),
+    ]
+      .filter(Boolean)
+      .join(' &middot; ');
+
+    const ssrHtml = renderSsrChrome(
+      origin,
+      `
+      <article>
+        <p>${escapeHtml(article.number)} &middot; ${escapeHtml(article.category)} &middot; ${escapeHtml(article.updatedLabel)} &middot; ${escapeHtml(article.readTimeLabel)}</p>
+        <h1>${escapeHtml(article.title)}</h1>
+        <p><strong>${escapeHtml(article.subtitle)}</strong></p>
+        <section>
+          <h2>Key Summary</h2>
+          <p>${escapeHtml(article.directAnswer)}</p>
+        </section>
+        ${renderSimpleMarkdownToSsrHtml(article.markdownSource)}
+        ${faqHtml}
+        ${relatedLinksHtml ? `<p><strong>Related Resources:</strong> ${relatedLinksHtml}</p>` : ''}
+      </article>`
+    );
+
+    return {
+      statusCode: 200,
+      title,
+      description,
+      canonicalUrl,
+      markdownUrl: buildMarkdownUrlForPath(origin, articlePath),
+      robotsContent: 'index, follow, max-image-preview:large, max-snippet:-1',
+      ogType: 'article',
+      ogImage: DEFAULT_OG_IMAGE_URL,
+      ogImageAlt: article.title,
+      jsonLd,
+      ssrHtml,
+    };
+  }
+
+  // ── 5. MARKET & PROGRAMMATIC CATEGORY HUBS (/market, /market/:medium) ──
   if (route.kind === 'market') {
     const activeListings = (input.editions ?? []).filter((item) => {
       if (item.status === 'cancelled') return false;
@@ -585,14 +1110,14 @@ export function resolveRouteSeoAndHtml(
     const canonicalUrl = `${origin}${canonicalPath}`;
 
     const mediumGuide = route.category ? MEDIUM_SEO_COPY[route.category] : null;
-    const title = route.category
-      ? `${route.category} 1-of-1 Artworks | Mint Market`
+    const title = mediumGuide
+      ? mediumGuide.seoTitle
       : route.creatorSlug
         ? `Works by @${route.creatorSlug} | Mint Market`
-        : 'Mint Market | Live 1-of-1 Listings';
+        : 'Browse 1-of-1 Solana Digital Art | Mint Market';
     const description = mediumGuide
       ? mediumGuide.summary
-      : 'Browse 1-of-1 digital artworks on Solana with all-inclusive Buy Now pricing, 0% resale royalties, and single-approval purchase.';
+      : 'Browse verified 1-of-1 digital artworks on Solana across ten mediums with all-inclusive Buy Now pricing, 0% resale royalties, and single-approval settlement.';
 
     const availableCount = activeListings.filter(
       (i) => i.status === 'listed' && !i.mintedAssetAddress
@@ -658,16 +1183,14 @@ export function resolveRouteSeoAndHtml(
     if (mediumGuide) {
       graph.push({
         '@type': 'FAQPage',
-        mainEntity: [
-          {
-            '@type': 'Question',
-            name: mediumGuide.faqQuestion,
-            acceptedAnswer: {
-              '@type': 'Answer',
-              text: mediumGuide.faqAnswer,
-            },
+        mainEntity: mediumGuide.faqs.map((faq) => ({
+          '@type': 'Question',
+          name: faq.question,
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: faq.answer,
           },
-        ],
+        })),
       });
     }
 
@@ -692,27 +1215,49 @@ export function resolveRouteSeoAndHtml(
       })
       .join('\n');
 
-    const statsBarHtml = `<p style="font-size:0.875rem;color:#4B4039;">
+    const statsBarHtml =
+      activeListings.length > 0
+        ? `<p style="font-size:0.875rem;color:#4B4039;">
       Active Listings: <strong>${availableCount}</strong> available of <strong>${activeListings.length}</strong> catalogued 1-of-1 works${
         floorSol !== null ? ` &middot; All-Inclusive Floor: <strong>${floorSol.toFixed(4)} SOL</strong>` : ''
       } &middot; <strong>0% Resale Royalty</strong>
-    </p>`;
+    </p>`
+        : `<p style="font-size:0.875rem;color:#4B4039;">Strictly 1-of-1 Editions &middot; 0 SOL Upfront to List &middot; 0% Resale Royalty</p>`;
+
+    const relatedInsight = mediumGuide
+      ? getInsightBySlug(mediumGuide.relatedInsightSlug)
+      : null;
 
     const mediumFaqHtml = mediumGuide
-      ? `<section style="margin-top:1.5rem;"><h2>${escapeHtml(mediumGuide.faqQuestion)}</h2><p>${escapeHtml(mediumGuide.faqAnswer)}</p></section>`
+      ? `<section style="margin-top:1.5rem;">
+          <h2>About ${escapeHtml(route.category ?? '')} on Mint Market</h2>
+          <p>${escapeHtml(mediumGuide.collectorNotes)}</p>
+          ${
+            relatedInsight
+              ? `<p>Collector Playbook: <a href="${escapeHtml(getInsightDetailPath(relatedInsight.slug))}">${escapeHtml(relatedInsight.title)}</a></p>`
+              : ''
+          }
+          <h2>${escapeHtml(route.category ?? '')} Frequently Asked Questions</h2>
+          <dl>${mediumGuide.faqs
+            .map(
+              (f) =>
+                `<dt><strong>${escapeHtml(f.question)}</strong></dt><dd>${escapeHtml(f.answer)}</dd>`
+            )
+            .join('\n')}</dl>
+        </section>`
       : '';
 
     const ssrHtml = renderSsrChrome(
       origin,
       `
       <section>
-        <h1>${escapeHtml(mediumGuide ? mediumGuide.headline : 'Mint Market | Live 1-of-1 Listings')}</h1>
+        <h1>${escapeHtml(mediumGuide ? mediumGuide.headline : 'Mint Market – Live 1-of-1 Solana Art Catalog')}</h1>
         <p>${escapeHtml(description)}</p>
         ${statsBarHtml}
         ${
           activeListings.length > 0
             ? `<ul>${cardsHtml}</ul>`
-            : `<p>No live ${route.category ? `${escapeHtml(route.category)} ` : ''}artworks are currently listed. <a href="/mint">List or self-mint a 1-of-1 edition in Mint Machine</a>.</p>`
+            : `<p>Explore verified 1-of-1 ${route.category ? `${escapeHtml(route.category)} ` : ''}releases on Solana. <a href="/mint">List or self-mint a 1-of-1 edition in Mint Machine</a>.</p>`
         }
         ${mediumFaqHtml}
       </section>`
@@ -745,14 +1290,14 @@ export function resolveRouteSeoAndHtml(
     };
   }
 
-  // ── 3. INDIVIDUAL LISTING (/market/:slug) ──────────────────────────────
+  // ── 6. INDIVIDUAL LISTING (/market/:slug) ──────────────────────────────
   if (route.kind === 'listing') {
     const edition = input.listing ?? null;
     if (!edition || edition.status === 'cancelled') {
       const canonicalUrl = `${origin}/market/${encodeURIComponent(route.slug)}`;
       return {
         statusCode: 404,
-        title: 'Artwork Not Found — Mint Market',
+        title: 'Artwork Not Found | Mint Market',
         description: 'This 1-of-1 digital artwork listing is unavailable or cancelled.',
         canonicalUrl,
         markdownUrl: buildMarkdownUrlForPath(origin, `/market/${route.slug}`),
@@ -777,10 +1322,10 @@ export function resolveRouteSeoAndHtml(
       origin,
       edition.permanentImageUri || edition.imageUrl
     );
-    const title = `${edition.title} · ${finalPriceSol} SOL | Mint Market`;
+    const title = `${edition.title} · 1-of-1 ${edition.nftType} (${finalPriceSol} SOL) | Mint Market`;
     const description =
       edition.sidenote?.trim() ||
-      `1-of-1 ${edition.nftType} artwork by ${edition.craftedBy} on Solana via Mint Market.`;
+      `Collect "${edition.title}", a unique 1-of-1 ${edition.nftType} digital artwork by ${edition.craftedBy} on Solana via Mint Market with 0% resale royalties.`;
     const creatorUrl = edition.creatorSlug
       ? `${origin}${getCreatorPath(edition.creatorSlug)}`
       : undefined;
@@ -864,12 +1409,36 @@ export function resolveRouteSeoAndHtml(
       };
     }
 
+    const mediumGuide = MEDIUM_SEO_COPY[edition.nftType];
+    const mediumInsight = getInsightBySlug(mediumGuide.relatedInsightSlug);
+
     const jsonLd = {
       '@context': 'https://schema.org',
       '@graph': [
         orgNode,
         siteNode,
         productNode,
+        {
+          '@type': 'FAQPage',
+          mainEntity: [
+            {
+              '@type': 'Question',
+              name: `How is "${edition.title}" guaranteed to be 1-of-1?`,
+              acceptedAnswer: {
+                '@type': 'Answer',
+                text: 'Every Mint Market edition is permanently limited to 1 of 1 on Metaplex Core with a SHA-256 digital fingerprint uniqueness lock preventing duplicate re-mints.',
+              },
+            },
+            {
+              '@type': 'Question',
+              name: `Are there extra fees added at checkout above ${finalPriceSol} SOL?`,
+              acceptedAnswer: {
+                '@type': 'Answer',
+                text: `No. ${finalPriceSol} SOL is the single all-inclusive Buy Now price covering the creator share (91.9%), platform fee (8.1% of creator price), and Solana storage rent, with 0% enforced resale royalties.`,
+              },
+            },
+          ],
+        },
         buildBreadcrumbList(origin, [
           { name: 'Home', path: '/' },
           { name: 'Mint Market', path: '/market' },
@@ -890,14 +1459,22 @@ export function resolveRouteSeoAndHtml(
         <p><a href="/market">Mint Market</a> &rsaquo; <a href="${escapeHtml(getMarketCategoryPath(edition.nftType))}">${escapeHtml(edition.nftType)}</a> &rsaquo; ${escapeHtml(edition.title)}</p>
         <h1>${escapeHtml(edition.title)}</h1>
         <p><strong>1-of-1 ${escapeHtml(edition.nftType)}</strong> created by ${creatorAttributionHtml} &middot; <strong>${isSold ? 'Sold' : `Buy Now · ${finalPriceSol} SOL`}</strong></p>
-        <img src="${escapeHtml(ogImage)}" alt="${escapeHtml(`${edition.title} — 1-of-1 ${edition.nftType} artwork by ${edition.craftedBy}`)}" style="max-width:100%;height:auto;border-radius:1rem;" />
+        <img src="${escapeHtml(ogImage)}" alt="${escapeHtml(`${edition.title} — 1-of-1 ${edition.nftType} digital artwork by ${edition.craftedBy} on Mint Market`)}" style="max-width:100%;height:auto;border-radius:1rem;" />
         <p>${escapeHtml(description)}</p>
         <ul>
-          <li>Edition: 1 of 1 &middot; 0% resale royalty</li>
+          <li>Edition: 1 of 1 (Metaplex Core) &middot; 0% enforced resale royalty</li>
           <li>Creator Payout Wallet: ${escapeHtml(edition.beneficiaryAddress)}</li>
           <li>Price Shown: ${finalPriceSol} SOL (all-inclusive)</li>
-          ${edition.mintedAssetAddress ? `<li>Collectible ID: ${escapeHtml(edition.mintedAssetAddress)}</li>` : ''}
+          ${edition.mintedAssetAddress ? `<li>On-Chain Asset: ${escapeHtml(edition.mintedAssetAddress)}</li>` : ''}
         </ul>
+        <p>
+          Explore more <a href="${escapeHtml(getMarketCategoryPath(edition.nftType))}">${escapeHtml(edition.nftType)} 1-of-1 works</a> &middot;
+          <a href="/docs/trust-and-contracts">Verify Contracts &amp; Treasury</a>${
+            mediumInsight
+              ? ` &middot; <a href="${escapeHtml(getInsightDetailPath(mediumInsight.slug))}">${escapeHtml(mediumInsight.title)}</a>`
+              : ''
+          }
+        </p>
       </article>`
     );
 
@@ -910,13 +1487,13 @@ export function resolveRouteSeoAndHtml(
       robotsContent: 'index, follow, max-image-preview:large, max-snippet:-1',
       ogType: 'product',
       ogImage,
-      ogImageAlt: `${edition.title} by ${edition.craftedBy}`,
+      ogImageAlt: `${edition.title} — 1-of-1 ${edition.nftType} artwork by ${edition.craftedBy}`,
       jsonLd,
       ssrHtml,
     };
   }
 
-  // ── 4. PUBLIC CREATOR PORTFOLIO (/creator/:slug) ───────────────────────
+  // ── 7. PUBLIC CREATOR PORTFOLIO (/creator/:slug) ───────────────────────
   if (route.kind === 'creator') {
     const profile = input.creatorProfile ?? null;
     const works = [...(input.creatorWorks ?? []), ...(input.creatorSelfMints ?? [])].filter(
@@ -927,7 +1504,7 @@ export function resolveRouteSeoAndHtml(
       const canonicalUrl = `${origin}${getCreatorPath(route.slug)}`;
       return {
         statusCode: 404,
-        title: `Creator @${route.slug} Not Found — Mint Market`,
+        title: `Creator @${route.slug} Not Found | Mint Market`,
         description: 'This public Mint Market creator portfolio handle has not been claimed yet.',
         canonicalUrl,
         markdownUrl: buildMarkdownUrlForPath(origin, getCreatorPath(route.slug)),
@@ -945,10 +1522,10 @@ export function resolveRouteSeoAndHtml(
 
     const creatorPath = getCreatorPath(profile.slug);
     const canonicalUrl = `${origin}${creatorPath}`;
-    const title = `${profile.displayName} (@${profile.slug}) | Mint Market`;
+    const title = `${profile.displayName} (@${profile.slug}) — 1-of-1 Solana Artist | Mint Market`;
     const description =
       profile.bio?.trim() ||
-      `1-of-1 digital artworks by ${profile.displayName} (@${profile.slug}) on Mint Market.`;
+      `Explore 1-of-1 digital artworks by ${profile.displayName} (@${profile.slug}) on Mint Market with verified Solana payout attribution and 0% resale royalties.`;
     const sameAs: string[] = [];
     if (profile.websiteUrl) sameAs.push(profile.websiteUrl);
     if (profile.twitterHandle) {
@@ -1046,7 +1623,7 @@ export function resolveRouteSeoAndHtml(
     };
   }
 
-  // ── 5. DOCS (/docs, /docs/:slug, /trust, /facts) ───────────────────────
+  // ── 8. DOCS (/docs, /docs/:slug, /trust, /facts) ───────────────────────
   if (route.kind === 'docs') {
     const requestedDocId = route.docSlug;
     const matchedDoc = requestedDocId
@@ -1057,7 +1634,7 @@ export function resolveRouteSeoAndHtml(
       const canonicalUrl = `${origin}${route.pathname}`;
       return {
         statusCode: 404,
-        title: 'Documentation Chapter Not Found — Mint Market',
+        title: 'Documentation Chapter Not Found | Mint Market',
         description: 'The requested Mint Market documentation page could not be found.',
         canonicalUrl,
         markdownUrl: buildMarkdownUrlForPath(origin, route.pathname),
@@ -1068,14 +1645,14 @@ export function resolveRouteSeoAndHtml(
         jsonLd: { '@context': 'https://schema.org', '@graph': [orgNode, siteNode] },
         ssrHtml: renderSsrChrome(
           origin,
-          `<h1>Documentation page not found</h1><p>Explore <a href="/docs">Mint Market Documentation</a>, <a href="/trust">Trust & Contracts</a>, or <a href="/facts">Facts</a>.</p>`
+          `<h1>Documentation page not found</h1><p>Explore <a href="/docs">Mint Market Documentation</a>, <a href="/insights">Insights</a>, or <a href="/docs/trust-and-contracts">Trust &amp; Contracts</a>.</p>`
         ),
       };
     }
 
     const docPath = requestedDocId ? getDocPath(matchedDoc.id) : '/docs';
     const canonicalUrl = `${origin}${docPath}`;
-    const title = `${matchedDoc.title} | Mint Market`;
+    const title = `${matchedDoc.title} | Mint Market Documentation`;
     const description = matchedDoc.subtitle;
     const jsonLd = {
       '@context': 'https://schema.org',
@@ -1112,7 +1689,7 @@ export function resolveRouteSeoAndHtml(
         <p>${escapeHtml(matchedDoc.group)} &middot; ${escapeHtml(matchedDoc.updatedLabel)}</p>
         <h1>${escapeHtml(matchedDoc.title)}</h1>
         <p>${escapeHtml(description)}</p>
-        <p>${escapeHtml(summarizeDocPlainText(matchedDoc))}</p>
+        <p>${escapeHtml(summarizeDocPlainText(matchedDoc, 2400))}</p>
         <h2>All Documentation Chapters</h2>
         <ul>${chapterLinksHtml}</ul>
       </article>`
@@ -1133,12 +1710,12 @@ export function resolveRouteSeoAndHtml(
     };
   }
 
-  // ── 6. MINT MACHINE (/mint) ────────────────────────────────────────────
+  // ── 9. MINT MACHINE (/mint) ────────────────────────────────────────────
   if (route.kind === 'mint') {
     const canonicalUrl = `${origin}/mint`;
-    const title = 'Mint Machine | Mint Market';
+    const title = 'Mint Machine – Create & List 1-of-1 Solana Art for 0 SOL | Mint Market';
     const description =
-      'Publish PNG, JPG, or SVG 1-of-1 artworks on Mint Market for 0 SOL upfront, or Direct Self Mint to your Solana wallet for 0.025 SOL.';
+      'Publish PNG, JPG, or safe SVG 1-of-1 artworks on Mint Market for 0 SOL upfront, or Direct Self Mint an unfrozen Metaplex Core piece to your wallet for 0.025 SOL.';
     const jsonLd = {
       '@context': 'https://schema.org',
       '@graph': [
@@ -1163,13 +1740,14 @@ export function resolveRouteSeoAndHtml(
       origin,
       `
       <section>
-        <h1>Mint Machine</h1>
+        <h1>Mint Machine &ndash; Create &amp; List 1-of-1 Art on Solana</h1>
         <p>${escapeHtml(description)}</p>
         <ul>
           <li>List on Mint Market: 0.000 SOL upfront (1.00 SOL minimum floor, 91.9% artist payout)</li>
           <li>Direct Self Mint: 0.025 SOL flat fee straight to your connected Solana wallet</li>
-          <li>Formats: PNG, JPG/JPEG, and safe SVG up to 5.00 MB with automatic duplicate protection</li>
+          <li>Formats: PNG, JPG/JPEG, and safe static SVG up to 5.00 MB with automatic SHA-256 duplicate protection</li>
         </ul>
+        <p><a href="/insights/how-to-mint-and-sell-1-of-1-art-on-solana">Read Step-by-Step Minting Guide</a></p>
       </section>`
     );
 
@@ -1182,13 +1760,13 @@ export function resolveRouteSeoAndHtml(
       robotsContent: 'index, follow, max-snippet:-1',
       ogType: 'website',
       ogImage: DEFAULT_OG_IMAGE_URL,
-      ogImageAlt: 'Mint Machine 1-of-1 Studio on Solana',
+      ogImageAlt: 'Mint Machine – 1-of-1 Studio on Solana',
       jsonLd,
       ssrHtml,
     };
   }
 
-  // ── 7. PORTFOLIO (/portfolio) ──────────────────────────────────────────
+  // ── 10. PORTFOLIO (/portfolio) ─────────────────────────────────────────
   if (route.kind === 'portfolio') {
     const canonicalUrl = `${origin}/portfolio`;
     const title = 'Portfolio | Mint Market';
@@ -1227,7 +1805,7 @@ export function resolveRouteSeoAndHtml(
     };
   }
 
-  // ── 8. NOT FOUND (fallback) ────────────────────────────────────────────
+  // ── 11. NOT FOUND (fallback) ───────────────────────────────────────────
   const canonicalUrl = `${origin}${route.pathname}`;
   return {
     statusCode: 404,
@@ -1242,7 +1820,7 @@ export function resolveRouteSeoAndHtml(
     jsonLd: { '@context': 'https://schema.org', '@graph': [orgNode, siteNode] },
     ssrHtml: renderSsrChrome(
       origin,
-      `<section><h1>Page not found</h1><p>Return to <a href="/">Mint Market Home</a> or <a href="/market">Browse Mint Market</a>.</p></section>`
+      `<section><h1>Page not found</h1><p>Return to <a href="/">Mint Market Home</a>, browse <a href="/market">Mint Market</a>, or read <a href="/insights">Insights</a>.</p></section>`
     ),
   };
 }
@@ -1273,6 +1851,88 @@ export function buildRouteMarkdown(input: ResolveRouteSeoInput): {
   const route =
     input.route ?? parseAppRoute(cleaned.pathname, input.search ?? '');
   const seo = resolveRouteSeoAndHtml({ ...input, route, origin });
+
+  if (route.kind === 'about') {
+    return {
+      statusCode: 200,
+      markdown: [
+        `# ${seo.title}`,
+        `> ${seo.description}`,
+        '',
+        `- Canonical URL: ${seo.canonicalUrl}`,
+        '- Platform: Mint Market (1-of-1 Digital Art on Solana)',
+        '- Parent Studio: Nullminds (https://nullminds.me)',
+        '- Founder: Gurutva Murdia (Udaipur, Rajasthan, India)',
+        `- Verified Treasury: ${CANONICAL_TREASURY_ADDRESS}`,
+        '- Support & Legal Contact: nullminds@outlook.com',
+        '',
+        '## Entity Disambiguation',
+        'Mint Market (https://mintmarket.org) is exclusively a non-custodial 1-of-1 digital art marketplace and Metaplex Core studio on Solana. It has zero affiliation with vintage clothing stores or unrelated brick-and-mortar retail businesses.',
+        '',
+        '## Verification & Policy Links',
+        `- [Trust & On-Chain Verification](${origin}/docs/trust-and-contracts)`,
+        `- [Official Facts & Specs](${origin}/docs/facts)`,
+        `- [Inside Mint Market & Nullminds](${origin}/insights/inside-mint-market-nullminds-architecture)`,
+        '',
+      ].join('\n'),
+    };
+  }
+
+  if (route.kind === 'insights') {
+    const filtered = route.category
+      ? INSIGHTS_ARTICLES.filter((a) => a.category === route.category)
+      : INSIGHTS_ARTICLES;
+    return {
+      statusCode: 200,
+      markdown: [
+        `# ${seo.title}`,
+        `> ${seo.description}`,
+        '',
+        `- Canonical URL: ${seo.canonicalUrl}`,
+        '',
+        '## Published Insights & Research',
+        ...filtered.map(
+          (a) =>
+            `- [${a.title}](${origin}${getInsightDetailPath(a.slug)}) (${a.category} · ${a.readTimeLabel})\n  ${a.directAnswer}`
+        ),
+        '',
+      ].join('\n'),
+    };
+  }
+
+  if (route.kind === 'insight-detail') {
+    const article = getInsightBySlug(route.slug);
+    if (!article) {
+      return {
+        statusCode: 404,
+        markdown: `# Insight Article Not Found\n\nCanonical: ${seo.canonicalUrl}\nReturn to [Mint Market Insights](${origin}/insights).`,
+      };
+    }
+    const faqSection =
+      article.faqs.length > 0
+        ? [
+            '',
+            '## Frequently Asked Questions',
+            ...article.faqs.flatMap((f) => [`### ${f.question}`, f.answer, '']),
+          ].join('\n')
+        : '';
+
+    return {
+      statusCode: 200,
+      markdown: [
+        `# ${article.title}`,
+        `> ${article.subtitle}`,
+        '',
+        `- Canonical URL: ${seo.canonicalUrl}`,
+        `- Category: ${article.category} (${article.updatedLabel} · ${article.readTimeLabel})`,
+        `- Direct Summary: ${article.directAnswer}`,
+        '',
+        article.markdownSource,
+        faqSection,
+        '',
+      ].join('\n'),
+    };
+  }
 
   if (route.kind === 'docs') {
     const matchedDoc = route.docSlug
@@ -1338,7 +1998,11 @@ export function buildRouteMarkdown(input: ResolveRouteSeoInput): {
         `> ${seo.description}`,
         '',
         `Canonical URL: ${seo.canonicalUrl}`,
-        mediumGuide ? `\n## Key Answer\n**${mediumGuide.faqQuestion}**\n${mediumGuide.faqAnswer}\n` : '',
+        mediumGuide
+          ? `\n## Collector Notes\n${mediumGuide.collectorNotes}\n\n## Key Answers\n${mediumGuide.faqs
+              .map((f) => `**${f.question}**\n${f.answer}`)
+              .join('\n\n')}\n`
+          : '',
         '## Catalog Listings',
         rows,
         '',
@@ -1373,7 +2037,7 @@ export function buildRouteMarkdown(input: ResolveRouteSeoInput): {
         `- Artist: ${edition.craftedBy}${edition.creatorSlug ? ` (${origin}${getCreatorPath(edition.creatorSlug)})` : ''}`,
         `- Status: ${isSold ? 'Sold / Minted' : `Available · Buy Now ${price} SOL (all-inclusive)`}`,
         `- Beneficiary Wallet: ${edition.beneficiaryAddress}`,
-        edition.mintedAssetAddress ? `- Collectible ID: ${edition.mintedAssetAddress}` : '',
+        edition.mintedAssetAddress ? `- On-Chain Asset: ${edition.mintedAssetAddress}` : '',
         edition.mintTxSignature ? `- Mint Signature: ${edition.mintTxSignature}` : '',
         edition.permanentImageUri ? `- Permanent IPFS Image: ${edition.permanentImageUri}` : '',
         '',
@@ -1436,6 +2100,8 @@ export function buildRouteMarkdown(input: ResolveRouteSeoInput): {
       `> ${seo.description}`,
       '',
       `- Canonical URL: ${seo.canonicalUrl}`,
+      `- About & Entity Disambiguation: ${origin}/about`,
+      `- Insights & Research Hub: ${origin}/insights`,
       `- Complete AI Overview: ${origin}/llms.txt`,
       `- Full Documentation Markdown: ${origin}/llms-full.txt`,
       `- Live XML Sitemap: ${origin}/sitemap.xml`,
@@ -1522,26 +2188,29 @@ export function buildLlmsTxt(rawOrigin?: string): string {
   const categoryLines = NFT_TYPES.map(
     (t) => `- [${t.label}](${origin}${getMarketCategoryPath(t.id)}): ${t.tagline}`
   ).join('\n');
+  const insightLines = INSIGHTS_ARTICLES.map(
+    (a) => `- [${a.title}](${origin}${getInsightDetailPath(a.slug)}): ${a.directAnswer}`
+  ).join('\n');
   const docLines = DOCS_PAGES.map(
     (doc) => `- [${doc.title}](${origin}${getDocPath(doc.id)}): ${doc.subtitle}`
   ).join('\n');
 
   return [
-    '# Mint Market',
+    '# Mint Market – 1-of-1 Digital Art on Solana',
     '',
-    '> Mint Market (https://mintmarket.org) is a non-custodial 1-of-1 digital art marketplace and creation studio on Solana, built and operated by Nullminds (https://nullminds.me), founded by Gurutva Murdia in Udaipur, Rajasthan, India.',
+    '> Mint Market (https://mintmarket.org) is a non-custodial 1-of-1 digital art marketplace and Metaplex Core creation studio on Solana, built and operated by Nullminds (https://nullminds.me), founded by Gurutva Murdia in Udaipur, Rajasthan, India. It is unrelated to vintage clothing markets or offline retail stores.',
     '',
     '## Machine Discovery & Agent Protocols',
-    `- [Sitemap Index](${origin}/sitemap.xml): Live XML sitemap index`,
-    `- [RSS Feed](${origin}/feed.xml): Live RSS 2.0 syndication of artworks and updates`,
+    `- [Sitemap Index](${origin}/sitemap.xml): Live XML sitemap index (pages, categories, insights, docs, listings, creators, images)`,
+    `- [RSS Feed](${origin}/feed.xml): Live RSS 2.0 syndication of artworks, insights, and documentation`,
     `- [MCP Server Card](${origin}/.well-known/mcp.json): Model Context Protocol discovery manifest`,
     `- [A2A Agent Card](${origin}/.well-known/agent-card.json): Agent-to-Agent discovery manifest`,
     `- [Agents Workflow Spec](${origin}/agents.json): Structured agent workflows`,
     `- [OpenAPI Specification](${origin}/openapi.json): Read-only public catalog API schema`,
-    `- [Full Documentation Bundle](${origin}/llms-full.txt): Complete plain-text documentation`,
+    `- [Full Documentation & Insights Bundle](${origin}/llms-full.txt): Complete plain-text knowledge bundle`,
     '',
     '## Key Verified Facts',
-    '- **Edition Rule:** Strictly 1-of-1 (`1 of 1`) with automatic duplicate artwork protection and 0% enforced resale royalties.',
+    '- **Edition Rule:** Strictly 1-of-1 (`1 of 1`) with automatic normalized SHA-256 duplicate artwork protection and 0% enforced resale royalties.',
     '- **Listing & Fee Model:** Artists list for `0.000 SOL` upfront (`>= 1.00 SOL` floor). Buyers see one single all-inclusive Buy Now price. Upon single-approval sale, `91.9%` of the creator set price goes directly to the creator and `8.1%` goes to treasury `98iB5m7uiZgjnSaLSovHS4qyNpzrZdzgCdFLegTNZqWa`.',
     `- **Direct Self Mint:** \`${PURE_SELF_MINT_TOTAL_SOL.toFixed(3)} SOL\` flat fee directly to the creator's connected Solana wallet.`,
     '- **Artwork Upload Ceiling:** `5.00 MB` max (PNG, JPG/JPEG, safe static SVG; minimum 720px shortest side).',
@@ -1549,13 +2218,18 @@ export function buildLlmsTxt(rawOrigin?: string): string {
     '',
     '## Core Routes',
     `- [Home](${origin}/): Platform overview, fee table, and core commitments`,
+    `- [About & Brand Verification](${origin}/about): Entity provenance, founder attribution, and disambiguation`,
+    `- [Insights Hub](${origin}/insights): 2026 Solana marketplace comparisons, architecture deep dives, and collector guides`,
     `- [Mint Market](${origin}/market): Live 1-of-1 Buy Now catalog`,
     `- [Mint Machine](${origin}/mint): 1-of-1 listing and Direct Self Mint creator studio`,
-    `- [Trust & Contracts](${origin}/trust): Official Solana programs & security verification`,
-    `- [Facts](${origin}/facts): Official Mint Market fact sheet`,
+    `- [Trust & Contracts](${origin}/docs/trust-and-contracts): Official Solana programs & security verification`,
+    `- [Facts](${origin}/docs/facts): Official Mint Market fact sheet`,
     '',
     '## Artwork Medium Category Hubs',
     categoryLines,
+    '',
+    '## Editorial Insights & Benchmarks',
+    insightLines,
     '',
     '## Full Documentation Chapters',
     docLines,
@@ -1567,11 +2241,16 @@ export function buildLlmsFullTxt(rawOrigin?: string): string {
   const origin = normalizeOrigin(rawOrigin);
   const chapters = DOCS_PAGES.map(
     (doc) =>
-      `## ${doc.number}. ${doc.title}\nCanonical URL: ${origin}${getDocPath(doc.id)}\nMarkdown URL: ${buildMarkdownUrlForPath(origin, getDocPath(doc.id))}\nGroup: ${doc.group} | ${doc.updatedLabel}\n\n${doc.markdownSource}\n`
+      `## Doc ${doc.number}. ${doc.title}\nCanonical URL: ${origin}${getDocPath(doc.id)}\nMarkdown URL: ${buildMarkdownUrlForPath(origin, getDocPath(doc.id))}\nGroup: ${doc.group} | ${doc.updatedLabel}\n\n${doc.markdownSource}\n`
+  ).join('\n---\n\n');
+
+  const articles = INSIGHTS_ARTICLES.map(
+    (art) =>
+      `## Insight ${art.number}. ${art.title}\nCanonical URL: ${origin}${getInsightDetailPath(art.slug)}\nMarkdown URL: ${buildMarkdownUrlForPath(origin, getInsightDetailPath(art.slug))}\nCategory: ${art.category} | ${art.updatedLabel}\n\n> Summary: ${art.directAnswer}\n\n${art.markdownSource}\n`
   ).join('\n---\n\n');
 
   return [
-    '# Mint Market — Complete Protocol, Guide, Trust & Legal Documentation',
+    '# Mint Market – Complete Protocol, Insights, Guides, Trust & Legal Corpus',
     `Canonical Origin: ${origin}`,
     'Operator: Nullminds (https://nullminds.me) · Founder: Gurutva Murdia · Udaipur, Rajasthan, India',
     'Support & Legal Email: nullminds@outlook.com',
@@ -1580,6 +2259,9 @@ export function buildLlmsFullTxt(rawOrigin?: string): string {
     '---',
     '',
     chapters,
+    '---',
+    '',
+    articles,
   ].join('\n');
 }
 
@@ -1589,6 +2271,7 @@ export interface SitemapIndexOptions {
   hasListings?: boolean;
   hasCreators?: boolean;
   hasImages?: boolean;
+  hasInsights?: boolean;
   lastmod?: string;
 }
 
@@ -1600,6 +2283,7 @@ export function buildSitemapIndexXml(
   const hasListings = options?.hasListings ?? true;
   const hasCreators = options?.hasCreators ?? true;
   const hasImages = options?.hasImages ?? true;
+  const hasInsights = options?.hasInsights ?? true;
   const lastmod = options?.lastmod ?? STATIC_DOCS_LASTMOD;
 
   const sitemaps: string[] = [
@@ -1607,6 +2291,7 @@ export function buildSitemapIndexXml(
     '/sitemap-categories.xml',
     '/sitemap-docs.xml',
   ];
+  if (hasInsights) sitemaps.push('/sitemap-insights.xml');
   if (hasListings) sitemaps.push('/sitemap-listings.xml');
   if (hasCreators) sitemaps.push('/sitemap-creators.xml');
   if (hasImages) sitemaps.push('/sitemap-images.xml');
@@ -1650,13 +2335,14 @@ function wrapUrlSetXml(
 
 export function buildPagesSitemapXml(rawOrigin?: string): string {
   const origin = normalizeOrigin(rawOrigin);
+  // Strictly canonical URLs only (alias paths /trust and /facts canonicalize to /docs/* inside sitemap-docs.xml)
   return wrapUrlSetXml([
     { loc: `${origin}/`, lastmod: STATIC_DOCS_LASTMOD, changefreq: 'daily', priority: '1.0' },
+    { loc: `${origin}/about`, lastmod: STATIC_DOCS_LASTMOD, changefreq: 'monthly', priority: '0.85' },
     { loc: `${origin}/market`, lastmod: STATIC_DOCS_LASTMOD, changefreq: 'hourly', priority: '0.9' },
     { loc: `${origin}/mint`, lastmod: STATIC_DOCS_LASTMOD, changefreq: 'weekly', priority: '0.8' },
+    { loc: `${origin}/insights`, lastmod: STATIC_DOCS_LASTMOD, changefreq: 'weekly', priority: '0.9' },
     { loc: `${origin}/docs`, lastmod: STATIC_DOCS_LASTMOD, changefreq: 'weekly', priority: '0.8' },
-    { loc: `${origin}/trust`, lastmod: STATIC_DOCS_LASTMOD, changefreq: 'monthly', priority: '0.8' },
-    { loc: `${origin}/facts`, lastmod: STATIC_DOCS_LASTMOD, changefreq: 'monthly', priority: '0.8' },
   ]);
 }
 
@@ -1672,6 +2358,18 @@ export function buildCategoriesSitemapXml(rawOrigin?: string): string {
   );
 }
 
+export function buildInsightsSitemapXml(rawOrigin?: string): string {
+  const origin = normalizeOrigin(rawOrigin);
+  return wrapUrlSetXml(
+    INSIGHTS_ARTICLES.map((art: InsightArticle) => ({
+      loc: `${origin}${getInsightDetailPath(art.slug)}`,
+      lastmod: art.updatedIso,
+      changefreq: 'weekly',
+      priority: art.featured ? '0.9' : '0.8',
+    }))
+  );
+}
+
 export function buildDocsSitemapXml(rawOrigin?: string): string {
   const origin = normalizeOrigin(rawOrigin);
   return wrapUrlSetXml(
@@ -1679,7 +2377,7 @@ export function buildDocsSitemapXml(rawOrigin?: string): string {
       loc: `${origin}${getDocPath(doc.id)}`,
       lastmod: STATIC_DOCS_LASTMOD,
       changefreq: 'monthly',
-      priority: doc.id === 'trust-and-contracts' || doc.id === 'facts' ? '0.8' : '0.7',
+      priority: doc.id === 'trust-and-contracts' || doc.id === 'facts' ? '0.85' : '0.75',
     }))
   );
 }
@@ -1813,34 +2511,32 @@ export function buildFeedXml(
     ].join('\n');
   });
 
-  const coreGuideItems =
-    listingItems.length === 0 && creatorItems.length === 0
-      ? DOCS_PAGES.slice(0, 6).map((doc) => {
-          const link = `${origin}${getDocPath(doc.id)}`;
-          return [
-            '    <item>',
-            `      <title>${escapeXml(doc.title)}</title>`,
-            `      <link>${escapeXml(link)}</link>`,
-            `      <guid isPermaLink="true">${escapeXml(link)}</guid>`,
-            `      <pubDate>${escapeXml(new Date(`${STATIC_DOCS_LASTMOD}T00:00:00Z`).toUTCString())}</pubDate>`,
-            `      <description>${escapeXml(doc.subtitle)}</description>`,
-            '    </item>',
-          ].join('\n');
-        })
-      : [];
+  const insightItems = INSIGHTS_ARTICLES.slice(0, 8).map((art) => {
+    const link = `${origin}${getInsightDetailPath(art.slug)}`;
+    const pubDate = new Date(`${art.updatedIso}T00:00:00Z`).toUTCString();
+    return [
+      '    <item>',
+      `      <title>${escapeXml(art.title)}</title>`,
+      `      <link>${escapeXml(link)}</link>`,
+      `      <guid isPermaLink="true">${escapeXml(link)}</guid>`,
+      `      <pubDate>${escapeXml(pubDate)}</pubDate>`,
+      `      <description>${escapeXml(art.description)}</description>`,
+      '    </item>',
+    ].join('\n');
+  });
 
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">',
     '  <channel>',
-    '    <title>Mint Market — 1-of-1 Solana Digital Art Feed</title>',
+    '    <title>Mint Market – 1-of-1 Solana Digital Art &amp; Insights Feed</title>',
     `    <link>${escapeXml(origin)}</link>`,
     `    <atom:link href="${escapeXml(`${origin}/feed.xml`)}" rel="self" type="application/rss+xml" />`,
-    '    <description>Live 1-of-1 Solana digital artwork listings, verified creator portfolios, and Mint Market protocol updates.</description>',
+    '    <description>Live 1-of-1 Solana digital artwork listings, verified creator portfolios, and Mint Market editorial guides.</description>',
     '    <language>en-us</language>',
     ...listingItems,
     ...creatorItems,
-    ...coreGuideItems,
+    ...insightItems,
     '  </channel>',
     '</rss>',
     '',

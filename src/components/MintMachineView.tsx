@@ -42,9 +42,10 @@ import {
   validateMediaFileInBrowser,
 } from '../lib/mediaValidation';
 import { NFT_TYPES, getNftTypeMeta } from '../lib/nftTypes';
-import { getDocPath, getMarketListingPath } from '../lib/routes';
+import { getMarketListingPath } from '../lib/routes';
 import { getListingSlug } from '../lib/slugs';
 import {
+  DEFAULT_STUDIO_CONFIG,
   clearPersistedStudioDraft,
   deleteDraftMediaFromIdb,
   loadDraftMediaFromIdb,
@@ -483,6 +484,11 @@ export function MintMachineView({
 
     const authToken =
       config.publishMode === 'mintmarket-listing' ? await getFirebaseIdToken() : undefined;
+    if (config.publishMode === 'mintmarket-listing' && !authToken) {
+      setActionError('Sign in to publish your listing with zero upfront fees.');
+      onRequireSignIn();
+      return;
+    }
     const actorAddress =
       config.publishMode === 'mintmarket-listing'
         ? cleanBeneficiary
@@ -715,18 +721,31 @@ export function MintMachineView({
         }
         pushStageEvent('committed', `Published ${persistedEdition.title} (${code}) to Mint Market.`);
         clearPersistedStudioDraft(activeMedia.draftMediaId);
+        const currentPersisted = loadPersistedAppState();
+        savePersistedAppState({
+          cachedEditions: [
+            persistedEdition,
+            ...currentPersisted.cachedEditions.filter((e) => e.id !== persistedEdition.id),
+          ],
+          studioConfig: DEFAULT_STUDIO_CONFIG,
+        });
         onLazyListed(persistedEdition);
+        const listingPath = getMarketListingPath(persistedEdition);
         const displaySol = computeAllInclusiveBuyerPrice(listingPriceSol, {
           hasArtworkSha256: Boolean(activeMedia.sha256),
         }).finalBuyerSol;
         setMintConfirmation({
           mode: 'mintmarket-listing',
-          listingPath: getMarketListingPath(persistedEdition),
+          listingPath,
           message: `Published ${persistedEdition.title} (${code}) on Mint Market (${formatSol(
             displaySol,
             4
           )}).`,
         });
+        // Trigger page refresh to immediately render and display the live listing
+        if (typeof window !== 'undefined') {
+          window.location.assign(listingPath);
+        }
       } else {
         // Strict Self-Mint Mode: ZERO remote storage writes prior to confirmed Solana transaction finality!
         if (!activeMedia.dataBase64 && !activeMedia.objectKey) {
@@ -876,63 +895,6 @@ export function MintMachineView({
             Publish a 1-of-1 edition or mint directly to your wallet. PNG, JPG, or SVG up to 5 MB (minimum 720px).
           </p>
         </div>
-
-        <nav aria-label="Studio Resources" className="flex flex-wrap items-center gap-3 font-heading text-xs font-semibold">
-          <a
-            href={getDocPath('creator-guide')}
-            onClick={(e) => {
-              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-              if (onNavigateUrl) {
-                e.preventDefault();
-                onNavigateUrl(getDocPath('creator-guide'));
-              }
-            }}
-            className="text-[#D81B80] hover:underline no-underline"
-          >
-            Artist Guide
-          </a>
-          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
-          <a
-            href={getDocPath('pricing')}
-            onClick={(e) => {
-              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-              if (onNavigateUrl) {
-                e.preventDefault();
-                onNavigateUrl(getDocPath('pricing'));
-              }
-            }}
-            className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline"
-          >
-            Pricing &amp; Fees
-          </a>
-          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
-          <a
-            href={getDocPath('content-ip-policy')}
-            onClick={(e) => {
-              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-              if (onNavigateUrl) {
-                e.preventDefault();
-                onNavigateUrl(getDocPath('content-ip-policy'));
-              }
-            }}
-            className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline"
-          >
-            Content &amp; IP Rules
-          </a>
-          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
-          <a
-            href="/portfolio"
-            onClick={(e) => {
-              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-              e.preventDefault();
-              if (onNavigateUrl) onNavigateUrl('/portfolio');
-              else onNavigate('portfolio');
-            }}
-            className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline"
-          >
-            Manage Portfolio
-          </a>
-        </nav>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-[clamp(1.25rem,2.4vw,1.75rem)] items-start">
@@ -1619,23 +1581,23 @@ export function MintMachineView({
                 <div className="flex flex-wrap items-center gap-3 font-heading text-xs">
                   {mintConfirmation.txSignature && (
                     <div className="inline-flex items-center gap-1.5">
-                      <span className="text-[#4B4039] font-medium">Transaction:</span>
+                      <span className="text-[#4B4039] font-medium">Tx:</span>
                       <ExplorerButtonGroup
                         type="tx"
                         target={mintConfirmation.txSignature}
                         variant="compact"
-                        titlePrefix="View transaction on"
+                        titlePrefix="Verify transaction on"
                       />
                     </div>
                   )}
                   {mintConfirmation.assetAddress && (
                     <div className="inline-flex items-center gap-1.5">
-                      <span className="text-[#4B4039] font-medium">Collectible:</span>
+                      <span className="text-[#4B4039] font-medium">Asset:</span>
                       <ExplorerButtonGroup
                         type="address"
                         target={mintConfirmation.assetAddress}
                         variant="compact"
-                        titlePrefix="View collectible on"
+                        titlePrefix="Inspect collectible on"
                       />
                     </div>
                   )}
@@ -1710,35 +1672,6 @@ export function MintMachineView({
           </div>
         </div>
       </div>
-
-      {/* Cross-Navigation Directory */}
-      <nav
-        aria-label="Explore Mint Market Destinations"
-        className="mm-glass-card rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 font-heading text-xs"
-      >
-        <span className="font-bold text-[#1F1916]">Explore Mint Market Pages</span>
-        <div className="flex flex-wrap items-center gap-3 font-semibold">
-          <a href="/" onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return; e.preventDefault(); if (onNavigateUrl) onNavigateUrl('/'); else onNavigate('home'); }} className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline">
-            Home Overview
-          </a>
-          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
-          <a href="/market" onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return; e.preventDefault(); if (onNavigateUrl) onNavigateUrl('/market'); else onNavigate('mint-market'); }} className="text-[#D81B80] hover:underline no-underline">
-            Browse Marketplace
-          </a>
-          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
-          <a href="/portfolio" onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return; e.preventDefault(); if (onNavigateUrl) onNavigateUrl('/portfolio'); else onNavigate('portfolio'); }} className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline">
-            Artist Portfolio
-          </a>
-          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
-          <a href="/trust" onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return; if (onNavigateUrl) { e.preventDefault(); onNavigateUrl('/trust'); } }} className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline">
-            Trust &amp; Safety
-          </a>
-          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
-          <a href="/facts" onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return; if (onNavigateUrl) { e.preventDefault(); onNavigateUrl('/facts'); } }} className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline">
-            Key Facts
-          </a>
-        </div>
-      </nav>
     </div>
   );
 }

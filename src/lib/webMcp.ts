@@ -32,22 +32,33 @@ interface ModelContextContainer {
 function isToolsFeatureAllowed(): boolean {
   if (typeof window === 'undefined' || typeof document === 'undefined') return false;
   try {
+    if (window.self !== window.top) {
+      return false;
+    }
+
     const docAny = document as unknown as {
-      permissionsPolicy?: { allowsFeature?: (feature: string) => boolean };
-      featurePolicy?: { allowsFeature?: (feature: string) => boolean };
+      permissionsPolicy?: {
+        allowedFeatures?: () => string[];
+        allowsFeature?: (feature: string) => boolean;
+      };
+      featurePolicy?: {
+        allowedFeatures?: () => string[];
+        allowsFeature?: (feature: string) => boolean;
+      };
     };
     const policy = docAny.permissionsPolicy ?? docAny.featurePolicy;
+
+    if (policy && typeof policy.allowedFeatures === 'function') {
+      const allowed = policy.allowedFeatures();
+      if (!Array.isArray(allowed) || !allowed.includes('tools')) {
+        return false;
+      }
+    }
 
     if (policy && typeof policy.allowsFeature === 'function') {
       if (!policy.allowsFeature('tools')) {
         return false;
       }
-    } else if (window.self !== window.top) {
-      return false;
-    }
-
-    if (window.self !== window.top && policy?.allowsFeature?.('tools') !== true) {
-      return false;
     }
 
     return true;

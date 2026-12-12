@@ -347,7 +347,7 @@ describe('R2 Staging Storage AES-256-GCM Encryption at Rest', () => {
 });
 
 describe('Zip-Bomb Decompression Guard', () => {
-  it('decompresses standard payloads within 4 MB limit', async () => {
+  it('decompresses standard payloads within 6 MB limit', async () => {
     const payload = new TextEncoder().encode('Normal JSON text string repeating '.repeat(100));
     const compressed = await compressPayloadForStorage(payload, 'application/json');
 
@@ -355,8 +355,8 @@ describe('Zip-Bomb Decompression Guard', () => {
     assert.deepEqual(decompressed, payload);
   });
 
-  it('strictly caps streaming decompression at MAX_DECOMPRESSED_BYTES (4 MB)', async () => {
-    assert.equal(MAX_DECOMPRESSED_BYTES, 4 * 1024 * 1024);
+  it('strictly caps streaming decompression at MAX_DECOMPRESSED_BYTES (6 MB)', async () => {
+    assert.equal(MAX_DECOMPRESSED_BYTES, 6 * 1024 * 1024);
   });
 });
 

@@ -99,9 +99,7 @@ export async function linkVerifiedWalletToUser(
       { merge: true }
     );
   } catch (err) {
-    if (import.meta.env.DEV) {
-      console.warn('Could not persist linked wallet to user profile:', err);
-    }
+    console.warn('Could not persist linked wallet to Firestore user profile:', err);
   }
 }
 
@@ -236,9 +234,7 @@ export async function publishAuthOnlyListingToBackend(
       })
     );
   } catch (err) {
-    if (import.meta.env.DEV) {
-      console.warn('Account listing sync skipped:', err);
-    }
+    console.warn('Firestore Auth-only listing mirror skipped:', err);
   }
 
   return sealedEdition;
@@ -315,9 +311,7 @@ export async function persistLazyListing(
       })
     );
   } catch (err) {
-    if (import.meta.env.DEV) {
-      console.warn('Listing persistence sync skipped:', err);
-    }
+    console.warn('Firestore listing persistence skipped:', err);
   }
 
   return nextEdition;
@@ -456,9 +450,7 @@ export async function commitListingSettlement(
         });
       });
     } catch (err) {
-      if (import.meta.env.DEV) {
-        console.warn('Listing commit sync skipped:', err);
-      }
+      console.warn('Firestore listing commit skipped:', err);
     }
   }
 
@@ -534,9 +526,7 @@ export async function cancelAndPurgeListing(
         });
       });
     } catch (err) {
-      if (import.meta.env.DEV) {
-        console.warn('Listing cancel sync skipped:', err);
-      }
+      console.warn('Firestore cancel update skipped:', err);
     }
   }
 
@@ -722,6 +712,74 @@ export async function fetchListingBySlug(slug: string): Promise<MarketplaceEditi
     // Fallback gracefully
   }
 
+  // Fallback to active backend listings endpoint
+  try {
+    const serverResp = await fetch('/api/listings', { cache: 'no-store' });
+    if (serverResp.ok) {
+      const json = (await serverResp.json()) as {
+        listings?: Array<
+          MarketplaceEdition & {
+            voucher?: {
+              listingId?: string;
+              name?: string;
+              craftedBy?: string;
+              nftType?: MarketplaceEdition['nftType'];
+              beneficiary?: string;
+              creator?: string;
+              metadataUri?: string;
+              priceLamports?: number;
+            };
+            metadata?: {
+              description?: string;
+              image?: string;
+            };
+            createdAtIso?: string;
+          }
+        >;
+      };
+      if (Array.isArray(json?.listings)) {
+        for (const rawItem of json.listings) {
+          const item: MarketplaceEdition | null =
+            rawItem?.id && rawItem?.title
+              ? rawItem
+              : rawItem?.voucher?.listingId && rawItem?.voucher?.name
+                ? {
+                    id: rawItem.voucher.listingId,
+                    slug: getListingSlug({
+                      id: rawItem.voucher.listingId,
+                      title: rawItem.voucher.name,
+                    }),
+                    code: `MM-${rawItem.voucher.listingId.slice(0, 6).toUpperCase()}`,
+                    title: rawItem.voucher.name,
+                    craftedBy: rawItem.voucher.craftedBy || 'Independent Artist',
+                    nftType: rawItem.voucher.nftType || 'Art',
+                    sidenote: rawItem.metadata?.description || '',
+                    priceSol: (rawItem.voucher.priceLamports ?? 1_000_000_000) / 1_000_000_000,
+                    imageUrl: rawItem.metadata?.image || '',
+                    aspect: '1:1',
+                    publishedAtIso: rawItem.createdAtIso || new Date().toISOString(),
+                    publishedAtLabel: (rawItem.createdAtIso || new Date().toISOString()).slice(0, 10),
+                    protocol: 'solana',
+                    beneficiaryAddress: rawItem.voucher.beneficiary || '',
+                    listingMode: 'lazy-voucher',
+                    status: rawItem.status || 'listed',
+                    royaltyBps: 0,
+                    supplyCap: 1,
+                    creatorPubkey: rawItem.voucher.creator,
+                    metadataUri: rawItem.voucher.metadataUri,
+                  }
+                : null;
+
+          if (item && matchesListingSlug(item, clean)) {
+            return { ...item, slug: item.slug || getListingSlug(item) };
+          }
+        }
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+
   return null;
 }
 
@@ -755,9 +813,7 @@ export async function persistCreatorSelfMint(
       })
     );
   } catch (err) {
-    if (import.meta.env.DEV) {
-      console.warn('Self-mint showcase sync skipped:', err);
-    }
+    console.warn('Firestore self-mint showcase mirror skipped:', err);
   }
 
   return record;

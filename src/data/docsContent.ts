@@ -56,7 +56,7 @@ When a collector chooses to buy an available work:
 
 ### 2. Mint Machine (Two Creation Workflows)
 
-Creators enter **Mint Machine** at [/mint](/mint) to upload original \`PNG\`, \`JPG/JPEG\`, or safe \`SVG\` artwork (up to \`5.00 MB\`, minimum \`720px\` shortest side for image files), enter edition details, and choose between two clear creation paths:
+Creators enter **Mint Machine** to upload original \`PNG\`, \`JPG/JPEG\`, or safe \`SVG\` artwork (up to \`5.00 MB\`, minimum \`720px\` shortest side for image files), enter edition details, and choose between two clear creation paths:
 
 - **List on Mint Market (Account Sign-In · Zero Upfront Cost):** Designed for artists who want immediate gallery exposure without paying Solana network fees or connecting a wallet up front. The creator signs in with an account, enters a valid Solana payout wallet address, sets a fixed listing price of at least \`1.00 SOL\`, and publishes a signed listing record. No collectible is created on Solana until a collector buys the work.
 - **Direct Self Mint (Wallet Connection · \`0.025 SOL\`):** Built for creators who want a verified 1-of-1 collectible sent straight into their own wallet in one step. The artist connects a Solana wallet, pays a flat fee of \`0.025 SOL\`, and receives the minted artwork immediately without needing an email sign-in.
@@ -78,9 +78,11 @@ Signed-in creators use **Portfolio** to manage every listing tied to their accou
 
 ---
 
-## Parent Venture & Support Contact
+## Parent Venture, Brand Identity & Further Reading
 
-Mint Market operates under the direction and governance of **[Nullminds](https://nullminds.me)**, founded by Gurutva Murdia in Udaipur, Rajasthan, India. All support questions, creator inquiries, takedown notices, and legal communications are handled directly through our official team channel at **[nullminds@outlook.com](mailto:nullminds@outlook.com)**.`,
+Mint Market operates under the direction and governance of **[Nullminds](https://nullminds.me)**, founded by Gurutva Murdia in Udaipur, Rajasthan, India. Mint Market (\`https://mintmarket.org\`) is dedicated strictly to **1-of-1 digital art on Solana** and is not affiliated with vintage clothing markets, consumer retail stores, or similarly named offline entities—read our full identity and verification brief on [About Mint Market](route:/about).
+
+For deep-dive creator tutorials, collector security playbooks, and side-by-side platform benchmarks, explore **[Mint Market Insights](route:/insights)**, including [How to Mint & Sell True 1/1 Art on Solana](insight:how-to-mint-and-sell-1-of-1-art-on-solana), [Metaplex Core Architecture Guide](insight:metaplex-core-architecture-guide), and [Inside Mint Market & Nullminds](insight:inside-mint-market-nullminds-architecture). All support questions, creator inquiries, takedown notices, and legal communications are handled directly through our official team channel at **[nullminds@outlook.com](mailto:nullminds@outlook.com)**.`,
   },
   {
     id: 'pricing',
@@ -155,7 +157,7 @@ To keep collecting simple and transparent, every Mint Market listing card, artwo
 
 ## Zero Resale Royalties & Cancellation Terms
 
-- **0% Enforced Resale Royalties:** Every collectible created via Mint Market carries **0% resale royalties**. Once a collector owns a 1-of-1 piece, Mint Market never charges, intercepts, or restricts wallet-to-wallet transfers or external marketplace resales.
+- **0% Enforced Resale Royalties:** Every collectible created via Mint Market carries **0% resale royalties**. Once a collector owns a 1-of-1 piece, Mint Market never charges, intercepts, or restricts wallet-to-wallet transfers or external marketplace resales. Read [Why 0% Royalties Matter for Collectors](insight:why-0-percent-royalties-matter-for-collectors) and [All-Inclusive Solana NFT Pricing Math](insight:all-inclusive-solana-nft-pricing-math) for detailed worked economics.
 - **Free Cancellation:** Creators can cancel any unsold listing at any moment inside **Portfolio** with zero fee. Once a collector's purchase confirms on Solana, however, the transfer is permanent and cannot be reversed or refunded. See [Royalties & Risk Disclosures](doc:royalties-risk-disclosures) for full details.`,
   },
   {
@@ -225,7 +227,7 @@ In accordance with Indian Information Technology intermediary rules and the Digi
 - **Recommended Subject Lines:** Use clear headers such as \`[Legal Notice — Mint Market]\`, \`[Grievance / Takedown — Artwork Name]\`, or \`[Privacy Data Request]\` so inquiries are routed quickly.
 - **Response Commitments:** Statutory user grievances and takedown notices received at \`nullminds@outlook.com\` are acknowledged within **24 hours** and acted upon within **15 calendar days** (or within **72 hours** for urgent safety or court-ordered matters), with clear updates whenever verification requires extra review.
 
-> **Independence Notice:** Mint Market is independent and is not affiliated with Solana Labs, the Solana Foundation, Metaplex Foundation, Phantom, Google Firebase, or Cloudflare. Third-party wallet and infrastructure providers operate under their own separate terms.`,
+> **Independence & Identity Verification:** Mint Market ([mintmarket.org](route:/about)) is an independent 1-of-1 Solana digital art marketplace built by Nullminds and is not affiliated with Solana Labs, the Solana Foundation, Metaplex Foundation, Phantom, Google Firebase, Cloudflare, or unrelated retail businesses using "Mint Market" in other industries. Read [Inside Mint Market & Nullminds](insight:inside-mint-market-nullminds-architecture) for complete operator provenance. Third-party wallet and infrastructure providers operate under their own separate terms.`,
   },
   {
     id: 'buyer-guide',
@@ -277,6 +279,7 @@ Before clicking **Buy Now** on any 1-of-1 work:
 
 - **Inspect Full Artwork Details:** Open the piece's \`/market/:slug\` page to inspect the artwork at full clarity, check its category and dimensions, and read the creator's edition notes.
 - **Visit the Creator's Public Portfolio:** Click through to \`/creator/:slug\` when available to see the creator's bio, website, X profile, and previously sold or self-minted 1-of-1 pieces.
+- **Explore Medium Playbooks:** Deepen your collecting strategy by browsing curated categories—[Art](route:/market/art), [Photo](route:/market/photo), [Generative](route:/market/generative), [3D](route:/market/3d), and [Pixel](route:/market/pixel)—alongside our long-form guides: [Solana Wallet Safety & Fixed-Price Collecting](insight:solana-wallet-safety-and-fixed-price-collecting) and [SHA-256 Uniqueness & IPFS Archiving](insight:sha256-artwork-uniqueness-and-ipfs-archiving).
 - **Review Creator Payout Address:** Every listing displays the creator's verified Solana payout address alongside category tags and origin verification.
 - **Confirm Wallet Balance:** Make sure your connected wallet holds slightly more than the displayed all-inclusive SOL price for a smooth confirmation. For full program and treasury verification addresses, read [Trust & On-Chain Verification](doc:trust-and-contracts).`,
   },
@@ -324,7 +327,7 @@ Auction and order-book platforms often lock pre-minted tokens inside marketplace
 Many platforms display a clean headline price on category cards and then add extra service fees and network costs during multi-step checkout screens. Mint Market includes Solana creation overhead upfront in every displayed **Buy Now** price from browsing all the way to wallet approval.
 
 ### 4. Built for Original Art Instead of Speculative Floor Trading
-Tensor and Magic Eden are built around fast collection floor trading, bidding pools, and points campaigns. Mint Market removes bidding bots, wash-trading rewards, and floor-sweeping clutter so artists and collectors can experience original 1-of-1 works in true native aspect ratios under clear rules governed by [Nullminds & Indian Law](doc:nullminds-jurisdiction).`,
+Tensor and Magic Eden are built around fast collection floor trading, bidding pools, and points campaigns. Mint Market removes bidding bots, wash-trading rewards, and floor-sweeping clutter so artists and collectors can experience original 1-of-1 works in true native aspect ratios under clear rules governed by [Nullminds & Indian Law](doc:nullminds-jurisdiction). For deeper comparisons, read [Best 1-of-1 Solana NFT Marketplaces in 2026](insight:best-1-of-1-solana-marketplaces-2026) and [Non-Custodial vs. Escrow NFT Marketplaces](insight:non-custodial-vs-escrow-nft-marketplaces).`,
   },
   {
     id: 'escrowless-and-zero-royalties',
@@ -372,7 +375,7 @@ Disagreements over enforced resale royalties across marketplaces led to frozen t
 | **Buyer Confidence** | Depends on platform escrow release | **One transaction** guarantees simultaneous payment & delivery |
 | **Portability After Purchase** | Often limited by transfer rules | **100% unfrozen**, \`0%\` enforced resale lock |
 
-Verify our public treasury and Solana program addresses in [Trust & On-Chain Verification](doc:trust-and-contracts) and review full license terms in [Royalties & Risk Disclosures](doc:royalties-risk-disclosures).`,
+Verify our public treasury and Solana program addresses in [Trust & On-Chain Verification](doc:trust-and-contracts), review full license terms in [Royalties & Risk Disclosures](doc:royalties-risk-disclosures), and explore our extended essays: [Non-Custodial vs. Escrow NFT Marketplaces](insight:non-custodial-vs-escrow-nft-marketplaces) and [Why 0% Royalties Matter for Collectors](insight:why-0-percent-royalties-matter-for-collectors).`,
   },
   {
     id: 'terms-of-service',
@@ -802,9 +805,9 @@ Whenever Mint Market prepares a purchase or Direct Self Mint, automated verifica
 
 ## Permanent Artwork Hosting & Security Contact
 
-- **Permanent Artwork Links (\`/ipfs/{cid}\`):** Once collected or self-minted, final artwork media and edition records remain permanently accessible via \`https://mintmarket.org/ipfs/{cid}\`.
+- **Permanent Artwork Links (\`/ipfs/{cid}\`):** Once collected or self-minted, final artwork media and edition records remain permanently accessible via \`https://mintmarket.org/ipfs/{cid}\`. Read our deep technical breakdown in [SHA-256 Uniqueness & IPFS Archiving](insight:sha256-artwork-uniqueness-and-ipfs-archiving) and [Metaplex Core Architecture Guide](insight:metaplex-core-architecture-guide).
 - **Upload & Privacy Hardening:** Encrypted upload checks protect pre-sale records, binary image headers are verified before publishing, and vector \`SVG\` files are cleaned of unsafe code.
-- **Security Contact:** View our security policy anytime at [/.well-known/security.txt](/.well-known/security.txt) or email **[nullminds@outlook.com](mailto:nullminds@outlook.com)** (operated by **[Nullminds](https://nullminds.me)**, Udaipur, Rajasthan, India).`,
+- **Security & Brand Verification Contact:** Confirm our official operator identity on [About Mint Market](route:/about), view our security policy anytime at [/.well-known/security.txt](/.well-known/security.txt), or email **[nullminds@outlook.com](mailto:nullminds@outlook.com)** (operated by **[Nullminds](https://nullminds.me)**, Udaipur, Rajasthan, India).`,
   },
   {
     id: 'facts',
@@ -859,15 +862,16 @@ Whenever Mint Market prepares a purchase or Direct Self Mint, automated verifica
 
 | Page Address | Purpose |
 | --- | --- |
-| [Home Overview](/) | Landing overview, 9-item FAQ, and category directory |
-| [Browse Mint Market](/market) | Live 1-of-1 Buy Now marketplace filterable by category and artist |
+| \`/\` | Mint Market Home overview and platform commitments |
+| \`/about\` | Official brand identity, Nullminds attribution, and entity disambiguation |
+| \`/market\` | Live 1-of-1 Buy Now marketplace (filterable by category and creator) |
 | \`/market/:slug\` | Dedicated page per 1-of-1 artwork with Buy Now checkout and provenance |
-| [Open Mint Machine](/mint) | Creation studio for free marketplace listings and \`0.025 SOL\` Direct Self Mints |
-| [Manage Portfolio](/portfolio) | Signed-in creator hub, custom public link editor, and wallet collectibles |
-| \`/creator/:slug\` | Sharable public artist gallery showing active works, sold pieces, and Direct Self Mints |
-| [Help & Guides Hub](/docs) & \`/docs/:slug\` | Full 14-chapter resource library, comparisons, policies, Trust, and Facts |
-| [Trust & Safety](/trust) & [Key Facts](/facts) | Direct links to ownership safeguards and verified platform facts |
-| \`/rss.xml\` & \`/sitemap.xml\` | Public gallery feed and full website directory |`,
+| \`/mint\` | Mint Machine creation studio (free marketplace listing & \`0.025 SOL\` Direct Self Mint) |
+| \`/portfolio\` | Signed-in creator Portfolio hub, custom public link claimer, and connected wallet artworks |
+| \`/creator/:slug\` | Sharable public creator gallery showing active Buy Now works, sold works, and Direct Self Mints |
+| \`/insights\` & \`/insights/:slug\` | In-depth guides, 2026 platform comparisons, Solana tutorials, and medium playbooks |
+| \`/docs\` & \`/docs/:slug\` | Dedicated documentation chapters, legal policies, Trust, and Facts |
+| \`/sitemap.xml\`, \`/llms.txt\`, \`/llms-full.txt\` | Public site directory and plain-text platform summaries |`,
   },
   {
     id: 'security-governance',

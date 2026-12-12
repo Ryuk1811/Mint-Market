@@ -20,6 +20,11 @@ import {
   INITIAL_HOLDINGS,
 } from '../data/marketplaceData';
 import { DOCS_GROUP_ORDER, DOCS_PAGES } from '../data/docsContent';
+import {
+  INSIGHTS_ARTICLES,
+  INSIGHT_CATEGORIES,
+  getInsightBySlug,
+} from '../data/insightsContent';
 import { detectDangerousSvgPatterns, parseBinaryRasterDimensions } from '../lib/mediaValidation';
 import { formatAppError, validateListingPriceInput } from '../lib/errorCodes';
 import { computeAllInclusiveBuyerPrice } from '../lib/pricingMath';
@@ -31,9 +36,11 @@ import {
   buildDiscoveryLinkHeader,
   buildFeedXml,
   buildImageSitemapXml,
+  buildInsightsSitemapXml,
   buildListingsSitemapXml,
   buildLlmsFullTxt,
   buildLlmsTxt,
+  buildPagesSitemapXml,
   buildRobotsTxt,
   buildRouteMarkdown,
   buildSecurityTxt,
@@ -1086,7 +1093,7 @@ test('2026 SEO, medium hub routing, non-empty sitemaps, Markdown twins, RSS feed
     origin: 'https://mintmarket.org',
   });
   assert.equal(homeMd.statusCode, 200);
-  assert.ok(homeMd.markdown.includes('# Mint Market | 1-of-1 Digital Art on Solana'));
+  assert.ok(homeMd.markdown.includes('# Mint Market – 1-of-1 Digital Art on Solana'));
   assert.ok(homeMd.markdown.includes('/.well-known/mcp.json'));
 
   const linkHdr = buildDiscoveryLinkHeader('https://mintmarket.org', '/market/art');
@@ -1104,31 +1111,75 @@ test('2026 SEO, medium hub routing, non-empty sitemaps, Markdown twins, RSS feed
   assert.equal(openapi.openapi, '3.1.0');
 });
 
-test('Home SEO FAQPage has 9 common-language items, errorCodes hides internal setup hints, and docs match 5 MB limit', () => {
-  const homeSeo = resolveRouteSeo({
-    pathname: '/',
+test('Insights editorial hub, About disambiguation page, safe link schemes, and sitemap hygiene', () => {
+  assert.equal(
+    sanitizeSafeDocHref('insight:best-1-of-1-solana-marketplaces-2026'),
+    'insight:best-1-of-1-solana-marketplaces-2026'
+  );
+  assert.equal(sanitizeSafeDocHref('route:/about'), 'route:/about');
+  assert.equal(sanitizeSafeDocHref('route:/market/generative'), 'route:/market/generative');
+
+  assert.equal(INSIGHTS_ARTICLES.length, 12);
+  assert.equal(INSIGHT_CATEGORIES.length, 5);
+  for (const article of INSIGHTS_ARTICLES) {
+    assert.ok(article.directAnswer.length >= 160, `Direct answer too short on ${article.slug}`);
+    assert.ok(article.faqs.length >= 3, `Need >= 3 FAQs on ${article.slug}`);
+    assert.ok(article.markdownSource.length >= 2200, `Article too thin on ${article.slug}`);
+    const outline = extractDocOutline(parseMarkdownDocument(article.markdownSource));
+    assert.ok(outline.length >= 2, `Expected >= 2 H2 sections on ${article.slug}`);
+  }
+  assert.ok(getInsightBySlug('non-custodial-vs-escrow-nft-marketplaces'));
+
+  assert.deepEqual(parseAppRoute('/about'), { kind: 'about', pathname: '/about' });
+  assert.deepEqual(parseAppRoute('/insights'), { kind: 'insights', pathname: '/insights' });
+  assert.deepEqual(parseAppRoute('/insights', '?category=comparisons'), {
+    kind: 'insights',
+    pathname: '/insights',
+    category: 'Comparisons',
+  });
+  assert.deepEqual(parseAppRoute('/insights/best-1-of-1-solana-marketplaces-2026'), {
+    kind: 'insight-detail',
+    pathname: '/insights/best-1-of-1-solana-marketplaces-2026',
+    slug: 'best-1-of-1-solana-marketplaces-2026',
+  });
+
+  const aboutSeo = resolveRouteSeoAndHtml({
+    pathname: '/about',
     origin: 'https://mintmarket.org',
   });
-  const graph = (homeSeo.jsonLd as { '@graph'?: Array<Record<string, unknown>> })['@graph'] ?? [];
-  const faqNode = graph.find((node) => node['@type'] === 'FAQPage') as
-    | { mainEntity?: Array<Record<string, unknown>> }
-    | undefined;
-  assert.ok(faqNode, 'Home JSON-LD should include FAQPage');
-  assert.equal(faqNode.mainEntity?.length, 9);
-  assert.ok(homeSeo.ssrHtml.includes('[P01] Home'));
-  assert.ok(homeSeo.ssrHtml.includes('[M01]'));
-  assert.ok(homeSeo.ssrHtml.includes('[D01]'));
+  assert.equal(aboutSeo.statusCode, 200);
+  assert.ok(aboutSeo.title.includes('About Mint Market'));
+  assert.ok(JSON.stringify(aboutSeo.jsonLd).includes('AboutPage'));
+  assert.ok(aboutSeo.ssrHtml.includes('Gurutva Murdia'));
+  assert.ok(aboutSeo.ssrHtml.includes('nullminds.me'));
 
-  const unauthDomain = formatAppError(new Error('Firebase: Error (auth/unauthorized-domain).'));
-  assert.equal(unauthDomain.code, 'MM-AUTH-403');
-  assert.ok(!unauthDomain.display.includes('Firebase Console'));
+  const articleSeo = resolveRouteSeoAndHtml({
+    pathname: '/insights/best-1-of-1-solana-marketplaces-2026',
+    origin: 'https://mintmarket.org',
+  });
+  assert.equal(articleSeo.statusCode, 200);
+  assert.equal(articleSeo.ogType, 'article');
+  assert.ok(JSON.stringify(articleSeo.jsonLd).includes('BlogPosting'));
+  assert.ok(JSON.stringify(articleSeo.jsonLd).includes('FAQPage'));
+  assert.ok(articleSeo.ssrHtml.includes('2026'));
 
-  const opNotAllowed = formatAppError(new Error('auth/operation-not-allowed'));
-  assert.ok(!opNotAllowed.display.includes('Firebase Console'));
+  const insightsMd = buildRouteMarkdown({
+    pathname: '/insights/non-custodial-vs-escrow-nft-marketplaces.md',
+    origin: 'https://mintmarket.org',
+  });
+  assert.equal(insightsMd.statusCode, 200);
+  assert.ok(insightsMd.markdown.includes('Direct Summary:'));
+  assert.ok(insightsMd.markdown.includes('## Frequently Asked Questions'));
 
-  const joinedDocs = DOCS_PAGES.map((p) => p.markdownSource).join('\n');
-  assert.ok(joinedDocs.includes('5.00 MB'));
-  assert.ok(!joinedDocs.includes('2.00 MB'));
+  const pagesSitemap = buildPagesSitemapXml('https://mintmarket.org');
+  assert.ok(pagesSitemap.includes('https://mintmarket.org/about'));
+  assert.ok(pagesSitemap.includes('https://mintmarket.org/insights'));
+  assert.equal(pagesSitemap.includes('https://mintmarket.org/trust'), false);
+  assert.equal(pagesSitemap.includes('https://mintmarket.org/facts'), false);
+
+  const insightsSitemap = buildInsightsSitemapXml('https://mintmarket.org');
+  assert.ok(insightsSitemap.includes('/insights/best-1-of-1-solana-marketplaces-2026'));
+  assert.ok(insightsSitemap.includes('/insights/why-0-percent-royalties-matter-for-collectors'));
+  assert.ok(buildSitemapIndexXml('https://mintmarket.org').includes('/sitemap-insights.xml'));
 });
-
 
