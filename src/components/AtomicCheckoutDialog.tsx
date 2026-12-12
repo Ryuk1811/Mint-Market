@@ -391,7 +391,7 @@ export function AtomicCheckoutDialog({
             </div>
             <div className="space-y-2 pt-1 font-heading text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2 py-1 border-b border-[#1F1916]/8">
-                <span className="text-[#4B4039] font-medium">Transaction:</span>
+                <span className="text-[#4B4039] font-medium">Receipt:</span>
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-[11px] text-[#1F1916] tabular-nums">
                     {truncateAddress(confirmedTx.txSignature, 4, 4)}
@@ -400,12 +400,12 @@ export function AtomicCheckoutDialog({
                     type="tx"
                     target={confirmedTx.txSignature}
                     variant="compact"
-                    titlePrefix="Audit transaction on"
+                    titlePrefix="View transaction on"
                   />
                 </div>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 py-1">
-                <span className="text-[#4B4039] font-medium">Minted Core Asset:</span>
+                <span className="text-[#4B4039] font-medium">Collected Artwork:</span>
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-[11px] text-[#1F1916] tabular-nums">
                     {truncateAddress(confirmedTx.assetAddress, 4, 4)}
@@ -414,7 +414,7 @@ export function AtomicCheckoutDialog({
                     type="address"
                     target={confirmedTx.assetAddress}
                     variant="compact"
-                    titlePrefix="Inspect asset on"
+                    titlePrefix="View collectible on"
                   />
                 </div>
               </div>

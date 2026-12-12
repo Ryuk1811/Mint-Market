@@ -814,7 +814,7 @@ Explore live works in [Generative Art on Mint Market](route:/market/generative) 
       {
         question: 'Will Mint Market crop my 2:3 vertical photo or 16:9 widescreen 3D render into a square?',
         answer:
-          'Never. Mint Market’s NativeArtworkFrame inspects each piece’s exact natural dimensions and renders it strictly in true native aspect ratio without cropping or distortion.',
+          'Never. Mint Market’s artwork frame inspects each piece’s exact natural dimensions and renders it strictly in true native aspect ratio without cropping or distortion.',
       },
       {
         question: 'What file size and pixel resolution work best for Photography and 3D uploads?',

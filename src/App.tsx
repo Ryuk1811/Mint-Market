@@ -935,12 +935,12 @@ function MarketplaceShell() {
 
                   {route.kind === 'not-found' && (
                     <div className="mm-page-shell pt-4 pb-16">
-                      <div className="mm-glass-card rounded-2xl p-8 sm:p-12 text-center space-y-4">
+                      <div className="mm-glass-card rounded-2xl p-8 sm:p-12 text-center space-y-5">
                         <h1 className="font-heading text-2xl sm:text-3xl font-bold text-[#1F1916]">
                           Page not found
                         </h1>
                         <p className="font-body text-sm text-[#4B4039] max-w-md mx-auto">
-                          The requested Mint Market route ({route.pathname}) does not exist.
+                          The page <span className="font-semibold text-[#1F1916]">{route.pathname}</span> could not be found on Mint Market.
                         </p>
                         <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
                           <a
@@ -951,7 +951,7 @@ function MarketplaceShell() {
                             }}
                             className="px-5 py-2.5 rounded-xl bg-[#1F1916] text-[#FFF9FB] font-heading text-xs font-semibold no-underline"
                           >
-                            Mint Market Home
+                            Home
                           </a>
                           <a
                             href="/market"
@@ -961,7 +961,57 @@ function MarketplaceShell() {
                             }}
                             className="px-5 py-2.5 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs font-semibold no-underline"
                           >
-                            Browse Mint Market
+                            Mint Market Gallery
+                          </a>
+                          <a
+                            href="/mint"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              navigateUrl('/mint');
+                            }}
+                            className="px-4 py-2.5 rounded-xl bg-[#98E2C6]/55 border border-[#FFF8EE]/75 text-[#1F1916] font-heading text-xs font-semibold no-underline"
+                          >
+                            Mint Machine
+                          </a>
+                          <a
+                            href="/portfolio"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              navigateUrl('/portfolio');
+                            }}
+                            className="px-4 py-2.5 rounded-xl bg-[#E8D8C3]/70 border border-[#FFF8EE]/75 text-[#1F1916] font-heading text-xs font-semibold no-underline"
+                          >
+                            Portfolio
+                          </a>
+                          <a
+                            href="/insights"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              navigateUrl('/insights');
+                            }}
+                            className="px-4 py-2.5 rounded-xl bg-[#E8D8C3]/70 border border-[#FFF8EE]/75 text-[#1F1916] font-heading text-xs font-semibold no-underline"
+                          >
+                            Insights
+                          </a>
+                          <a
+                            href="/docs"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              navigateUrl('/docs');
+                            }}
+                            className="px-4 py-2.5 rounded-xl bg-[#E8D8C3]/70 border border-[#FFF8EE]/75 text-[#1F1916] font-heading text-xs font-semibold no-underline"
+                          >
+                            Docs
+                          </a>
+                          <a
+                            href="/about"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              navigateUrl('/about');
+                            }}
+                            className="px-4 py-2.5 rounded-xl bg-[#E8D8C3]/70 border border-[#FFF8EE]/75 text-[#1F1916] font-heading text-xs font-semibold no-underline"
+                          >
+                            About
                           </a>
                         </div>
                       </div>

@@ -380,9 +380,9 @@ export function PortfolioView({
         </div>
       </div>
 
-      {/* Sharable Public Creator Portfolio Link Manager (Signed-In Accounts Only) */}
+      {/* Public Creator Portfolio Page Manager (Signed-In Accounts Only) */}
       <section
-        aria-label="Sharable Public Portfolio Link"
+        aria-label="Public Portfolio Page"
         data-testid="portfolio-public-link-section"
         className="mm-glass-mint rounded-2xl p-5 sm:p-6 border border-[#FFF8EE]/75 space-y-4"
       >
@@ -390,10 +390,10 @@ export function PortfolioView({
           <div className="space-y-1">
             <h2 className="font-heading text-base font-bold text-[#1F1916] flex items-center gap-2">
               <Link2 size={16} className="text-[#D81B80]" />
-              <span>Public Sharable Portfolio Link</span>
+              <span>Your Public Portfolio Page</span>
             </h2>
             <p className="font-body text-xs text-[#4B4039]">
-              Claim a unique public URL showing every 1-of-1 artwork you list, sell, or self-mint.
+              Create a shareable artist page displaying every 1-of-1 artwork you list, sell, or mint to your wallet.
             </p>
           </div>
 
@@ -413,7 +413,7 @@ export function PortfolioView({
                 <span>
                   {copiedShareLink
                     ? 'Link Copied'
-                    : `Copy /creator/${savedProfile.slug}`}
+                    : 'Copy Portfolio Link'}
                 </span>
               </button>
 
@@ -423,7 +423,7 @@ export function PortfolioView({
                 data-testid="portfolio-open-public-showcase-link"
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FFF8EE]/80 border border-[#1F1916]/15 font-heading text-xs font-semibold text-[#D81B80] hover:border-[#D81B80]/55"
               >
-                <span>Open Showcase</span>
+                <span>View Public Page</span>
                 <ArrowUpRight size={13} />
               </a>
             </div>
@@ -433,8 +433,8 @@ export function PortfolioView({
         {!currentUser ? (
           <div className="rounded-xl bg-[#FFF8EE]/65 border border-[#1F1916]/12 p-4 flex flex-wrap items-center justify-between gap-3">
             <span className="font-body text-xs text-[#4B4039]">
-              Sign in with your Mint Market account to claim your sharable{' '}
-              <code className="font-heading text-[#1F1916]">/creator/your-name</code> showcase link.
+              Sign in with your Mint Market account to create your personal{' '}
+              <code className="font-heading text-[#1F1916]">/creator/your-name</code> portfolio page.
             </span>
             <button
               type="button"
@@ -442,7 +442,7 @@ export function PortfolioView({
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1F1916] text-[#FFF9FB] font-heading text-xs font-semibold cursor-pointer"
             >
               <LogIn size={13} />
-              <span>Sign In to Claim Handle</span>
+              <span>Sign In to Create Page</span>
             </button>
           </div>
         ) : profileLoading ? (
@@ -454,7 +454,7 @@ export function PortfolioView({
                 htmlFor="creator-slug-input"
                 className="block font-heading text-xs font-semibold text-[#1F1916]"
               >
-                Portfolio URL Slug
+                Custom Portfolio Link
               </label>
               <div className="flex items-center gap-2">
                 <div className="flex-1 flex items-center rounded-xl bg-[#FFF8EE]/85 border border-[#1F1916]/18 focus-within:border-[#D81B80] overflow-hidden">
@@ -466,7 +466,7 @@ export function PortfolioView({
                     data-testid="creator-slug-input"
                     type="text"
                     maxLength={32}
-                    placeholder="atelier-name"
+                    placeholder="your-studio-name"
                     value={slugInput}
                     onChange={(e) => {
                       const normalized = normalizeCreatorSlug(e.target.value);
@@ -489,8 +489,8 @@ export function PortfolioView({
                   {savingProfile
                     ? 'Saving...'
                     : savedProfile
-                      ? 'Update Slug'
-                      : 'Claim Slug'}
+                      ? 'Update Link'
+                      : 'Save Link'}
                 </button>
               </div>
               {slugCheckState.message && (
@@ -794,7 +794,7 @@ export function PortfolioView({
                           {hasSyncIssue && (
                             <div className="flex items-center gap-1 font-body text-[11px] text-[#D81B80]">
                               <AlertTriangle size={11} />
-                              <span>Sync update needed</span>
+                              <span>Status update pending</span>
                             </div>
                           )}
                         </div>
@@ -825,7 +825,7 @@ export function PortfolioView({
                             type="address"
                             target={item.beneficiaryAddress}
                             variant="compact"
-                            titlePrefix="Verify payout wallet on"
+                            titlePrefix="View payout wallet on"
                           />
                         </div>
                       </td>
@@ -896,14 +896,14 @@ export function PortfolioView({
                                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#98E2C6]/45 text-[#1F1916] font-heading text-[11px] font-semibold hover:underline whitespace-nowrap shrink-0"
                               >
                                 <FileCode2 size={12} />
-                                <span>Metadata</span>
+                                <span>Certificate</span>
                               </a>
                               {item.mintTxSignature && (
                                 <ExplorerButtonGroup
                                   type="tx"
                                   target={item.mintTxSignature}
                                   variant="compact"
-                                  titlePrefix="Audit transaction on"
+                                  titlePrefix="View transaction on"
                                 />
                               )}
                             </>
@@ -928,7 +928,7 @@ export function PortfolioView({
               <span>Your Self-Minted Works ({combinedSelfMints.length})</span>
             </h2>
             <span className="font-heading text-[11px] text-[#6C5E54]">
-              Included in your public showcase
+              Shown on your public page
             </span>
           </div>
 
@@ -953,12 +953,12 @@ export function PortfolioView({
                   </div>
                   {work.mintTxSignature && (
                     <div className="pt-1 flex items-center gap-1.5">
-                      <span className="font-heading text-[10px] text-[#6C5E54]">Tx:</span>
+                      <span className="font-heading text-[10px] text-[#6C5E54]">Receipt:</span>
                       <ExplorerButtonGroup
                         type="tx"
                         target={work.mintTxSignature}
                         variant="compact"
-                        titlePrefix="Verify self-mint tx on"
+                        titlePrefix="View receipt on"
                       />
                     </div>
                   )}
@@ -990,7 +990,7 @@ export function PortfolioView({
                 type="address"
                 target={publicKey.toBase58()}
                 variant="compact"
-                titlePrefix="Verify connected wallet on"
+                titlePrefix="View connected wallet on"
               />
               <button
                 type="button"
@@ -1048,7 +1048,7 @@ export function PortfolioView({
                       type="address"
                       target={asset.id}
                       variant="compact"
-                      titlePrefix="Inspect artwork on"
+                      titlePrefix="View artwork on"
                     />
                   </div>
                 </div>

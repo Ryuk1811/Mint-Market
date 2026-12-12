@@ -122,7 +122,7 @@ export function HomeView({
           <div className="space-y-4">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-[#98E2C6]/40 border border-[#FFF8EE]/70 font-heading text-xs font-semibold text-[#1F1916]">
               <Frame size={13} className="text-[#D81B80]" />
-              <span>Mint Market &middot; Non-Custodial 1-of-1 Solana Marketplace</span>
+              <span>Mint Market &middot; Direct 1-of-1 Digital Art on Solana</span>
             </div>
 
             <h1 className="font-heading text-[clamp(1.75rem,2.6vw+0.85rem,3rem)] leading-[1.12] font-bold text-[#1F1916] [text-wrap:balance]">
@@ -132,13 +132,13 @@ export function HomeView({
 
             <div className="space-y-3 font-body text-[14px] sm:text-[15px] text-[#2A221D] max-w-xl leading-relaxed">
               <p>
-                Browse and buy original 1-of-1 digital artworks created by independent artists on
-                Solana. Every work is strictly a single Metaplex Core edition with 0% enforced resale
-                royalties and single-approval wallet-to-wallet delivery.
+                Browse and collect original 1-of-1 digital artworks created by independent artists on
+                Solana. Every piece is strictly a single unique edition with 0% added resale fees
+                and direct wallet-to-wallet delivery.
               </p>
               <p className="text-[#4B4039] text-xs sm:text-sm">
-                View artworks in their original proportions, collect with transparent all-inclusive Buy
-                Now pricing, or publish 0 SOL upfront listings in Mint Machine.
+                View artworks in their true original proportions, collect with transparent all-inclusive
+                Buy Now pricing, or publish 0 SOL upfront listings in Mint Machine.
               </p>
             </div>
           </div>
@@ -177,7 +177,7 @@ export function HomeView({
             </span>
             <span className="inline-flex items-center gap-1.5">
               <ArrowLeftRight size={14} className="text-[#0E8363]" />
-              <span>0% Resale Royalties</span>
+              <span>0% Resale Fees</span>
             </span>
             {liveListedCount > 0 && (
               <span className="inline-flex items-center gap-1.5 text-[#1F1916] font-semibold tabular-nums">
@@ -353,14 +353,14 @@ export function HomeView({
             </ul>
 
             <div className="pt-2">
-              <button
-                type="button"
-                onClick={() => onNavigate('mint-market')}
-                className="inline-flex items-center gap-2 font-heading text-xs sm:text-[13px] font-bold text-[#D81B80] hover:underline cursor-pointer bg-transparent border-0 p-0"
+              <a
+                href="/market"
+                onClick={(e) => handleTabAnchor(e, 'mint-market')}
+                className="inline-flex items-center gap-2 font-heading text-xs sm:text-[13px] font-bold text-[#D81B80] hover:underline no-underline"
               >
                 <span>Explore Mint Market Catalog</span>
                 <ArrowRight size={14} />
-              </button>
+              </a>
             </div>
           </div>
 
@@ -437,13 +437,13 @@ export function HomeView({
                       <span className="font-heading text-sm sm:text-base font-bold text-[#1F1916] tabular-nums">
                         {formatSol(computeAllInclusiveBuyerPrice(card.priceSol).finalBuyerSol, 4)}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => onNavigate('mint-market')}
-                        className="px-3.5 py-1.5 rounded-lg bg-[#D81B80] text-[#FFF9FB] font-heading text-[11px] font-semibold cursor-pointer hover:brightness-105 transition-all shadow-xs"
+                      <a
+                        href="/market"
+                        onClick={(e) => handleTabAnchor(e, 'mint-market')}
+                        className="px-3.5 py-1.5 rounded-lg bg-[#D81B80] text-[#FFF9FB] font-heading text-[11px] font-semibold hover:brightness-105 transition-all shadow-xs no-underline"
                       >
                         Buy Now
-                      </button>
+                      </a>
                     </div>
                   </article>
                 );
@@ -559,14 +559,14 @@ export function HomeView({
             </ul>
 
             <div className="pt-2">
-              <button
-                type="button"
-                onClick={() => onNavigate('mint-machine')}
-                className="inline-flex items-center gap-2 font-heading text-xs sm:text-[13px] font-bold text-[#D81B80] hover:underline cursor-pointer bg-transparent border-0 p-0"
+              <a
+                href="/mint"
+                onClick={(e) => handleTabAnchor(e, 'mint-machine')}
+                className="inline-flex items-center gap-2 font-heading text-xs sm:text-[13px] font-bold text-[#D81B80] hover:underline no-underline"
               >
                 <span>Launch Mint Machine Studio</span>
                 <ArrowRight size={14} />
-              </button>
+              </a>
             </div>
           </div>
         </motion.div>
@@ -614,14 +614,14 @@ export function HomeView({
             </ul>
 
             <div className="pt-2">
-              <button
-                type="button"
-                onClick={() => onNavigate('portfolio')}
-                className="inline-flex items-center gap-2 font-heading text-xs sm:text-[13px] font-bold text-[#D81B80] hover:underline cursor-pointer bg-transparent border-0 p-0"
+              <a
+                href="/portfolio"
+                onClick={(e) => handleTabAnchor(e, 'portfolio')}
+                className="inline-flex items-center gap-2 font-heading text-xs sm:text-[13px] font-bold text-[#D81B80] hover:underline no-underline"
               >
                 <span>Open Portfolio</span>
                 <ArrowRight size={14} />
-              </button>
+              </a>
             </div>
           </div>
 
@@ -1009,123 +1009,235 @@ export function HomeView({
           </p>
         </div>
 
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-[clamp(1rem,2vw,1.5rem)] max-w-6xl mx-auto">
-          <div className="mm-glass-card rounded-2xl p-[clamp(1.25rem,2.4vw,1.75rem)] space-y-2.5">
-            <h3 className="font-heading text-sm sm:text-base font-bold text-[#1F1916] flex items-center gap-2">
-              <ShieldCheck size={15} className="text-[#D81B80] shrink-0" />
-              <span>How is 1-of-1 exclusivity guaranteed?</span>
-            </h3>
-            <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
-              Every artwork on Mint Market is created as a single, unique item on Solana via Metaplex
-              Core. Duplicate copies or extra editions are never issued, ensuring each collector owns
-              the one and only original.
-            </p>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-[clamp(1rem,2vw,1.5rem)] max-w-6xl mx-auto">
+          <div className="mm-glass-card rounded-2xl p-[clamp(1.25rem,2.4vw,1.75rem)] flex flex-col justify-between gap-3">
+            <div className="space-y-2.5">
+              <h3 className="font-heading text-sm sm:text-base font-bold text-[#1F1916] flex items-center gap-2">
+                <ShieldCheck size={15} className="text-[#D81B80] shrink-0" />
+                <span>What is Mint Market on Solana?</span>
+              </h3>
+              <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
+                Mint Market is a direct 1-of-1 digital art gallery and studio on Solana created by
+                Nullminds in Udaipur, India. Every artwork is strictly a single original edition
+                with transparent pricing and direct wallet ownership.
+              </p>
+            </div>
+            <a
+              href={getAboutPath()}
+              onClick={(e) => handleInternalHref(e, getAboutPath())}
+              className="font-heading text-[11px] font-semibold text-[#D81B80] hover:underline w-fit"
+            >
+              Read About Mint Market &rarr;
+            </a>
           </div>
 
-          <div className="mm-glass-card rounded-2xl p-[clamp(1.25rem,2.4vw,1.75rem)] space-y-2.5">
-            <h3 className="font-heading text-sm sm:text-base font-bold text-[#1F1916] flex items-center gap-2">
-              <Tag size={15} className="text-[#D81B80] shrink-0" />
-              <span>How does listing for free work?</span>
-            </h3>
-            <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
-              When you publish an artwork in Mint Machine, it goes live in the gallery immediately
-              without charging you anything upfront. The final collectible is created on Solana
-              the moment a buyer checks out.
-            </p>
+          <div className="mm-glass-card rounded-2xl p-[clamp(1.25rem,2.4vw,1.75rem)] flex flex-col justify-between gap-3">
+            <div className="space-y-2.5">
+              <h3 className="font-heading text-sm sm:text-base font-bold text-[#1F1916] flex items-center gap-2">
+                <Lock size={15} className="text-[#D81B80] shrink-0" />
+                <span>How is 1-of-1 exclusivity guaranteed?</span>
+              </h3>
+              <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
+                Every piece published on Mint Market is locked to a single 1-of-1 edition on Solana.
+                Duplicate copies or extra reprints are never created, ensuring each collector holds
+                the one true original.
+              </p>
+            </div>
+            <a
+              href="/market"
+              onClick={(e) => handleTabAnchor(e, 'mint-market')}
+              className="font-heading text-[11px] font-semibold text-[#D81B80] hover:underline w-fit"
+            >
+              Browse Live 1-of-1 Works &rarr;
+            </a>
           </div>
 
-          <div className="mm-glass-card rounded-2xl p-[clamp(1.25rem,2.4vw,1.75rem)] space-y-2.5">
-            <h3 className="font-heading text-sm sm:text-base font-bold text-[#1F1916] flex items-center gap-2">
-              <SlidersHorizontal size={15} className="text-[#D81B80] shrink-0" />
-              <span>Can an artist cancel an unsold listing?</span>
-            </h3>
-            <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
-              Yes, anytime. Open your Portfolio and cancel any active listing with a
-              quick two-step confirmation. It is completely free and takes effect right away.
-            </p>
+          <div className="mm-glass-card rounded-2xl p-[clamp(1.25rem,2.4vw,1.75rem)] flex flex-col justify-between gap-3">
+            <div className="space-y-2.5">
+              <h3 className="font-heading text-sm sm:text-base font-bold text-[#1F1916] flex items-center gap-2">
+                <Tag size={15} className="text-[#D81B80] shrink-0" />
+                <span>How does listing for free work?</span>
+              </h3>
+              <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
+                When you publish an artwork in Mint Machine, it goes live in the gallery right away
+                with zero upfront charges. The final collectible is created in the buyer&apos;s
+                wallet the moment someone checks out.
+              </p>
+            </div>
+            <a
+              href="/mint"
+              onClick={(e) => handleTabAnchor(e, 'mint-machine')}
+              className="font-heading text-[11px] font-semibold text-[#D81B80] hover:underline w-fit"
+            >
+              Open Mint Machine Studio &rarr;
+            </a>
           </div>
 
-          <div className="mm-glass-card rounded-2xl p-[clamp(1.25rem,2.4vw,1.75rem)] space-y-2.5">
-            <h3 className="font-heading text-sm sm:text-base font-bold text-[#1F1916] flex items-center gap-2">
-              <Wallet size={15} className="text-[#D81B80] shrink-0" />
-              <span>Where does the money go when a piece sells?</span>
-            </h3>
-            <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
-              91.9% of the sale goes straight into the artist&apos;s designated wallet as soon as
-              the purchase completes, while 8.1% supports Mint Market. There are never waiting
-              queues or locked balances.
-            </p>
+          <div className="mm-glass-card rounded-2xl p-[clamp(1.25rem,2.4vw,1.75rem)] flex flex-col justify-between gap-3">
+            <div className="space-y-2.5">
+              <h3 className="font-heading text-sm sm:text-base font-bold text-[#1F1916] flex items-center gap-2">
+                <SlidersHorizontal size={15} className="text-[#D81B80] shrink-0" />
+                <span>Can an artist cancel an unsold listing?</span>
+              </h3>
+              <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
+                Yes, anytime. Open your Portfolio and cancel any active unsold listing with a quick
+                two-step confirmation. Cancelling is completely free and takes effect right away.
+              </p>
+            </div>
+            <a
+              href="/portfolio"
+              onClick={(e) => handleTabAnchor(e, 'portfolio')}
+              className="font-heading text-[11px] font-semibold text-[#D81B80] hover:underline w-fit"
+            >
+              Manage Your Portfolio &rarr;
+            </a>
           </div>
 
-          <div className="mm-glass-card rounded-2xl p-[clamp(1.25rem,2.4vw,1.75rem)] space-y-2.5">
-            <h3 className="font-heading text-sm sm:text-base font-bold text-[#1F1916] flex items-center gap-2">
-              <Coins size={15} className="text-[#D81B80] shrink-0" />
-              <span>What network and standard does Mint Market use?</span>
-            </h3>
-            <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
-              Mint Market is built natively on Solana using Metaplex Core standards, optimized for
-              high speed, low confirmation costs, and superior rendering fidelity for digital
-              creators.
-            </p>
+          <div className="mm-glass-card rounded-2xl p-[clamp(1.25rem,2.4vw,1.75rem)] flex flex-col justify-between gap-3">
+            <div className="space-y-2.5">
+              <h3 className="font-heading text-sm sm:text-base font-bold text-[#1F1916] flex items-center gap-2">
+                <Wallet size={15} className="text-[#D81B80] shrink-0" />
+                <span>Where does the money go when a piece sells?</span>
+              </h3>
+              <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
+                91.9% of the listing price goes straight into the artist&apos;s wallet the moment
+                a purchase completes, while 8.1% supports Mint Market. There are never waiting
+                queues or held balances.
+              </p>
+            </div>
+            <a
+              href={getDocPath('pricing')}
+              onClick={(e) => handleInternalHref(e, getDocPath('pricing'))}
+              className="font-heading text-[11px] font-semibold text-[#D81B80] hover:underline w-fit"
+            >
+              See Pricing &amp; Payouts Guide &rarr;
+            </a>
           </div>
 
-          <div className="mm-glass-card rounded-2xl p-[clamp(1.25rem,2.4vw,1.75rem)] space-y-2.5">
-            <h3 className="font-heading text-sm sm:text-base font-bold text-[#1F1916] flex items-center gap-2">
-              <Repeat size={15} className="text-[#D81B80] shrink-0" />
-              <span>Are resale royalties enforced on secondary transfers?</span>
-            </h3>
-            <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
-              Mint Market enforces 0% resale royalties on secondary transfers, giving collectors
-              complete freedom to trade, gift, or showcase their digital art without ongoing fees.
-            </p>
+          <div className="mm-glass-card rounded-2xl p-[clamp(1.25rem,2.4vw,1.75rem)] flex flex-col justify-between gap-3">
+            <div className="space-y-2.5">
+              <h3 className="font-heading text-sm sm:text-base font-bold text-[#1F1916] flex items-center gap-2">
+                <Repeat size={15} className="text-[#D81B80] shrink-0" />
+                <span>Are there any added fees when reselling later?</span>
+              </h3>
+              <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
+                Mint Market sets 0% resale fees on secondary transfers, giving collectors complete
+                freedom to trade, gift, or move their digital art between wallets without ongoing
+                charges.
+              </p>
+            </div>
+            <a
+              href={getInsightDetailPath('why-0-percent-royalties-matter-for-collectors')}
+              onClick={(e) =>
+                handleInternalHref(e, getInsightDetailPath('why-0-percent-royalties-matter-for-collectors'))
+              }
+              className="font-heading text-[11px] font-semibold text-[#D81B80] hover:underline w-fit"
+            >
+              Read Collector Guide &rarr;
+            </a>
           </div>
 
-          <div className="mm-glass-card rounded-2xl p-[clamp(1.25rem,2.4vw,1.75rem)] space-y-2.5">
-            <h3 className="font-heading text-sm sm:text-base font-bold text-[#1F1916] flex items-center gap-2">
-              <ShieldCheck size={15} className="text-[#D81B80] shrink-0" />
-              <span>How are artworks protected against duplication?</span>
-            </h3>
-            <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
-              Every listing is cryptographically anchored on-chain with creator signature verification
-              and strict 1-of-1 supply caps, eliminating lookalike mints or duplicate asset creation.
-            </p>
+          <div className="mm-glass-card rounded-2xl p-[clamp(1.25rem,2.4vw,1.75rem)] flex flex-col justify-between gap-3">
+            <div className="space-y-2.5">
+              <h3 className="font-heading text-sm sm:text-base font-bold text-[#1F1916] flex items-center gap-2">
+                <Coins size={15} className="text-[#D81B80] shrink-0" />
+                <span>How are artworks protected against duplicate uploads?</span>
+              </h3>
+              <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
+                Every uploaded artwork receives a unique digital check against active listings and
+                past Solana sales before going live, stopping exact lookalike re-uploads and
+                protecting original work.
+              </p>
+            </div>
+            <a
+              href={getDocPath('security-governance')}
+              onClick={(e) => handleInternalHref(e, getDocPath('security-governance'))}
+              className="font-heading text-[11px] font-semibold text-[#D81B80] hover:underline w-fit"
+            >
+              Read Safety Safeguards &rarr;
+            </a>
           </div>
 
-          <div className="mm-glass-card rounded-2xl p-[clamp(1.25rem,2.4vw,1.75rem)] space-y-2.5">
-            <h3 className="font-heading text-sm sm:text-base font-bold text-[#1F1916] flex items-center gap-2">
-              <Layers size={15} className="text-[#D81B80] shrink-0" />
-              <span>What is Mint Market vs Mint Machine?</span>
-            </h3>
-            <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
-              Mint Market is the public gallery for browsing and collecting verified 1-of-1 art,
-              while Mint Machine is the publishing studio where artists prepare and publish new works
-              at zero upfront cost.
-            </p>
+          <div className="mm-glass-card rounded-2xl p-[clamp(1.25rem,2.4vw,1.75rem)] flex flex-col justify-between gap-3">
+            <div className="space-y-2.5">
+              <h3 className="font-heading text-sm sm:text-base font-bold text-[#1F1916] flex items-center gap-2">
+                <Layers size={15} className="text-[#D81B80] shrink-0" />
+                <span>What is the difference between Mint Market and Mint Machine?</span>
+              </h3>
+              <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
+                Mint Market is the public gallery for discovering and buying 1-of-1 art, while
+                Mint Machine is the artist studio for listing works for free or minting straight
+                into your personal wallet for 0.025 SOL.
+              </p>
+            </div>
+            <a
+              href={getInsightDetailPath('how-to-mint-and-sell-1-of-1-art-on-solana')}
+              onClick={(e) =>
+                handleInternalHref(e, getInsightDetailPath('how-to-mint-and-sell-1-of-1-art-on-solana'))
+              }
+              className="font-heading text-[11px] font-semibold text-[#D81B80] hover:underline w-fit"
+            >
+              See Step-by-Step Studio Guide &rarr;
+            </a>
           </div>
 
-          <div className="mm-glass-card rounded-2xl p-[clamp(1.25rem,2.4vw,1.75rem)] space-y-2.5">
-            <h3 className="font-heading text-sm sm:text-base font-bold text-[#1F1916] flex items-center gap-2">
-              <CheckCircle2 size={15} className="text-[#D81B80] shrink-0" />
-              <span>How can collectors verify on-chain ownership?</span>
-            </h3>
-            <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
-              Every artwork detail page includes direct on-chain verification links to Solana
-              explorers, asset mint addresses, creator signatures, and complete transaction histories.
-            </p>
+          <div className="mm-glass-card rounded-2xl p-[clamp(1.25rem,2.4vw,1.75rem)] flex flex-col justify-between gap-3">
+            <div className="space-y-2.5">
+              <h3 className="font-heading text-sm sm:text-base font-bold text-[#1F1916] flex items-center gap-2">
+                <CheckCircle2 size={15} className="text-[#D81B80] shrink-0" />
+                <span>How can collectors verify ownership and receipts?</span>
+              </h3>
+              <p className="font-body text-xs sm:text-[13px] text-[#4B4039] leading-relaxed">
+                Every artwork page, purchase receipt, and Portfolio card includes direct links to
+                view the collectible address, artist payout wallet, and full transaction record on
+                Solana Explorer, Solscan, and SolanaFM.
+              </p>
+            </div>
+            <a
+              href={getDocPath('trust-and-contracts')}
+              onClick={(e) => handleInternalHref(e, getDocPath('trust-and-contracts'))}
+              className="font-heading text-[11px] font-semibold text-[#D81B80] hover:underline w-fit"
+            >
+              Verify Official Addresses &rarr;
+            </a>
           </div>
         </div>
 
-        {/* Clean Crawl-Ready Entity & Editorial Pathways */}
+        {/* Clean Crawl-Ready Sitewide Pathways */}
         <nav
-          aria-label="Mint Market Editorial & Verification Links"
-          className="max-w-5xl mx-auto pt-2 flex flex-wrap items-center justify-center gap-x-6 gap-y-2.5 font-heading text-xs text-[#4B4039]"
+          aria-label="Explore Every Section of Mint Market"
+          className="max-w-5xl mx-auto pt-4 flex flex-wrap items-center justify-center gap-x-5 gap-y-2.5 font-heading text-xs text-[#4B4039]"
         >
+          <a
+            href="/market"
+            onClick={(e) => handleTabAnchor(e, 'mint-market')}
+            className="font-semibold text-[#1F1916] hover:text-[#D81B80] hover:underline underline-offset-4"
+          >
+            Mint Market Gallery
+          </a>
+          <span aria-hidden="true" className="text-[#6C5E54]">&middot;</span>
+          <a
+            href="/mint"
+            onClick={(e) => handleTabAnchor(e, 'mint-machine')}
+            className="font-semibold text-[#1F1916] hover:text-[#D81B80] hover:underline underline-offset-4"
+          >
+            Mint Machine Studio
+          </a>
+          <span aria-hidden="true" className="text-[#6C5E54]">&middot;</span>
+          <a
+            href="/portfolio"
+            onClick={(e) => handleTabAnchor(e, 'portfolio')}
+            className="font-semibold text-[#1F1916] hover:text-[#D81B80] hover:underline underline-offset-4"
+          >
+            Creator Portfolio
+          </a>
+          <span aria-hidden="true" className="text-[#6C5E54]">&middot;</span>
           <a
             href={getAboutPath()}
             onClick={(e) => handleInternalHref(e, getAboutPath())}
             className="font-semibold text-[#1F1916] hover:text-[#D81B80] hover:underline underline-offset-4"
           >
-            About Mint Market (by Nullminds)
+            About Mint Market
           </a>
           <span aria-hidden="true" className="text-[#6C5E54]">&middot;</span>
           <a
@@ -1133,27 +1245,15 @@ export function HomeView({
             onClick={(e) => handleInternalHref(e, getInsightsPath())}
             className="font-semibold text-[#1F1916] hover:text-[#D81B80] hover:underline underline-offset-4"
           >
-            Collector &amp; Artist Insights
+            Insights &amp; Guides
           </a>
           <span aria-hidden="true" className="text-[#6C5E54]">&middot;</span>
           <a
-            href={getInsightDetailPath('best-1-of-1-solana-marketplaces-2026')}
-            onClick={(e) =>
-              handleInternalHref(e, getInsightDetailPath('best-1-of-1-solana-marketplaces-2026'))
-            }
+            href={getDocPath('about')}
+            onClick={(e) => handleInternalHref(e, getDocPath('about'))}
             className="hover:text-[#D81B80] hover:underline underline-offset-4"
           >
-            Best 1-of-1 Solana Marketplaces 2026
-          </a>
-          <span aria-hidden="true" className="text-[#6C5E54]">&middot;</span>
-          <a
-            href={getInsightDetailPath('non-custodial-vs-escrow-nft-marketplaces')}
-            onClick={(e) =>
-              handleInternalHref(e, getInsightDetailPath('non-custodial-vs-escrow-nft-marketplaces'))
-            }
-            className="hover:text-[#D81B80] hover:underline underline-offset-4"
-          >
-            Non-Custodial vs Escrow
+            Documentation
           </a>
           <span aria-hidden="true" className="text-[#6C5E54]">&middot;</span>
           <a
@@ -1161,7 +1261,7 @@ export function HomeView({
             onClick={(e) => handleInternalHref(e, getDocPath('trust-and-contracts'))}
             className="hover:text-[#D81B80] hover:underline underline-offset-4"
           >
-            Trust &amp; On-Chain Verification
+            Trust &amp; Verification
           </a>
           <span aria-hidden="true" className="text-[#6C5E54]">&middot;</span>
           <a
@@ -1169,7 +1269,7 @@ export function HomeView({
             onClick={(e) => handleInternalHref(e, getDocPath('facts'))}
             className="hover:text-[#D81B80] hover:underline underline-offset-4"
           >
-            Facts &amp; Specifications
+            Facts &amp; Specs
           </a>
         </nav>
       </motion.section>

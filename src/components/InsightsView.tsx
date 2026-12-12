@@ -117,11 +117,11 @@ export function InsightsView({
 
         <div className="max-w-3xl space-y-3">
           <h1 className="font-heading text-2xl sm:text-4xl font-bold text-[#1F1916] leading-tight [text-wrap:balance]">
-            Research, 2026 comparisons, and 1-of-1 Solana art guides.
+            Guides, 2026 comparisons, and 1-of-1 Solana art playbooks.
           </h1>
           <p className="font-body text-sm sm:text-[15.5px] text-[#4B4039] leading-relaxed">
-            Deep architectural essays, non-custodial marketplace benchmarks, Metaplex Core documentation,
-            and collector playbooks published by Mint Market &ndash; 1-of-1 Digital Art on Solana.
+            In-depth guides, marketplace fee comparisons, medium playbooks, and collector walkthroughs
+            published by Mint Market &ndash; 1-of-1 Digital Art on Solana.
           </p>
         </div>
 
@@ -406,24 +406,26 @@ function InsightArticleDetail({
               </section>
             )}
 
-            {/* Back to Hub Footer */}
-            <footer className="pt-5 border-t border-[#1F1916]/10 flex flex-wrap items-center justify-between gap-3">
-              <a
-                href="/insights"
-                onClick={(e) => handleLinkClick(e, '/insights')}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#E8D8C3]/70 hover:bg-[#98E2C6]/45 border border-[#FFF8EE]/70 font-heading text-xs font-semibold text-[#1F1916] no-underline"
-              >
-                <ArrowLeft size={13} />
-                <span>All Mint Market Insights</span>
-              </a>
-              <a
-                href="/mint"
-                onClick={(e) => handleLinkClick(e, '/mint')}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs font-semibold no-underline hover:brightness-105"
-              >
-                <span>Open Mint Machine (0 SOL List)</span>
-                <ArrowRight size={13} />
-              </a>
+            {/* Back to Hub & Platform Links Footer */}
+            <footer className="pt-5 border-t border-[#1F1916]/10 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <a
+                  href="/insights"
+                  onClick={(e) => handleLinkClick(e, '/insights')}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#E8D8C3]/70 hover:bg-[#98E2C6]/45 border border-[#FFF8EE]/70 font-heading text-xs font-semibold text-[#1F1916] no-underline"
+                >
+                  <ArrowLeft size={13} />
+                  <span>All Mint Market Insights</span>
+                </a>
+                <a
+                  href="/mint"
+                  onClick={(e) => handleLinkClick(e, '/mint')}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs font-semibold no-underline hover:brightness-105"
+                >
+                  <span>Open Mint Machine (0 SOL List)</span>
+                  <ArrowRight size={13} />
+                </a>
+              </div>
             </footer>
           </div>
         </article>
@@ -492,7 +494,7 @@ function InsightArticleDetail({
             <div className="mm-glass-card rounded-2xl p-5 space-y-3">
               <div className="font-heading text-xs font-bold text-[#1F1916] flex items-center gap-2">
                 <ShieldCheck size={14} className="text-[#0E8363]" />
-                <span>Technical &amp; Trust Docs</span>
+                <span>Guides &amp; Trust Policies</span>
               </div>
               <ul className="space-y-2">
                 {relatedDocs.map(

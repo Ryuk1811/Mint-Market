@@ -12,7 +12,11 @@ import {
 import { fetchPublicCreatorPortfolioData } from '../lib/firestoreLedger';
 import { ExplorerButtonGroup } from './ExplorerButtonGroup';
 import { getNftTypeMeta } from '../lib/nftTypes';
-import { getCreatorPath, getMarketFilterPath, getMarketListingPath } from '../lib/routes';
+import {
+  getCreatorPath,
+  getMarketFilterPath,
+  getMarketListingPath,
+} from '../lib/routes';
 import type { CreatorProfile, MarketplaceEdition } from '../types/marketplace';
 import {
   formatSol,
@@ -162,7 +166,7 @@ export function CreatorProfileView({
       <div className="mm-page-shell pt-2 pb-12">
         <div className="mm-glass-card rounded-2xl p-10 text-center">
           <p className="font-heading text-sm font-semibold text-[#4B4039]">
-            Loading creator showcase...
+            Loading artist portfolio...
           </p>
         </div>
       </div>
@@ -174,11 +178,11 @@ export function CreatorProfileView({
       <div className="mm-page-shell pt-2 pb-12">
         <div className="mm-glass-card rounded-2xl p-8 sm:p-12 text-center space-y-4">
           <h1 className="font-heading text-xl sm:text-2xl font-bold text-[#1F1916]">
-            Creator portfolio not found
+            Artist portfolio not found
           </h1>
           <p className="font-body text-sm text-[#4B4039] max-w-md mx-auto">
-            No public creator portfolio is published at /creator/{slug}. Claim your own handle from
-            Portfolio once signed in.
+            No public portfolio page is published at /creator/{slug}. Create your own public artist
+            page from Portfolio once signed in.
           </p>
           <a
             href="/market"
@@ -204,7 +208,7 @@ export function CreatorProfileView({
           <div className="space-y-3 max-w-2xl">
             <div className="flex flex-wrap items-center gap-2 font-heading text-xs text-[#6C5E54]">
               <span className="px-2.5 py-1 rounded-lg bg-[#98E2C6]/50 border border-[#FFF8EE]/75 font-semibold text-[#1F1916]">
-                1-of-1 Creator Showcase
+                1-of-1 Artist Portfolio
               </span>
               <span className="font-semibold text-[#D81B80]">@{profile.slug}</span>
             </div>
@@ -227,7 +231,7 @@ export function CreatorProfileView({
                     type="address"
                     target={profile.walletAddress}
                     variant="compact"
-                    titlePrefix="Verify creator wallet on"
+                    titlePrefix="View artist wallet on"
                   />
                 </div>
               )}
@@ -441,7 +445,7 @@ export function CreatorProfileView({
                           type="tx"
                           target={edition.mintTxSignature}
                           variant="compact"
-                          titlePrefix="Audit self-mint tx on"
+                          titlePrefix="View receipt on"
                         />
                       )}
                     </>

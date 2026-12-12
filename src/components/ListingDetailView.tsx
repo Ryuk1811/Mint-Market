@@ -17,6 +17,7 @@ import {
   getCreatorPath,
   getDocPath,
   getInsightDetailPath,
+  getInsightsPath,
   getMarketFilterPath,
   getMarketListingPath,
 } from '../lib/routes';
@@ -307,7 +308,7 @@ export function ListingDetailView({
                   <dd className="font-semibold text-[#1F1916]">Direct Wallet Control</dd>
                 </div>
                 <div>
-                  <dt className="text-[#6C5E54] text-[11px]">Resale Royalty</dt>
+                  <dt className="text-[#6C5E54] text-[11px]">Resale Fee</dt>
                   <dd className="font-semibold text-[#1F1916]">0%</dd>
                 </div>
                 <div>
@@ -325,7 +326,7 @@ export function ListingDetailView({
                     type="address"
                     target={edition.beneficiaryAddress}
                     variant="compact"
-                    titlePrefix="Audit payout wallet on"
+                    titlePrefix="View payout wallet on"
                   />
                 </div>
               </dl>
@@ -348,7 +349,7 @@ export function ListingDetailView({
                 <div className="pt-3 border-t border-[#1F1916]/10 space-y-2 font-heading text-xs">
                   {edition.mintTxSignature && (
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[#4B4039] font-medium">Mint Transaction:</span>
+                      <span className="text-[#4B4039] font-medium">Transaction Receipt:</span>
                       <div className="flex items-center gap-2">
                         <span className="font-mono text-[11px] text-[#D81B80] tabular-nums">
                           {truncateAddress(edition.mintTxSignature, 4, 4)}
@@ -357,14 +358,14 @@ export function ListingDetailView({
                           type="tx"
                           target={edition.mintTxSignature}
                           variant="compact"
-                          titlePrefix="Audit transaction on"
+                          titlePrefix="View transaction on"
                         />
                       </div>
                     </div>
                   )}
                   {edition.mintedAssetAddress && (
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[#4B4039] font-medium">On-Chain Asset:</span>
+                      <span className="text-[#4B4039] font-medium">Collectible Address:</span>
                       <div className="flex items-center gap-2">
                         <span className="font-mono text-[11px] text-[#1F1916] tabular-nums">
                           {truncateAddress(edition.mintedAssetAddress, 4, 4)}
@@ -373,14 +374,38 @@ export function ListingDetailView({
                           type="address"
                           target={edition.mintedAssetAddress}
                           variant="compact"
-                          titlePrefix="Audit collectible on"
+                          titlePrefix="View collectible on"
                         />
                       </div>
                     </div>
                   )}
                 </div>
               )}
-              <div className="pt-3 border-t border-[#1F1916]/10 flex flex-wrap items-center gap-x-4 gap-y-1.5 font-heading text-[11px] text-[#4B4039]">
+              <div className="pt-3 border-t border-[#1F1916]/10 flex flex-wrap items-center gap-x-3.5 gap-y-1.5 font-heading text-[11px] text-[#4B4039]">
+                <a
+                  href="/market"
+                  onClick={(e) => handleLinkClick(e, '/market')}
+                  className="hover:text-[#1F1916] hover:underline"
+                >
+                  Mint Market Gallery
+                </a>
+                <span aria-hidden="true">&middot;</span>
+                <a
+                  href="/mint"
+                  onClick={(e) => handleLinkClick(e, '/mint')}
+                  className="hover:text-[#1F1916] hover:underline"
+                >
+                  Mint Machine
+                </a>
+                <span aria-hidden="true">&middot;</span>
+                <a
+                  href="/portfolio"
+                  onClick={(e) => handleLinkClick(e, '/portfolio')}
+                  className="hover:text-[#1F1916] hover:underline"
+                >
+                  Portfolio
+                </a>
+                <span aria-hidden="true">&middot;</span>
                 <a
                   href={getInsightDetailPath(MEDIUM_SEO_COPY[edition.nftType].relatedInsightSlug)}
                   onClick={(e) =>
@@ -395,11 +420,27 @@ export function ListingDetailView({
                 </a>
                 <span aria-hidden="true">&middot;</span>
                 <a
+                  href={getInsightsPath()}
+                  onClick={(e) => handleLinkClick(e, getInsightsPath())}
+                  className="hover:text-[#1F1916] hover:underline"
+                >
+                  All Insights
+                </a>
+                <span aria-hidden="true">&middot;</span>
+                <a
+                  href={getDocPath('buyer-guide')}
+                  onClick={(e) => handleLinkClick(e, getDocPath('buyer-guide'))}
+                  className="hover:text-[#1F1916] hover:underline"
+                >
+                  Collector Guide
+                </a>
+                <span aria-hidden="true">&middot;</span>
+                <a
                   href={getDocPath('trust-and-contracts')}
                   onClick={(e) => handleLinkClick(e, getDocPath('trust-and-contracts'))}
                   className="hover:text-[#1F1916] hover:underline"
                 >
-                  Non-Custodial On-Chain Verification
+                  Trust &amp; Verification
                 </a>
                 <span aria-hidden="true">&middot;</span>
                 <a

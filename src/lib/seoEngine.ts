@@ -630,30 +630,45 @@ export function resolveRouteSeoAndHtml(
       {
         question: 'What is Mint Market on Solana?',
         answer:
-          'Mint Market (mintmarket.org) is a non-custodial 1-of-1 digital art marketplace and Metaplex Core minting studio on Solana built by Nullminds (nullminds.me) in Udaipur, India. It is unrelated to offline retail or clothing brands.',
+          'Mint Market (mintmarket.org) is a direct 1-of-1 digital art marketplace and creation studio on Solana built by Nullminds (nullminds.me) in Udaipur, India. It is unrelated to offline retail or clothing brands.',
       },
       {
         question: 'How is 1-of-1 exclusivity guaranteed on Mint Market?',
         answer:
-          'Every artwork is strictly 1 of 1 and protected by automatic normalized SHA-256 duplicate checks alongside permanent Solana uniqueness records.',
+          'Every artwork is strictly 1 of 1 and protected by automatic duplicate image checks alongside permanent Solana uniqueness records so duplicate editions are never issued.',
       },
       {
         question: 'How does listing for 0 SOL upfront work?',
         answer:
-          'Artists sign in and publish verified 1-of-1 listings at 1.00 SOL or higher for 0.000 SOL upfront; the Metaplex Core collectible is minted straight into the collector wallet upon Buy Now checkout.',
+          'Artists sign in and publish verified 1-of-1 listings at 1.00 SOL or higher for 0.000 SOL upfront in Mint Machine; the collectible is created straight into the collector wallet at Buy Now checkout.',
+      },
+      {
+        question: 'Can an artist cancel an unsold listing?',
+        answer:
+          'Yes. Artists can open their Portfolio anytime and remove any unsold listing with a free two-step confirmation that takes effect immediately.',
       },
       {
         question: 'Where does the money go when an artwork sells?',
         answer:
-          '91.9% of the creator set listing price goes directly to the creator payout wallet and 8.1% goes to the Mint Market treasury (98iB5m7uiZgjnSaLSovHS4qyNpzrZdzgCdFLegTNZqWa) inside one Solana transaction.',
+          '91.9% of the creator listing price goes directly to the artist payout wallet and 8.1% goes to the Mint Market treasury (98iB5m7uiZgjnSaLSovHS4qyNpzrZdzgCdFLegTNZqWa) inside one Solana transaction.',
       },
       {
-        question: 'Are buyer prices all-inclusive with 0% resale royalties?',
-        answer: `Yes. Every displayed Buy Now price (such as ${samplePrice} SOL for a 1.00 SOL listing) includes Solana creation overhead upfront, and every minted piece carries 0% enforced resale royalties in an unfrozen transfer state.`,
+        question: 'Are buyer prices all-inclusive with 0% resale fees?',
+        answer: `Yes. Every displayed Buy Now price (such as ${samplePrice} SOL for a 1.00 SOL listing) includes Solana network costs upfront, and every minted piece carries 0% resale fees with full transfer freedom.`,
       },
       {
-        question: 'How much does Direct Self Mint cost?',
-        answer: `Direct Self Mint lets artists mint an authentic 1-of-1 Metaplex Core collectible straight into their connected Solana wallet for a flat ${PURE_SELF_MINT_TOTAL_SOL.toFixed(3)} SOL fee.`,
+        question: 'How are artworks protected against duplicate uploads?',
+        answer:
+          'Every uploaded image generates a unique digital fingerprint checked against active gallery listings and past Solana records before publishing so exact lookalike copies are blocked.',
+      },
+      {
+        question: 'What is Mint Market vs Mint Machine vs Direct Self Mint?',
+        answer: `Mint Market is the public gallery for buying 1-of-1 works, Mint Machine is the studio for zero-upfront listings, and Direct Self Mint places an original piece straight into your wallet for a flat ${PURE_SELF_MINT_TOTAL_SOL.toFixed(3)} SOL fee.`,
+      },
+      {
+        question: 'How can collectors verify ownership and transaction details?',
+        answer:
+          'Every artwork page, purchase receipt, and Portfolio entry includes direct links to view the collectible address, artist payout wallet, and confirmed receipt on Solana Explorer, Solscan, and SolanaFM.',
       },
     ];
 
@@ -735,9 +750,11 @@ export function resolveRouteSeoAndHtml(
         <p>
           <a href="/market">Browse Mint Market</a> &middot;
           <a href="/mint">Open Mint Machine</a> &middot;
+          <a href="/portfolio">Manage Portfolio</a> &middot;
           <a href="/insights">Read Mint Market Insights</a> &middot;
           <a href="/about">About &amp; Brand Verification</a> &middot;
-          <a href="/docs/trust-and-contracts">Trust &amp; On-Chain Verification</a> &middot;
+          <a href="/docs">Documentation</a> &middot;
+          <a href="/docs/trust-and-contracts">Trust &amp; Verification</a> &middot;
           <a href="/docs/facts">Official Facts</a>
         </p>
         <ul>

@@ -165,7 +165,7 @@ export function QuickLookDialog({
                     type="address"
                     target={edition.beneficiaryAddress}
                     variant="compact"
-                    titlePrefix="Verify payout wallet on"
+                    titlePrefix="View payout wallet on"
                   />
                 </div>
                 <div>Published: {edition.publishedAtLabel}</div>
@@ -209,7 +209,7 @@ export function QuickLookDialog({
                         type="tx"
                         target={edition.mintTxSignature}
                         variant="compact"
-                        titlePrefix="Verify transaction on"
+                        titlePrefix="View transaction on"
                       />
                     </div>
                   )}
@@ -220,7 +220,7 @@ export function QuickLookDialog({
                         type="address"
                         target={edition.mintedAssetAddress}
                         variant="compact"
-                        titlePrefix="Inspect collectible on"
+                        titlePrefix="View collectible on"
                       />
                     </div>
                   )}

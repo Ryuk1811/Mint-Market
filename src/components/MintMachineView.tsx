@@ -579,7 +579,7 @@ export function MintMachineView({
                 }
               } catch {
                 setActionError(
-                  'Security authorization declined in wallet. Approve the verification prompt to publish.'
+                  'Wallet signature was declined. Please approve the confirmation prompt in your wallet to continue.'
                 );
                 return;
               }
@@ -1581,23 +1581,23 @@ export function MintMachineView({
                 <div className="flex flex-wrap items-center gap-3 font-heading text-xs">
                   {mintConfirmation.txSignature && (
                     <div className="inline-flex items-center gap-1.5">
-                      <span className="text-[#4B4039] font-medium">Tx:</span>
+                      <span className="text-[#4B4039] font-medium">Receipt:</span>
                       <ExplorerButtonGroup
                         type="tx"
                         target={mintConfirmation.txSignature}
                         variant="compact"
-                        titlePrefix="Verify transaction on"
+                        titlePrefix="View transaction on"
                       />
                     </div>
                   )}
                   {mintConfirmation.assetAddress && (
                     <div className="inline-flex items-center gap-1.5">
-                      <span className="text-[#4B4039] font-medium">Asset:</span>
+                      <span className="text-[#4B4039] font-medium">Collectible:</span>
                       <ExplorerButtonGroup
                         type="address"
                         target={mintConfirmation.assetAddress}
                         variant="compact"
-                        titlePrefix="Inspect collectible on"
+                        titlePrefix="View collectible on"
                       />
                     </div>
                   )}

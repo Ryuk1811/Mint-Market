@@ -1,16 +1,17 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import {
   ArrowRight,
   Building2,
-  Check,
-  Copy,
   ExternalLink,
   Mail,
   Scale,
   ShieldCheck,
 } from 'lucide-react';
 import { CANONICAL_TREASURY_ADDRESS } from '../lib/seoEngine';
-import { getDocPath, getInsightDetailPath } from '../lib/routes';
+import {
+  getDocPath,
+  getInsightDetailPath,
+} from '../lib/routes';
 import { MPL_CORE_PROGRAM_ID, SELF_MINT_TOTAL_SOL } from '../lib/solanaConfig';
 import type { MarketplaceEdition } from '../types/marketplace';
 import { ExplorerButtonGroup } from './ExplorerButtonGroup';
@@ -20,14 +21,7 @@ interface AboutViewProps {
   onNavigateUrl: (url: string) => void;
 }
 
-const NULLMINDS_BACKLINK_SNIPPET = `<article class="nullminds-product">
-  <h3><a href="https://mintmarket.org" rel="noopener">Mint Market &ndash; 1-of-1 Digital Art on Solana</a></h3>
-  <p>Non-custodial 1-of-1 Solana digital art marketplace and Metaplex Core creation studio by Nullminds (Udaipur, Rajasthan, India). 0 SOL upfront listing, 91.9% instant artist payout, and 0% resale royalties.</p>
-</article>`;
-
 export function AboutView({ editions, onNavigateUrl }: AboutViewProps) {
-  const [copiedSnippet, setCopiedSnippet] = useState(false);
-
   const handleLinkClick = (e: React.MouseEvent<HTMLAnchorElement>, url: string) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
@@ -51,19 +45,13 @@ export function AboutView({ editions, onNavigateUrl }: AboutViewProps) {
     };
   }, [editions]);
 
-  const handleCopySnippet = async () => {
-    await navigator.clipboard.writeText(NULLMINDS_BACKLINK_SNIPPET).catch(() => undefined);
-    setCopiedSnippet(true);
-    window.setTimeout(() => setCopiedSnippet(false), 1800);
-  };
-
   return (
     <div className="mm-page-shell pt-3 pb-[clamp(3rem,6vw,4.5rem)] space-y-8">
-      {/* Entity Header & Disambiguation */}
+      {/* Platform Overview & Identity */}
       <header className="mm-glass-card rounded-3xl p-6 sm:p-10 space-y-5">
         <div className="flex flex-wrap items-center gap-2 font-heading text-xs text-[#6C5E54]">
           <span className="font-bold text-[#D81B80] uppercase tracking-[0.14em]">
-            Official Entity Verification
+            About Mint Market
           </span>
           <span aria-hidden="true">&middot;</span>
           <span>mintmarket.org</span>
@@ -76,9 +64,9 @@ export function AboutView({ editions, onNavigateUrl }: AboutViewProps) {
             Mint Market &ndash; 1-of-1 Digital Art on Solana
           </h1>
           <p className="font-body text-sm sm:text-[15.5px] text-[#2A221D] leading-relaxed">
-            <strong>Mint Market</strong> (<code>https://mintmarket.org</code>) is an independent,
-            non-custodial <strong>1-of-1 digital art marketplace and Metaplex Core creation studio</strong>{' '}
-            operating on Solana, created and maintained by{' '}
+            <strong>Mint Market</strong> (<code>https://mintmarket.org</code>) is an independent{' '}
+            <strong>1-of-1 digital art marketplace and creation studio</strong> built on Solana,
+            created and operated by{' '}
             <a
               href="https://nullminds.me"
               target="_blank"
@@ -91,16 +79,16 @@ export function AboutView({ editions, onNavigateUrl }: AboutViewProps) {
           </p>
         </div>
 
-        {/* Brand Collision Notice */}
+        {/* Official Platform Notice */}
         <div className="mm-glass-mint rounded-2xl p-5 border border-[#FFF8EE]/75 space-y-1.5">
           <div className="font-heading text-xs font-bold text-[#1F1916] flex items-center gap-2">
             <ShieldCheck size={15} className="text-[#0E8363]" />
-            <span>Brand Disambiguation Notice</span>
+            <span>Official Platform Notice</span>
           </div>
           <p className="font-body text-xs sm:text-[13.5px] text-[#2A221D] leading-relaxed">
-            Mint Market (<strong>mintmarket.org</strong>) is dedicated exclusively to 1-of-1 digital artwork
-            and Solana blockchain settlement. It has zero affiliation with vintage clothing marketplaces,
-            consignment retail stores, hospitality businesses, or similarly named offline entities in other industries.
+            Mint Market (<strong>mintmarket.org</strong>) is dedicated exclusively to 1-of-1 digital
+            artworks and direct Solana settlement. It is not affiliated with vintage clothing shops,
+            physical consignment markets, or similarly named offline businesses.
           </p>
         </div>
       </header>
@@ -112,10 +100,10 @@ export function AboutView({ editions, onNavigateUrl }: AboutViewProps) {
           className="grid grid-cols-2 md:grid-cols-4 gap-4"
         >
           {[
-            { label: 'Verified 1-of-1 Editions', value: String(liveStats.total) },
+            { label: 'Verified 1-of-1 Works', value: String(liveStats.total) },
             { label: 'Available Buy Now', value: String(liveStats.available) },
-            { label: 'Settled On-Chain', value: String(liveStats.collected) },
-            { label: 'Distinct Creators', value: String(liveStats.creators) },
+            { label: 'Collected Pieces', value: String(liveStats.collected) },
+            { label: 'Active Artists', value: String(liveStats.creators) },
           ].map((stat) => (
             <div key={stat.label} className="mm-glass-card rounded-2xl p-5 space-y-1">
               <div className="font-heading text-[11px] uppercase tracking-wider text-[#6C5E54]">
@@ -129,7 +117,7 @@ export function AboutView({ editions, onNavigateUrl }: AboutViewProps) {
         </section>
       )}
 
-      {/* Two-Column Governance & On-Chain Verification */}
+      {/* Two-Column Governance & Public Verification */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <section className="lg:col-span-6 mm-glass-card rounded-3xl p-6 sm:p-8 space-y-5">
           <div className="flex items-center gap-2 font-heading text-sm font-bold text-[#1F1916]">
@@ -140,9 +128,9 @@ export function AboutView({ editions, onNavigateUrl }: AboutViewProps) {
           <dl className="divide-y divide-[#1F1916]/10 font-body text-xs sm:text-[13.5px]">
             {[
               { label: 'Platform Name', value: 'Mint Market – 1-of-1 Digital Art on Solana' },
-              { label: 'Canonical Domain', value: 'https://mintmarket.org' },
+              { label: 'Official Website', value: 'https://mintmarket.org' },
               {
-                label: 'Parent Venture',
+                label: 'Parent Studio',
                 value: 'Nullminds (https://nullminds.me)',
                 href: 'https://nullminds.me',
               },
@@ -152,13 +140,13 @@ export function AboutView({ editions, onNavigateUrl }: AboutViewProps) {
                 value: 'Republic of India · Udaipur, Rajasthan, India',
               },
               {
-                label: 'Support, Legal & Grievance Desk',
+                label: 'Support, Legal & Help Desk',
                 value: 'nullminds@outlook.com',
                 href: 'mailto:nullminds@outlook.com',
               },
               {
-                label: 'Core Economics',
-                value: `0 SOL list · 91.9% creator / 8.1% platform · ${SELF_MINT_TOTAL_SOL.toFixed(3)} SOL Self Mint · 0% resale royalty`,
+                label: 'Pricing & Payouts',
+                value: `0 SOL list · 91.9% artist / 8.1% marketplace · ${SELF_MINT_TOTAL_SOL.toFixed(3)} SOL Direct Mint · 0% resale fee`,
               },
             ].map((row) => (
               <div key={row.label} className="py-3 flex flex-col sm:flex-row sm:justify-between gap-1">
@@ -186,13 +174,13 @@ export function AboutView({ editions, onNavigateUrl }: AboutViewProps) {
         <section className="lg:col-span-6 mm-glass-card rounded-3xl p-6 sm:p-8 space-y-5">
           <div className="flex items-center gap-2 font-heading text-sm font-bold text-[#1F1916]">
             <Scale size={16} className="text-[#0E8363]" />
-            <h2>On-Chain Verification &amp; Official Pages</h2>
+            <h2>Public Verification &amp; Official Guides</h2>
           </div>
 
           <div className="space-y-4">
             <div className="rounded-xl bg-[#FFF8EE]/60 border border-[#1F1916]/10 p-4 space-y-2">
               <div className="font-heading text-xs font-semibold text-[#4B4039]">
-                Official Mint Market Solana Treasury (8.1% primary / 0.025 SOL Self Mint)
+                Official Mint Market Solana Treasury (8.1% marketplace / 0.025 SOL Direct Mint)
               </div>
               <code className="block font-mono text-xs text-[#1F1916] break-all">
                 {CANONICAL_TREASURY_ADDRESS}
@@ -201,13 +189,13 @@ export function AboutView({ editions, onNavigateUrl }: AboutViewProps) {
                 type="address"
                 target={CANONICAL_TREASURY_ADDRESS}
                 variant="compact"
-                titlePrefix="Verify treasury on"
+                titlePrefix="View treasury on"
               />
             </div>
 
             <div className="rounded-xl bg-[#FFF8EE]/60 border border-[#1F1916]/10 p-4 space-y-2">
               <div className="font-heading text-xs font-semibold text-[#4B4039]">
-                Metaplex Core Asset Program
+                Solana Collectible Program (Metaplex Core)
               </div>
               <code className="block font-mono text-xs text-[#1F1916] break-all">
                 {MPL_CORE_PROGRAM_ID.toBase58()}
@@ -216,7 +204,7 @@ export function AboutView({ editions, onNavigateUrl }: AboutViewProps) {
                 type="address"
                 target={MPL_CORE_PROGRAM_ID.toBase58()}
                 variant="compact"
-                titlePrefix="Verify Metaplex Core on"
+                titlePrefix="View program on"
               />
             </div>
 
@@ -226,7 +214,7 @@ export function AboutView({ editions, onNavigateUrl }: AboutViewProps) {
                 { label: 'Official Facts', path: getDocPath('facts') },
                 { label: 'Nullminds & Indian Law', path: getDocPath('nullminds-jurisdiction') },
                 {
-                  label: 'Architecture Essay',
+                  label: 'Platform Story & Design',
                   path: getInsightDetailPath('inside-mint-market-nullminds-architecture'),
                 },
                 { label: 'Terms of Service', path: getDocPath('terms-of-service') },
@@ -246,48 +234,51 @@ export function AboutView({ editions, onNavigateUrl }: AboutViewProps) {
         </section>
       </div>
 
-      {/* Nullminds.me Ecosystem Attribution Snippet */}
+      {/* Studio & Support Contact */}
       <section className="mm-glass-card rounded-3xl p-6 sm:p-8 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-1">
-            <h2 className="font-heading text-base sm:text-lg font-bold text-[#1F1916]">
-              Nullminds Ecosystem Listing Reference
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1 max-w-xl">
+            <h2 className="font-heading text-base sm:text-lg font-bold text-[#1F1916] flex items-center gap-2">
+              <Mail size={16} className="text-[#D81B80]" />
+              <span>Direct Support &amp; Studio Inquiries</span>
             </h2>
-            <p className="font-body text-xs text-[#4B4039]">
-              Canonical HTML snippet for referencing Mint Market on <code>https://nullminds.me</code>{' '}
-              and ecosystem directories to reinforce entity clarity.
+            <p className="font-body text-xs text-[#4B4039] leading-relaxed">
+              For commercial provenance verifications, artist inquiries, or technical support, reach the Nullminds engineering team directly.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => void handleCopySnippet()}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#98E2C6]/55 hover:bg-[#98E2C6]/80 border border-[#FFF8EE]/75 font-heading text-xs font-semibold text-[#1F1916] cursor-pointer"
-          >
-            {copiedSnippet ? <Check size={13} className="text-[#16794F]" /> : <Copy size={13} />}
-            <span>{copiedSnippet ? 'Copied HTML' : 'Copy Nullminds Backlink HTML'}</span>
-          </button>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <a
+              href="mailto:nullminds@outlook.com"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#98E2C6]/60 hover:bg-[#98E2C6]/85 border border-[#FFF8EE]/75 font-heading text-xs font-semibold text-[#1F1916] no-underline transition-colors"
+            >
+              <Mail size={14} className="text-[#D81B80]" />
+              <span>nullminds@outlook.com</span>
+            </a>
+            <a
+              href="/market"
+              onClick={(e) => handleLinkClick(e, '/market')}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs font-semibold no-underline hover:brightness-105 transition-colors"
+            >
+              <span>Explore Live 1-of-1 Catalog</span>
+              <ArrowRight size={14} />
+            </a>
+          </div>
         </div>
 
-        <pre className="p-4 rounded-xl bg-[#1F1916] text-[#FFF8EE] font-mono text-xs overflow-x-auto leading-relaxed">
-          {NULLMINDS_BACKLINK_SNIPPET}
-        </pre>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+        <div className="pt-3 border-t border-[#1F1916]/10 flex flex-wrap items-center justify-between gap-3 text-xs font-heading">
           <a
-            href="mailto:nullminds@outlook.com"
-            className="inline-flex items-center gap-2 font-heading text-xs font-semibold text-[#D81B80] hover:underline no-underline"
+            href="https://nullminds.me"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 font-semibold text-[#D81B80] hover:underline no-underline"
           >
-            <Mail size={14} />
-            <span>Contact Nullminds &amp; Mint Market Support</span>
+            <span>Visit Nullminds Studio (nullminds.me)</span>
+            <ExternalLink size={13} />
           </a>
-          <a
-            href="/market"
-            onClick={(e) => handleLinkClick(e, '/market')}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#D81B80] text-[#FFF9FB] font-heading text-xs font-semibold no-underline hover:brightness-105"
-          >
-            <span>Explore Live 1-of-1 Catalog</span>
-            <ArrowRight size={14} />
-          </a>
+          <span className="font-mono text-[11px] text-[#4B4039]">
+            Official Support: nullminds@outlook.com
+          </span>
         </div>
       </section>
     </div>

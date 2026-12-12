@@ -1,7 +1,17 @@
 import { useState } from 'react';
-import { Check, Copy, Mail, ShieldCheck, ExternalLink } from 'lucide-react';
-import { getDocPath, getAboutPath, getInsightsPath, getMarketFilterPath } from '../lib/routes';
+import { Check, Copy, Mail, ShieldCheck } from 'lucide-react';
+import {
+  getDocPath,
+  getAboutPath,
+  getInsightsPath,
+  getInsightDetailPath,
+  getMarketFilterPath,
+} from '../lib/routes';
 import { NFT_TYPES } from '../lib/nftTypes';
+import { DOCS_PAGES } from '../data/docsContent';
+import { INSIGHTS_ARTICLES } from '../data/insightsContent';
+import { CANONICAL_TREASURY_ADDRESS } from '../lib/seoEngine';
+import { MPL_CORE_PROGRAM_ID } from '../lib/solanaConfig';
 import { BrandSignature } from './BrandIdentity';
 import type { NavTabId } from '../types/marketplace';
 
@@ -13,6 +23,62 @@ interface SiteFooterProps {
   onNavigateUrl?: (url: string) => void;
   onNavigateTab?: (tab: NavTabId) => void;
 }
+
+export interface SiteComponentEntry {
+  id: string;
+  label: string;
+  href: string;
+  external?: boolean;
+}
+
+export const SITE_COMPONENT_DIRECTORY = {
+  corePages: [
+    { id: 'MM-01.1', label: 'Home Overview', href: '/' },
+    { id: 'MM-01.2', label: 'Mint Market Gallery', href: '/market' },
+    { id: 'MM-01.3', label: 'Mint Machine Studio', href: '/mint' },
+    { id: 'MM-01.4', label: 'Creator Portfolio', href: '/portfolio' },
+    { id: 'MM-01.5', label: 'About Mint Market', href: getAboutPath() },
+    { id: 'MM-01.6', label: 'Insights Hub', href: getInsightsPath() },
+    { id: 'MM-01.7', label: 'Documentation Index', href: '/docs' },
+  ] satisfies readonly SiteComponentEntry[],
+  mediums: NFT_TYPES.map((item, idx) => ({
+    id: `MM-02.${String(idx + 1).padStart(2, '0')}`,
+    label: item.label,
+    href: getMarketFilterPath({ category: item.id }),
+  })) satisfies readonly SiteComponentEntry[],
+  insights: INSIGHTS_ARTICLES.map((article) => ({
+    id: `MM-03.${article.number}`,
+    label: article.title,
+    href: getInsightDetailPath(article.slug),
+  })) satisfies readonly SiteComponentEntry[],
+  docs: DOCS_PAGES.map((doc) => ({
+    id: `MM-04.${doc.number}`,
+    label: doc.shortLabel,
+    href: getDocPath(doc.id),
+  })) satisfies readonly SiteComponentEntry[],
+  verificationAndFeeds: [
+    {
+      id: 'MM-05.1',
+      label: 'Platform Treasury (Solscan)',
+      href: `https://solscan.io/account/${CANONICAL_TREASURY_ADDRESS}`,
+      external: true,
+    },
+    {
+      id: 'MM-05.2',
+      label: 'Solana Collectible Program (Solscan)',
+      href: `https://solscan.io/account/${MPL_CORE_PROGRAM_ID.toBase58()}`,
+      external: true,
+    },
+    { id: 'MM-05.3', label: 'XML Sitemap', href: '/sitemap.xml', external: true },
+    { id: 'MM-05.4', label: 'RSS Feed', href: '/feed.xml', external: true },
+    { id: 'MM-05.5', label: 'LLMs Overview', href: '/llms.txt', external: true },
+  ] satisfies readonly SiteComponentEntry[],
+  operatorAndSupport: [
+    { id: 'MM-06.1', label: 'Nullminds Studio', href: NULLMINDS_URL, external: true },
+    { id: 'MM-06.2', label: 'Support Email', href: `mailto:${SUPPORT_EMAIL}`, external: true },
+    { id: 'MM-06.3', label: 'Security Policy', href: '/.well-known/security.txt', external: true },
+  ] satisfies readonly SiteComponentEntry[],
+} as const;
 
 export function SiteFooter({ onOpenDoc, onNavigateUrl }: SiteFooterProps) {
   const [copiedEmail, setCopiedEmail] = useState(false);
@@ -40,161 +106,105 @@ export function SiteFooter({ onOpenDoc, onNavigateUrl }: SiteFooterProps) {
     }
   };
 
+  const handleDocLinkClick = (
+    e: React.MouseEvent<HTMLAnchorElement>,
+    docId: string,
+    href: string
+  ) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+      return;
+    }
+    if (onNavigateUrl) {
+      e.preventDefault();
+      onNavigateUrl(href);
+      return;
+    }
+    if (onOpenDoc) {
+      e.preventDefault();
+      onOpenDoc(docId);
+    }
+  };
+
   return (
     <footer
       data-testid="global-site-footer"
-      className="relative z-10 mt-16 border-t border-[#1F1916]/12 bg-[#E8D8C3]/75 backdrop-blur-md"
+      className="relative z-10 mt-10 border-t border-[#1F1916]/12 bg-[#E8D8C3]/75 backdrop-blur-md"
     >
-      <div className="mm-page-shell py-12 sm:py-16 space-y-12">
-        {/* Top 5-Column Component Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-8 sm:gap-10">
-          {/* Column 1: Gallery & Studio */}
-          <div className="space-y-3.5">
-            <h4 className="font-heading text-xs font-bold uppercase tracking-wider text-[#D81B80]">
-              Gallery &amp; Studio
+      <div className="mm-page-shell py-7 sm:py-8 space-y-6">
+        {/* Compact Essential 4-Column Footer */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 sm:gap-8">
+          {/* Column 1: Platform */}
+          <div className="space-y-2.5">
+            <h4 className="font-heading text-[11px] font-bold uppercase tracking-wider text-[#D81B80]">
+              Platform
             </h4>
-            <ul className="space-y-2.5 font-heading text-xs text-[#4B4039]">
+            <ul className="space-y-1.5 font-heading text-xs text-[#4B4039]">
               <li>
-                <a
-                  href="/market"
-                  onClick={(e) => handleLinkClick(e, '/market')}
-                  className="hover:text-[#D81B80] transition-colors"
-                >
+                <a href="/" onClick={(e) => handleLinkClick(e, '/')} className="hover:text-[#D81B80] transition-colors">
+                  Home
+                </a>
+              </li>
+              <li>
+                <a href="/market" onClick={(e) => handleLinkClick(e, '/market')} className="hover:text-[#D81B80] transition-colors">
                   Mint Market Gallery
                 </a>
               </li>
               <li>
-                <a
-                  href="/mint"
-                  onClick={(e) => handleLinkClick(e, '/mint')}
-                  className="hover:text-[#D81B80] transition-colors"
-                >
+                <a href="/mint" onClick={(e) => handleLinkClick(e, '/mint')} className="hover:text-[#D81B80] transition-colors">
                   Mint Machine Studio
                 </a>
               </li>
               <li>
-                <a
-                  href="/portfolio"
-                  onClick={(e) => handleLinkClick(e, '/portfolio')}
-                  className="hover:text-[#D81B80] transition-colors"
-                >
-                  Creator Portfolio
-                </a>
-              </li>
-              <li>
-                <a
-                  href="/profile"
-                  onClick={(e) => handleLinkClick(e, '/profile')}
-                  className="hover:text-[#D81B80] transition-colors"
-                >
-                  Collector Profile
+                <a href="/portfolio" onClick={(e) => handleLinkClick(e, '/portfolio')} className="hover:text-[#D81B80] transition-colors">
+                  Portfolio
                 </a>
               </li>
             </ul>
           </div>
 
-          {/* Column 2: Art Categories (Mediums) */}
-          <div className="space-y-3.5">
-            <h4 className="font-heading text-xs font-bold uppercase tracking-wider text-[#D81B80]">
-              Art Mediums ({NFT_TYPES.length})
+          {/* Column 2: Resources */}
+          <div className="space-y-2.5">
+            <h4 className="font-heading text-[11px] font-bold uppercase tracking-wider text-[#D81B80]">
+              Resources
             </h4>
-            <ul className="space-y-2 font-heading text-xs text-[#4B4039]">
-              {NFT_TYPES.slice(0, 7).map((item) => (
-                <li key={item.id}>
-                  <a
-                    href={getMarketFilterPath({ category: item.id })}
-                    onClick={(e) => handleLinkClick(e, getMarketFilterPath({ category: item.id }))}
-                    className="hover:text-[#D81B80] transition-colors flex items-center gap-2"
-                  >
-                    <span
-                      className="w-2 h-2 rounded-[2px] shrink-0"
-                      style={{ backgroundColor: item.indicatorHex }}
-                    />
-                    <span>{item.label}</span>
-                  </a>
-                </li>
-              ))}
+            <ul className="space-y-1.5 font-heading text-xs text-[#4B4039]">
               <li>
-                <a
-                  href="/market"
-                  onClick={(e) => handleLinkClick(e, '/market')}
-                  className="font-semibold text-[#D81B80] hover:underline"
-                >
-                  View All 10 Mediums &rarr;
-                </a>
-              </li>
-            </ul>
-          </div>
-
-          {/* Column 3: Editorial & Entity */}
-          <div className="space-y-3.5">
-            <h4 className="font-heading text-xs font-bold uppercase tracking-wider text-[#D81B80]">
-              Editorial &amp; Entity
-            </h4>
-            <ul className="space-y-2.5 font-heading text-xs text-[#4B4039]">
-              <li>
-                <a
-                  href={getAboutPath()}
-                  onClick={(e) => handleLinkClick(e, getAboutPath())}
-                  className="hover:text-[#D81B80] transition-colors font-semibold text-[#1F1916]"
-                >
+                <a href={getAboutPath()} onClick={(e) => handleLinkClick(e, getAboutPath())} className="hover:text-[#D81B80] transition-colors">
                   About Mint Market
                 </a>
               </li>
               <li>
-                <a
-                  href={getInsightsPath()}
-                  onClick={(e) => handleLinkClick(e, getInsightsPath())}
-                  className="hover:text-[#D81B80] transition-colors"
-                >
-                  Insights &amp; Analysis Hub
+                <a href={getInsightsPath()} onClick={(e) => handleLinkClick(e, getInsightsPath())} className="hover:text-[#D81B80] transition-colors">
+                  Insights &amp; Guides
                 </a>
               </li>
               <li>
-                <a
-                  href={NULLMINDS_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="hover:text-[#D81B80] transition-colors inline-flex items-center gap-1.5"
-                >
-                  <span>Nullminds Entity</span>
-                  <ExternalLink size={11} />
+                <a href="/docs" onClick={(e) => handleLinkClick(e, '/docs')} className="hover:text-[#D81B80] transition-colors">
+                  Documentation
                 </a>
               </li>
-              <li>
-                <span className="text-[#6C5E54]">Udaipur Studio, India</span>
-              </li>
-            </ul>
-          </div>
-
-          {/* Column 4: Documentation & Trust */}
-          <div className="space-y-3.5">
-            <h4 className="font-heading text-xs font-bold uppercase tracking-wider text-[#D81B80]">
-              Trust &amp; Legal
-            </h4>
-            <ul className="space-y-2.5 font-heading text-xs text-[#4B4039]">
               <li>
                 <a
                   href={getDocPath('trust-and-contracts')}
-                  onClick={(e) => handleLinkClick(e, getDocPath('trust-and-contracts'))}
+                  onClick={(e) => handleDocLinkClick(e, 'trust-and-contracts', getDocPath('trust-and-contracts'))}
                   className="hover:text-[#D81B80] transition-colors"
                 >
                   Trust &amp; Verification
                 </a>
               </li>
-              <li>
-                <a
-                  href={getDocPath('facts')}
-                  onClick={(e) => handleLinkClick(e, getDocPath('facts'))}
-                  className="hover:text-[#D81B80] transition-colors"
-                >
-                  Facts &amp; Specifications
-                </a>
-              </li>
+            </ul>
+          </div>
+
+          {/* Column 3: Legal */}
+          <div className="space-y-2.5">
+            <h4 className="font-heading text-[11px] font-bold uppercase tracking-wider text-[#D81B80]">
+              Legal
+            </h4>
+            <ul className="space-y-1.5 font-heading text-xs text-[#4B4039]">
               <li>
                 <a
                   href={getDocPath('terms-of-service')}
-                  onClick={(e) => handleLinkClick(e, getDocPath('terms-of-service'))}
+                  onClick={(e) => handleDocLinkClick(e, 'terms-of-service', getDocPath('terms-of-service'))}
                   className="hover:text-[#D81B80] transition-colors"
                 >
                   Terms of Service
@@ -203,7 +213,7 @@ export function SiteFooter({ onOpenDoc, onNavigateUrl }: SiteFooterProps) {
               <li>
                 <a
                   href={getDocPath('privacy-cookies')}
-                  onClick={(e) => handleLinkClick(e, getDocPath('privacy-cookies'))}
+                  onClick={(e) => handleDocLinkClick(e, 'privacy-cookies', getDocPath('privacy-cookies'))}
                   className="hover:text-[#D81B80] transition-colors"
                 >
                   Privacy &amp; Cookies
@@ -212,55 +222,112 @@ export function SiteFooter({ onOpenDoc, onNavigateUrl }: SiteFooterProps) {
               <li>
                 <a
                   href={getDocPath('royalties-risk-disclosures')}
-                  onClick={(e) => handleLinkClick(e, getDocPath('royalties-risk-disclosures'))}
+                  onClick={(e) => handleDocLinkClick(e, 'royalties-risk-disclosures', getDocPath('royalties-risk-disclosures'))}
                   className="hover:text-[#D81B80] transition-colors"
                 >
                   Risk Disclosures
                 </a>
               </li>
+              <li>
+                <a
+                  href={getDocPath('facts')}
+                  onClick={(e) => handleDocLinkClick(e, 'facts', getDocPath('facts'))}
+                  className="hover:text-[#D81B80] transition-colors"
+                >
+                  Facts &amp; Specs
+                </a>
+              </li>
             </ul>
           </div>
 
-          {/* Column 5: Support & Verification */}
-          <div className="space-y-3.5">
-            <h4 className="font-heading text-xs font-bold uppercase tracking-wider text-[#D81B80]">
-              Support &amp; Security
+          {/* Column 4: Support */}
+          <div className="space-y-2.5">
+            <h4 className="font-heading text-[11px] font-bold uppercase tracking-wider text-[#D81B80]">
+              Support
             </h4>
-            <div className="space-y-3">
+            <div className="space-y-2">
               <div className="flex items-center gap-2">
                 <a
                   href={`mailto:${SUPPORT_EMAIL}`}
                   aria-label="Email support at nullminds@outlook.com"
-                  className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-[#98E2C6]/40 hover:bg-[#98E2C6]/65 border border-[#FFF8EE]/70 font-heading text-xs font-semibold text-[#1F1916] transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#98E2C6]/45 hover:bg-[#98E2C6]/70 border border-[#FFF8EE]/75 font-heading text-xs font-semibold text-[#1F1916] transition-colors"
                 >
-                  <Mail size={13} className="text-[#D81B80]" />
-                  <span>Support Email</span>
+                  <Mail size={12} className="text-[#D81B80]" />
+                  <span>{SUPPORT_EMAIL}</span>
                 </a>
                 <button
                   type="button"
                   onClick={() => void handleCopySupport()}
                   aria-label="Copy support email address"
-                  className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-[#E8D8C3]/75 hover:bg-[#98E2C6]/50 border border-[#FFF8EE]/70 text-[#4B4039] hover:text-[#1F1916] transition-colors cursor-pointer shrink-0"
+                  className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-[#E8D8C3]/80 hover:bg-[#98E2C6]/55 border border-[#FFF8EE]/75 text-[#4B4039] hover:text-[#1F1916] transition-colors cursor-pointer shrink-0"
                 >
-                  {copiedEmail ? <Check size={13} className="text-[#15803D]" /> : <Copy size={13} />}
+                  {copiedEmail ? <Check size={12} className="text-[#15803D]" /> : <Copy size={12} />}
                 </button>
               </div>
-
-              <div className="pt-1 space-y-1.5 font-body text-xs text-[#6C5E54]">
-                <div className="flex items-center gap-1.5 text-[#0E8363] font-heading font-semibold">
-                  <ShieldCheck size={14} />
-                  <span>Solana Metaplex Core Verified</span>
-                </div>
-                <p>Strictly 1-of-1 Digital Art &middot; 0% Enforced Royalties</p>
+              <div className="flex items-center gap-1.5 text-[11px] text-[#0E8363] font-heading font-semibold">
+                <ShieldCheck size={13} />
+                <span>Strictly 1-of-1 &middot; 0% Resale Fees</span>
               </div>
             </div>
           </div>
         </div>
 
+        {/* Full Website Component Directory Preserved in Code & Accessible DOM */}
+        <nav aria-label="Complete Site Component Directory" className="sr-only">
+          <ul>
+            {SITE_COMPONENT_DIRECTORY.corePages.map((entry) => (
+              <li key={entry.id}>
+                <a href={entry.href} onClick={(e) => handleLinkClick(e, entry.href)} data-component-id={entry.id}>
+                  {entry.id} {entry.label}
+                </a>
+              </li>
+            ))}
+            {SITE_COMPONENT_DIRECTORY.mediums.map((entry) => (
+              <li key={entry.id}>
+                <a href={entry.href} onClick={(e) => handleLinkClick(e, entry.href)} data-component-id={entry.id}>
+                  {entry.id} {entry.label}
+                </a>
+              </li>
+            ))}
+            {SITE_COMPONENT_DIRECTORY.insights.map((entry) => (
+              <li key={entry.id}>
+                <a href={entry.href} onClick={(e) => handleLinkClick(e, entry.href)} data-component-id={entry.id}>
+                  {entry.id} {entry.label}
+                </a>
+              </li>
+            ))}
+            {DOCS_PAGES.map((doc) => {
+              const id = `MM-04.${doc.number}`;
+              const href = getDocPath(doc.id);
+              return (
+                <li key={id}>
+                  <a href={href} onClick={(e) => handleDocLinkClick(e, doc.id, href)} data-component-id={id}>
+                    {id} {doc.shortLabel}
+                  </a>
+                </li>
+              );
+            })}
+            {SITE_COMPONENT_DIRECTORY.verificationAndFeeds.map((entry) => (
+              <li key={entry.id}>
+                <a href={entry.href} target="_blank" rel="noopener noreferrer" data-component-id={entry.id}>
+                  {entry.id} {entry.label}
+                </a>
+              </li>
+            ))}
+            {SITE_COMPONENT_DIRECTORY.operatorAndSupport.map((entry) => (
+              <li key={entry.id}>
+                <a href={entry.href} target="_blank" rel="noopener noreferrer" data-component-id={entry.id}>
+                  {entry.id} {entry.label}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+
         {/* Bottom Bar: Brand & Copyright */}
-        <div className="pt-8 border-t border-[#1F1916]/10 flex flex-col sm:flex-row items-center justify-between gap-4 text-center sm:text-left">
-          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3">
-            <BrandSignature />
+        <div className="pt-5 border-t border-[#1F1916]/10 flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
+          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5">
+            <BrandSignature logoSizeClassName="w-6 h-6" wordmarkSizeClassName="text-xs" />
             <span aria-hidden="true" className="text-[#6C5E54]">&middot;</span>
             <a
               href={NULLMINDS_URL}
@@ -280,4 +347,3 @@ export function SiteFooter({ onOpenDoc, onNavigateUrl }: SiteFooterProps) {
     </footer>
   );
 }
-

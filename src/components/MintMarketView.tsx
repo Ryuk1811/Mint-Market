@@ -297,7 +297,7 @@ export function MintMarketView({
                 onClick={(e) => handleLinkClick(e, getAboutPath())}
                 className="text-[#4B4039] hover:text-[#1F1916] hover:underline"
               >
-                0% Resale Royalties &middot; Non-Custodial Verification
+                0% Resale Fees &middot; Direct Wallet Ownership
               </a>
             </div>
           </div>
@@ -330,7 +330,7 @@ export function MintMarketView({
               Mint Market &ndash; 1-of-1 Digital Art on Solana
             </h1>
             <p className="font-body text-xs sm:text-[13px] text-[#4B4039]">
-              Non-custodial 1/1 Metaplex Core editions &middot; All-inclusive Buy Now pricing &middot; 0% enforced resale royalties.
+              Original 1-of-1 digital artworks on Solana &middot; All-inclusive Buy Now pricing &middot; 0% added resale fees.
             </p>
           </div>
           <nav aria-label="Gallery Guides" className="flex flex-wrap items-center gap-3 font-heading text-xs shrink-0">
@@ -414,7 +414,7 @@ export function MintMarketView({
                 onClick={(e) => handleLinkClick(e, getCreatorPath(creatorSlugFilter))}
                 className="text-[#D81B80] font-semibold hover:underline"
               >
-                Open Public Showcase
+                View Artist Portfolio
               </a>
             </div>
             <button

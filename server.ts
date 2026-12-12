@@ -2495,7 +2495,8 @@ async function startServer() {
             'wss://*.helius-rpc.com',
           ],
           objectSrc: ["'none'"],
-          upgradeInsecureRequests: isProd ? [] : null,
+          upgradeInsecureRequests:
+            process.env.FORCE_HTTPS_UPGRADE === 'true' ? [] : null,
         },
       },
     })
@@ -2864,13 +2865,16 @@ async function startServer() {
   };
 
   if (isProd) {
-    const distPath = path.resolve(__dirname, 'dist');
+    const distPath =
+      path.basename(__dirname) === 'dist'
+        ? __dirname
+        : path.resolve(__dirname, 'dist');
     const distTemplate = await fs
       .readFile(path.join(distPath, 'index.html'), 'utf8')
       .catch(() => '');
-    app.use(express.static(distPath, { index: false }));
+    app.use(express.static(distPath, { index: false, maxAge: '7d' }));
     app.get('*', async (req, res, next) => {
-      if (!distTemplate) {
+      if (!distTemplate || req.originalUrl.startsWith('/api/') || req.originalUrl.startsWith('/ipfs/')) {
         next();
         return;
       }
