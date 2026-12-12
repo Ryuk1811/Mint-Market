@@ -48,7 +48,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const parsed = MetadataPostSchema.safeParse(bodyState.body);
   if (!parsed.success) {
     return bodyState.respondJson(
-      { ok: false, error: 'Invalid artwork details.', issues: parsed.error.issues },
+      { ok: false, error: 'Please check the artwork details and try again.' },
       400
     );
   }

@@ -664,20 +664,11 @@ export function createApiRouter() {
       ok: true,
       app: process.env.APP_NAME ?? 'Mint Market',
       siteOrigin,
-      runtime: process.env.NODE_ENV === 'production' ? 'node-express-cloudflare' : 'node-express-dev',
       supportedProtocols: ['solana'],
       solanaNetwork: process.env.SOLANA_NETWORK ?? 'mainnet-beta',
       treasuryAddress: PLATFORM_TREASURY_ADDRESS,
       marketplaceFeeBps: 810,
       selfMintTotalLamports: 25_000_000,
-      heliusConfigured,
-      solanaRpcConfigured: Boolean(heliusKey.trim() || rpcUrl.trim()),
-      cosignerConfigured: Boolean(resolveCosignerSecret()),
-      e2eeEnabled: true,
-      appCheckEnforced: process.env.APP_CHECK_ENFORCED === 'true',
-      ipfsMode: 'r2-compressed-cidv1',
-      ipfsGatewayBase: `${siteOrigin}/ipfs`,
-      r2Configured: r2Target.mode !== 'unconfigured',
     });
   });
 
@@ -725,7 +716,6 @@ export function createApiRouter() {
         body: JSON.stringify(payload),
       });
       const data = await upstreamResp.text();
-      res.setHeader('X-MintMarket-RPC-Provider', provider);
       res.status(upstreamResp.status).type('application/json').send(data);
     } catch {
       res.status(500).json({
@@ -769,7 +759,7 @@ export function createApiRouter() {
         const parsed = EncryptedUploadBodySchema.safeParse(bodyState.body);
         if (!parsed.success) {
           await respondJson(
-            { ok: false, error: 'Invalid upload payload.', issues: parsed.error.issues },
+            { ok: false, error: 'Please upload a valid PNG, JPG, or SVG artwork.' },
             400
           );
           return;
@@ -1067,9 +1057,21 @@ export function createApiRouter() {
   router.get('/storage', async (req: Request, res: Response) => {
     const key = typeof req.query.key === 'string' ? req.query.key.trim() : '';
     if (!key) {
+      const projectId = process.env.FIREBASE_PROJECT_ID || 'mintmarket1';
+      const authRes = await verifyFirebaseBearerToken(req.headers.authorization, projectId);
+      if (!authRes.verified) {
+        res.status(401).json({ ok: false, error: 'Please sign in to inspect storage usage.' });
+        return;
+      }
       try {
         const summary = await listR2UsageSummary(process.env);
-        res.json(summary);
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({
+          ok: true,
+          objectCount: summary.objectCount,
+          totalStoredBytes: summary.totalStoredBytes,
+          truncated: summary.truncated,
+        });
       } catch {
         res.status(502).json({
           ok: false,
@@ -1209,7 +1211,7 @@ export function createApiRouter() {
     });
     const parsed = Schema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ ok: false, error: 'Invalid artwork details.', issues: parsed.error.issues });
+      res.status(400).json({ ok: false, error: 'Please check the artwork details and try again.' });
       return;
     }
 
@@ -1326,7 +1328,7 @@ export function createApiRouter() {
   router.post('/listings', async (req: Request, res: Response) => {
     const parsed = ListingSubmitSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ ok: false, error: 'Invalid listing details.', issues: parsed.error.issues });
+      res.status(400).json({ ok: false, error: 'Please check your listing details and try again.' });
       return;
     }
 
@@ -1560,7 +1562,7 @@ export function createApiRouter() {
 
     const parsed = PrepareMintSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ ok: false, error: 'Please check the artwork details and try again.', issues: parsed.error.issues });
+      res.status(400).json({ ok: false, error: 'Please check the artwork details and try again.' });
       return;
     }
 
@@ -1771,7 +1773,7 @@ export function createApiRouter() {
 
     const parsed = CosignMintSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ ok: false, error: 'Invalid transaction request.', issues: parsed.error.issues });
+      res.status(400).json({ ok: false, error: 'Unable to confirm this transaction request.' });
       return;
     }
 
@@ -1866,7 +1868,7 @@ export function createApiRouter() {
   router.patch('/listings', async (req: Request, res: Response) => {
     const parsed = SettlePatchSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ ok: false, error: 'Invalid listing update details.', issues: parsed.error.issues });
+      res.status(400).json({ ok: false, error: 'Unable to update this listing right now.' });
       return;
     }
 
@@ -1956,20 +1958,20 @@ export function createApiRouter() {
         );
       }
 
-      if (existing?.creatorUid) {
-        if (!authRes.verified || authRes.user.uid !== existing.creatorUid) {
-          if (!authorizedByWallet) {
-            res.status(403).json({
-              ok: false,
-              error: 'Only the account or wallet that listed this artwork may cancel it.',
-            });
-            return;
-          }
-        }
-      } else if (!authRes.verified && !authorizedByWallet) {
-        res.status(401).json({
+      const uidMatchesCreator = Boolean(
+        authRes.verified &&
+          existing?.creatorUid &&
+          existing.creatorUid !== 'anon' &&
+          authRes.user.uid === existing.creatorUid
+      );
+
+      if (!uidMatchesCreator && !authorizedByWallet) {
+        res.status(authRes.verified ? 403 : 401).json({
           ok: false,
-          error: 'Sign in to your account or verify your wallet to cancel this listing.',
+          error:
+            existing?.creatorUid && authRes.verified
+              ? 'Only the account or wallet that listed this artwork may cancel it.'
+              : 'Sign in to your account or verify your wallet to cancel this listing.',
         });
         return;
       }
@@ -2185,13 +2187,6 @@ export function createApiRouter() {
       return;
     }
 
-    let r2Usage: Awaited<ReturnType<typeof listR2UsageSummary>> | null = null;
-    try {
-      r2Usage = await listR2UsageSummary(process.env);
-    } catch {
-      r2Usage = null;
-    }
-
     const checks = await Promise.all(
       parsed.data.listings.map(async (item) => {
         const mediaKey = item.mediaObjectKey || extractR2KeyFromUrl(item.imageUrl) || '';
@@ -2225,7 +2220,6 @@ export function createApiRouter() {
     res.json({
       ok: true,
       uid: authRes.user.uid,
-      bucket: r2Usage,
       checks,
     });
   });
@@ -2233,14 +2227,24 @@ export function createApiRouter() {
   const processedWebhookSignatures = new Set<string>();
 
   router.post(['/webhook/solana', '/webhook'], async (req: Request, res: Response) => {
-    const webhookSecret = process.env.HELIUS_WEBHOOK_SECRET;
-    if (webhookSecret) {
-      const authHeader = req.headers['authorization'] || req.headers['x-helius-auth'] || req.query['auth'];
-      const token = typeof authHeader === 'string' ? authHeader.replace(/^Bearer\s+/i, '').trim() : '';
-      if (token !== webhookSecret) {
-        res.status(401).json({ ok: false, error: 'Unauthorized webhook caller.' });
-        return;
-      }
+    const webhookSecret = process.env.HELIUS_WEBHOOK_SECRET?.trim();
+    if (!webhookSecret) {
+      res.status(503).json({ ok: false, error: 'Webhook endpoint is not active.' });
+      return;
+    }
+    const authHeader = req.headers['authorization'] || req.headers['x-helius-auth'] || '';
+    const token = typeof authHeader === 'string' ? authHeader.replace(/^Bearer\s+/i, '').trim() : '';
+    const enc = new TextEncoder();
+    const a = enc.encode(token);
+    const b = enc.encode(webhookSecret);
+    let diff = a.length === b.length ? 0 : 1;
+    const len = Math.min(a.length, b.length);
+    for (let i = 0; i < len; i += 1) {
+      diff |= a[i]! ^ b[i]!;
+    }
+    if (!token || diff !== 0) {
+      res.status(401).json({ ok: false, error: 'Unauthorized caller.' });
+      return;
     }
 
     const confirmedTxs = filterConfirmedWebhookTransactions<HeliusWebhookTxLike>(
@@ -2437,16 +2441,17 @@ async function startServer() {
       contentSecurityPolicy: {
         directives: {
           defaultSrc: ["'self'"],
-          frameAncestors: [
-            "'self'",
-            'https://aistudio.google.com',
-            'https://*.google.com',
-            'http://localhost:*',
-          ],
+          objectSrc: ["'none'"],
+          baseUri: ["'self'"],
+          formAction: ["'self'"],
+          frameAncestors:
+            process.env.NODE_ENV === 'production'
+              ? ["'self'"]
+              : ["'self'", 'https://aistudio.google.com', 'https://*.google.com', 'http://localhost:*'],
           scriptSrc: [
             "'self'",
             "'unsafe-inline'",
-            "'unsafe-eval'",
+            ...(process.env.NODE_ENV === 'production' ? [] : ["'unsafe-eval'"]),
             'https://apis.google.com',
             'https://www.gstatic.com',
             'https://www.google.com',
@@ -2456,11 +2461,10 @@ async function startServer() {
             'https://*.clarity.ms',
             'https://recaptcha.net',
             'https://*.recaptcha.net',
-            'https://cdn.ui.porsche.com',
           ],
           scriptSrcAttr: ["'unsafe-inline'"],
-          styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://cdn.ui.porsche.com'],
-          fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:', 'https://cdn.ui.porsche.com'],
+          styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+          fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
           imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
           connectSrc: [
             "'self'",
@@ -2478,9 +2482,9 @@ async function startServer() {
             'https://*.helius.xyz',
             'https://*.r2.cloudflarestorage.com',
             'https://*.cloudflare.com',
-            'http://localhost:*',
-            'ws://localhost:*',
-            'wss://localhost:*',
+            ...(process.env.NODE_ENV === 'production'
+              ? []
+              : ['http://localhost:*', 'ws://localhost:*', 'wss://localhost:*']),
             'wss://*.solana.com',
             'wss://*.helius-rpc.com',
           ],

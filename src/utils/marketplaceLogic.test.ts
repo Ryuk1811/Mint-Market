@@ -1104,3 +1104,31 @@ test('2026 SEO, medium hub routing, non-empty sitemaps, Markdown twins, RSS feed
   assert.equal(openapi.openapi, '3.1.0');
 });
 
+test('Home SEO FAQPage has 9 common-language items, errorCodes hides internal setup hints, and docs match 5 MB limit', () => {
+  const homeSeo = resolveRouteSeo({
+    pathname: '/',
+    origin: 'https://mintmarket.org',
+  });
+  const graph = (homeSeo.jsonLd as { '@graph'?: Array<Record<string, unknown>> })['@graph'] ?? [];
+  const faqNode = graph.find((node) => node['@type'] === 'FAQPage') as
+    | { mainEntity?: Array<Record<string, unknown>> }
+    | undefined;
+  assert.ok(faqNode, 'Home JSON-LD should include FAQPage');
+  assert.equal(faqNode.mainEntity?.length, 9);
+  assert.ok(homeSeo.ssrHtml.includes('[P01] Home'));
+  assert.ok(homeSeo.ssrHtml.includes('[M01]'));
+  assert.ok(homeSeo.ssrHtml.includes('[D01]'));
+
+  const unauthDomain = formatAppError(new Error('Firebase: Error (auth/unauthorized-domain).'));
+  assert.equal(unauthDomain.code, 'MM-AUTH-403');
+  assert.ok(!unauthDomain.display.includes('Firebase Console'));
+
+  const opNotAllowed = formatAppError(new Error('auth/operation-not-allowed'));
+  assert.ok(!opNotAllowed.display.includes('Firebase Console'));
+
+  const joinedDocs = DOCS_PAGES.map((p) => p.markdownSource).join('\n');
+  assert.ok(joinedDocs.includes('5.00 MB'));
+  assert.ok(!joinedDocs.includes('2.00 MB'));
+});
+
+

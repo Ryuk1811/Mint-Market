@@ -42,7 +42,7 @@ import {
   validateMediaFileInBrowser,
 } from '../lib/mediaValidation';
 import { NFT_TYPES, getNftTypeMeta } from '../lib/nftTypes';
-import { getMarketListingPath } from '../lib/routes';
+import { getDocPath, getMarketListingPath } from '../lib/routes';
 import { getListingSlug } from '../lib/slugs';
 import {
   clearPersistedStudioDraft,
@@ -443,7 +443,7 @@ export function MintMachineView({
 
     if (!config.uploadedMedia) {
       errors.media =
-        'Upload a PNG, JPG, or SVG artwork (max 2 MB, at least 720px) before publishing.';
+        'Upload a PNG, JPG, or SVG artwork (max 5 MB, at least 720px) before publishing.';
     }
     if (!cleanName) {
       errors.name = 'Enter an artwork title (1–32 characters).';
@@ -873,9 +873,66 @@ export function MintMachineView({
             Mint Machine
           </h1>
           <p className="font-body text-xs sm:text-sm text-[#4B4039]">
-            Publish a 1-of-1 edition or mint directly to your wallet. PNG, JPG, or SVG up to 2 MB (minimum 720px).
+            Publish a 1-of-1 edition or mint directly to your wallet. PNG, JPG, or SVG up to 5 MB (minimum 720px).
           </p>
         </div>
+
+        <nav aria-label="Studio Resources" className="flex flex-wrap items-center gap-3 font-heading text-xs font-semibold">
+          <a
+            href={getDocPath('creator-guide')}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              if (onNavigateUrl) {
+                e.preventDefault();
+                onNavigateUrl(getDocPath('creator-guide'));
+              }
+            }}
+            className="text-[#D81B80] hover:underline no-underline"
+          >
+            Artist Guide
+          </a>
+          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
+          <a
+            href={getDocPath('pricing')}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              if (onNavigateUrl) {
+                e.preventDefault();
+                onNavigateUrl(getDocPath('pricing'));
+              }
+            }}
+            className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline"
+          >
+            Pricing &amp; Fees
+          </a>
+          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
+          <a
+            href={getDocPath('content-ip-policy')}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              if (onNavigateUrl) {
+                e.preventDefault();
+                onNavigateUrl(getDocPath('content-ip-policy'));
+              }
+            }}
+            className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline"
+          >
+            Content &amp; IP Rules
+          </a>
+          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
+          <a
+            href="/portfolio"
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              if (onNavigateUrl) onNavigateUrl('/portfolio');
+              else onNavigate('portfolio');
+            }}
+            className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline"
+          >
+            Manage Portfolio
+          </a>
+        </nav>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-[clamp(1.25rem,2.4vw,1.75rem)] items-start">
@@ -1562,23 +1619,23 @@ export function MintMachineView({
                 <div className="flex flex-wrap items-center gap-3 font-heading text-xs">
                   {mintConfirmation.txSignature && (
                     <div className="inline-flex items-center gap-1.5">
-                      <span className="text-[#4B4039] font-medium">Tx:</span>
+                      <span className="text-[#4B4039] font-medium">Transaction:</span>
                       <ExplorerButtonGroup
                         type="tx"
                         target={mintConfirmation.txSignature}
                         variant="compact"
-                        titlePrefix="Verify transaction on"
+                        titlePrefix="View transaction on"
                       />
                     </div>
                   )}
                   {mintConfirmation.assetAddress && (
                     <div className="inline-flex items-center gap-1.5">
-                      <span className="text-[#4B4039] font-medium">Asset:</span>
+                      <span className="text-[#4B4039] font-medium">Collectible:</span>
                       <ExplorerButtonGroup
                         type="address"
                         target={mintConfirmation.assetAddress}
                         variant="compact"
-                        titlePrefix="Inspect collectible on"
+                        titlePrefix="View collectible on"
                       />
                     </div>
                   )}
@@ -1653,6 +1710,35 @@ export function MintMachineView({
           </div>
         </div>
       </div>
+
+      {/* Cross-Navigation Directory */}
+      <nav
+        aria-label="Explore Mint Market Destinations"
+        className="mm-glass-card rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 font-heading text-xs"
+      >
+        <span className="font-bold text-[#1F1916]">Explore Mint Market Pages</span>
+        <div className="flex flex-wrap items-center gap-3 font-semibold">
+          <a href="/" onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return; e.preventDefault(); if (onNavigateUrl) onNavigateUrl('/'); else onNavigate('home'); }} className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline">
+            Home Overview
+          </a>
+          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
+          <a href="/market" onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return; e.preventDefault(); if (onNavigateUrl) onNavigateUrl('/market'); else onNavigate('mint-market'); }} className="text-[#D81B80] hover:underline no-underline">
+            Browse Marketplace
+          </a>
+          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
+          <a href="/portfolio" onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return; e.preventDefault(); if (onNavigateUrl) onNavigateUrl('/portfolio'); else onNavigate('portfolio'); }} className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline">
+            Artist Portfolio
+          </a>
+          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
+          <a href="/trust" onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return; if (onNavigateUrl) { e.preventDefault(); onNavigateUrl('/trust'); } }} className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline">
+            Trust &amp; Safety
+          </a>
+          <span aria-hidden="true" className="text-[#1F1916]/25">&middot;</span>
+          <a href="/facts" onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return; if (onNavigateUrl) { e.preventDefault(); onNavigateUrl('/facts'); } }} className="text-[#4B4039] hover:text-[#D81B80] no-underline hover:underline">
+            Key Facts
+          </a>
+        </div>
+      </nav>
     </div>
   );
 }

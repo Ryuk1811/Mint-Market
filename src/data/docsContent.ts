@@ -56,7 +56,7 @@ When a collector chooses to buy an available work:
 
 ### 2. Mint Machine (Two Creation Workflows)
 
-Creators enter **Mint Machine** to upload original \`PNG\`, \`JPG/JPEG\`, or safe \`SVG\` artwork (up to \`2.00 MB\`, minimum \`720px\` shortest side for image files), enter edition details, and choose between two clear creation paths:
+Creators enter **Mint Machine** at [/mint](/mint) to upload original \`PNG\`, \`JPG/JPEG\`, or safe \`SVG\` artwork (up to \`5.00 MB\`, minimum \`720px\` shortest side for image files), enter edition details, and choose between two clear creation paths:
 
 - **List on Mint Market (Account Sign-In · Zero Upfront Cost):** Designed for artists who want immediate gallery exposure without paying Solana network fees or connecting a wallet up front. The creator signs in with an account, enters a valid Solana payout wallet address, sets a fixed listing price of at least \`1.00 SOL\`, and publishes a signed listing record. No collectible is created on Solana until a collector buys the work.
 - **Direct Self Mint (Wallet Connection · \`0.025 SOL\`):** Built for creators who want a verified 1-of-1 collectible sent straight into their own wallet in one step. The artist connects a Solana wallet, pays a flat fee of \`0.025 SOL\`, and receives the minted artwork immediately without needing an email sign-in.
@@ -609,7 +609,7 @@ Mint Market exists to showcase original, crafted 1-of-1 digital art across ten c
 6. **Financial Promises:** Artwork notes promising guaranteed investment profits, passive yield, lottery prizes, or fractional returns.
 
 ### Artwork Quality & File Standards
-- Supported formats are **\`PNG\`**, **\`JPG/JPEG\`**, and safe **\`SVG\`** files up to **\`2.00 MB\`**.
+- Supported formats are **\`PNG\`**, **\`JPG/JPEG\`**, and safe **\`SVG\`** files up to **\`5.00 MB\`**.
 - Image files (\`PNG\`/\`JPG\`) must be at least **\`720px\`** along their shortest side so every edition displays crisply.
 - Every uploaded file is checked automatically against active listings and previously minted 1-of-1 editions so identical artworks cannot be duplicated.
 
@@ -848,7 +848,7 @@ Whenever Mint Market prepares a purchase or Direct Self Mint, automated verifica
 ## Artwork, File & Category Specifications
 
 - **Supported Formats:** \`PNG\`, \`JPG/JPEG\`, and safe vector \`SVG\`.
-- **File Size Limit:** Maximum \`2.00 MB\`.
+- **File Size Limit:** Maximum \`5.00 MB\`.
 - **Minimum Dimensions:** \`720px\` shortest side for image files.
 - **Duplicate Protection:** Automated unique artwork fingerprinting plus permanent Solana uniqueness lock.
 - **Ten Supported Art Categories:** \`Art\`, \`Photo\`, \`Meme\`, \`Meta\`, \`Aesthetic\`, \`Random\`, \`Generative\`, \`3D\`, \`Pixel\`, and \`Collectible\`.
@@ -859,15 +859,15 @@ Whenever Mint Market prepares a purchase or Direct Self Mint, automated verifica
 
 | Page Address | Purpose |
 | --- | --- |
-| \`/\` | Mint Market Home overview and platform commitments |
-| \`/market\` | Live 1-of-1 Buy Now marketplace (filterable by category and creator) |
+| [Home Overview](/) | Landing overview, 9-item FAQ, and category directory |
+| [Browse Mint Market](/market) | Live 1-of-1 Buy Now marketplace filterable by category and artist |
 | \`/market/:slug\` | Dedicated page per 1-of-1 artwork with Buy Now checkout and provenance |
-| \`/mint\` | Mint Machine creation studio (free marketplace listing & \`0.025 SOL\` Direct Self Mint) |
-| \`/portfolio\` | Signed-in creator Portfolio hub, custom public link claimer, and connected wallet artworks |
-| \`/creator/:slug\` | Sharable public creator gallery showing active Buy Now works, sold works, and Direct Self Mints |
-| \`/docs\` & \`/docs/:slug\` | Dedicated guides, comparisons, legal policies, Trust, and Facts |
-| \`/trust\` & \`/facts\` | Direct links to Trust & Verification and Official Platform Facts |
-| \`/sitemap.xml\`, \`/llms.txt\`, \`/llms-full.txt\` | Public site directory and plain-text platform summaries |`,
+| [Open Mint Machine](/mint) | Creation studio for free marketplace listings and \`0.025 SOL\` Direct Self Mints |
+| [Manage Portfolio](/portfolio) | Signed-in creator hub, custom public link editor, and wallet collectibles |
+| \`/creator/:slug\` | Sharable public artist gallery showing active works, sold pieces, and Direct Self Mints |
+| [Help & Guides Hub](/docs) & \`/docs/:slug\` | Full 14-chapter resource library, comparisons, policies, Trust, and Facts |
+| [Trust & Safety](/trust) & [Key Facts](/facts) | Direct links to ownership safeguards and verified platform facts |
+| \`/rss.xml\` & \`/sitemap.xml\` | Public gallery feed and full website directory |`,
   },
   {
     id: 'security-governance',
@@ -904,7 +904,7 @@ Because digital art marketplaces bring together uploaded image files, listing re
 
 Uploaded artworks pass strict automated checks in your browser and on our servers before going live:
 
-1. **Genuine Image Format Checks:** Uploaded raster files are checked at the raw file header level—never trusting file extensions alone—confirming genuine \`PNG\` or \`JPG/JPEG\` artwork measuring at least \`720px\` on the shortest edge and under \`2.00 MB\`.
+1. **Genuine Image Format Checks:** Uploaded raster files are checked at the raw file header level—never trusting file extensions alone—confirming genuine \`PNG\` or \`JPG/JPEG\` artwork measuring at least \`720px\` on the shortest edge and under \`5.00 MB\`.
 2. **Vector SVG Sanitization:** Uploaded \`SVG\` artwork is automatically stripped of scripts, external frames, embedded plugins, and interactive event handlers so every vector renders safely as pure static visual art.
 
 ---

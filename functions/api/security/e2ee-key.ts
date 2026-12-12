@@ -23,7 +23,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const masterSecret = resolveEdgeMasterSecret(env);
   if (!masterSecret) {
     return Response.json(
-      { ok: false, error: 'E2EE key derivation secret is not configured.' },
+      { ok: false, error: 'Secure session service is temporarily unavailable.' },
       { status: 503, headers: { 'Cache-Control': 'no-store', ...guard.corsHeaders } }
     );
   }

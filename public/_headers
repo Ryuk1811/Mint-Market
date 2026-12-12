@@ -1,6 +1,11 @@
 /*
   X-Content-Type-Options: nosniff
+  X-Frame-Options: SAMEORIGIN
   Referrer-Policy: strict-origin-when-cross-origin
+  Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()
+  Cross-Origin-Opener-Policy: same-origin-allow-popups
+  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://www.clarity.ms https://scripts.clarity.ms https://www.google.com https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data: blob:; connect-src 'self' https: wss:; frame-src 'self' https://mintmarket1.firebaseapp.com https://accounts.google.com https://www.google.com https://recaptcha.google.com; upgrade-insecure-requests
 
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
@@ -19,6 +24,9 @@
 /feed.xml
   Cache-Control: public, max-age=120, s-maxage=300
 
+/rss.xml
+  Cache-Control: public, max-age=120, s-maxage=300
+
 /robots.txt
   Content-Signal: search=yes, ai-input=yes, ai-train=yes
 
@@ -30,4 +38,3 @@
 
 /openapi.json
   Access-Control-Allow-Origin: *
-

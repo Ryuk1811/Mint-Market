@@ -143,7 +143,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       'Content-Type': 'application/json',
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
-      'X-MintMarket-RPC-Provider': upstream.provider,
       ...guard.corsHeaders,
     },
   });

@@ -99,7 +99,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const parsed = PrepareMintSchema.safeParse(bodyState.body);
   if (!parsed.success) {
     return bodyState.respondJson(
-      { ok: false, error: 'Invalid prepare-mint payload.', issues: parsed.error.issues },
+      { ok: false, error: 'Please check your checkout details and try again.' },
       400
     );
   }

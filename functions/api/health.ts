@@ -33,16 +33,6 @@ export interface Env {
 const CANONICAL_TREASURY = '98iB5m7uiZgjnSaLSovHS4qyNpzrZdzgCdFLegTNZqWa';
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
-  const heliusConfigured = Boolean(
-    env.HELIUS_API_KEY?.trim() ||
-      (env.SOLANA_RPC_URL?.trim() && env.SOLANA_RPC_URL.toLowerCase().includes('helius'))
-  );
-  const r2S3Configured = Boolean(
-    (env.R2_S3_ENDPOINT || env.CLOUDFLARE_ACCOUNT_ID) &&
-      env.R2_ACCESS_KEY_ID &&
-      env.R2_SECRET_ACCESS_KEY
-  );
-  const r2Configured = Boolean(env.MINT_MARKET_R2 || r2S3Configured);
   const cors = buildCorsHeaders(request.headers.get('Origin'), env, 'GET, OPTIONS');
 
   return Response.json(
@@ -55,13 +45,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       treasuryAddress: CANONICAL_TREASURY,
       marketplaceFeeBps: 810,
       selfMintTotalLamports: 25_000_000,
-      heliusConfigured,
-      solanaRpcConfigured: Boolean(env.HELIUS_API_KEY?.trim() || env.SOLANA_RPC_URL?.trim()),
-      cosignerConfigured: Boolean(env.MARKETPLACE_COSIGNER_SECRET?.trim()),
-      r2Configured,
-      ipfsMode: 'r2-compressed-cidv1',
-      e2eeEnabled: Boolean(env.E2EE_MASTER_SECRET?.trim() || env.MARKETPLACE_COSIGNER_SECRET?.trim() || env.NODE_ENV !== 'production'),
-      appCheckEnforced: env.APP_CHECK_ENFORCED === 'true',
     },
     {
       headers: {

@@ -444,7 +444,18 @@ export const onRequest: PagesFunction<PagesEnv> = async ({
   const headers = new Headers(rewritten.headers);
   headers.set('Content-Type', 'text/html; charset=utf-8');
   headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('X-Frame-Options', 'SAMEORIGIN');
   headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
+  headers.set(
+    'Permissions-Policy',
+    'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()'
+  );
+  headers.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  headers.set(
+    'Content-Security-Policy',
+    "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://www.clarity.ms https://scripts.clarity.ms https://www.google.com https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data: blob:; connect-src 'self' https: wss:; frame-src 'self' https://mintmarket1.firebaseapp.com https://accounts.google.com https://www.google.com https://recaptcha.google.com; upgrade-insecure-requests"
+  );
   headers.set('Vary', 'Accept');
   headers.set('Content-Signal', CONTENT_SIGNAL_HEADER);
   headers.set('X-Robots-Tag', seo.robotsContent);

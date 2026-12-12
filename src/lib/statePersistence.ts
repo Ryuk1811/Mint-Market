@@ -646,7 +646,10 @@ export function sanitizeUiPrefs(raw: unknown): PersistedUiPrefs {
   if (typeof obj.customRpcUrl === 'string' && obj.customRpcUrl.trim()) {
     try {
       const parsed = new URL(obj.customRpcUrl.trim());
-      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      const isLocalHttp =
+        parsed.protocol === 'http:' &&
+        (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+      if (parsed.protocol === 'https:' || isLocalHttp) {
         customRpcUrl = parsed.toString();
       }
     } catch {

@@ -93,7 +93,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     const parsed = EncryptedUploadBodySchema.safeParse(bodyState.body);
     if (!parsed.success) {
       return respondJson(
-        { ok: false, error: 'Invalid upload payload.', issues: parsed.error.issues },
+        { ok: false, error: 'Please upload a valid PNG, JPG, or SVG artwork.' },
         400
       );
     }

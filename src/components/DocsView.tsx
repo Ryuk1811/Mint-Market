@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, BookOpen } from 'lucide-react';
 import { DOCS_GROUP_ORDER, DOCS_PAGES } from '../data/docsContent';
-import { getDocPath } from '../lib/routes';
+import { NFT_TYPES } from '../lib/nftTypes';
+import { getDocPath, getMarketCategoryPath } from '../lib/routes';
 import {
   extractDocOutline,
   parseMarkdownDocument,
@@ -20,11 +21,13 @@ function InlineMarkdownText({
   depth = 0,
   onSelectDoc,
   onJumpSection,
+  onNavigateUrl,
 }: {
   text: string;
   depth?: number;
   onSelectDoc: (pageId: string) => void;
   onJumpSection: (headingId: string) => void;
+  onNavigateUrl?: (url: string) => void;
 }) {
   const tokens = tokenizeInlineMarkdown(text);
   return (
@@ -39,6 +42,7 @@ function InlineMarkdownText({
                   depth={depth + 1}
                   onSelectDoc={onSelectDoc}
                   onJumpSection={onJumpSection}
+                  onNavigateUrl={onNavigateUrl}
                 />
               ) : (
                 token.value
@@ -92,6 +96,25 @@ function InlineMarkdownText({
               >
                 {token.value}
               </button>
+            );
+          }
+          if (token.href.startsWith('/')) {
+            const internalHref = token.href;
+            return (
+              <a
+                key={idx}
+                href={internalHref}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  if (onNavigateUrl) {
+                    e.preventDefault();
+                    onNavigateUrl(internalHref);
+                  }
+                }}
+                className="font-medium text-[#D81B80] underline decoration-[#D81B80]/45 underline-offset-2 hover:decoration-[#D81B80] transition-colors cursor-pointer"
+              >
+                {token.value}
+              </a>
             );
           }
           const isMailto = token.href.startsWith('mailto:');
@@ -393,6 +416,7 @@ export function DocsView({
                               text={block.content}
                               onSelectDoc={selectPage}
                               onJumpSection={jumpToSection}
+                              onNavigateUrl={onNavigateUrl}
                             />
                           </div>
                         );
@@ -415,6 +439,7 @@ export function DocsView({
                                         text={header}
                                         onSelectDoc={selectPage}
                                         onJumpSection={jumpToSection}
+                                        onNavigateUrl={onNavigateUrl}
                                       />
                                     </th>
                                   ))}
@@ -429,6 +454,7 @@ export function DocsView({
                                           text={cell}
                                           onSelectDoc={selectPage}
                                           onJumpSection={jumpToSection}
+                                          onNavigateUrl={onNavigateUrl}
                                         />
                                       </td>
                                     ))}
@@ -456,6 +482,7 @@ export function DocsView({
                                     text={item}
                                     onSelectDoc={selectPage}
                                     onJumpSection={jumpToSection}
+                                    onNavigateUrl={onNavigateUrl}
                                   />
                                 </span>
                               </li>
@@ -482,6 +509,7 @@ export function DocsView({
                                     text={item}
                                     onSelectDoc={selectPage}
                                     onJumpSection={jumpToSection}
+                                    onNavigateUrl={onNavigateUrl}
                                   />
                                 </span>
                               </li>
@@ -501,6 +529,52 @@ export function DocsView({
                     })}
                   </div>
                 </div>
+
+                {/* Cross-Site Destination Links for Full Platform Interlinking */}
+                <nav
+                  aria-label="Explore Mint Market Pages"
+                  className="rounded-xl border border-[#1F1916]/10 bg-[#FFF8EE]/55 p-4 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-heading text-xs font-bold text-[#1F1916]">
+                      Explore Mint Market Pages &amp; Categories
+                    </span>
+                    <span className="font-body text-[11px] text-[#6C5E54]">
+                      Jump directly to live app views
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 font-heading text-[11px] font-semibold">
+                    {[
+                      { href: '/', label: 'Home Overview' },
+                      { href: '/market', label: 'Browse Mint Market' },
+                      { href: '/mint', label: 'Open Mint Machine' },
+                      { href: '/portfolio', label: 'Manage Portfolio' },
+                      { href: '/trust', label: 'Trust & Safety' },
+                      { href: '/facts', label: 'Key Platform Facts' },
+                      ...NFT_TYPES.map((t) => ({
+                        href: getMarketCategoryPath(t.id),
+                        label: t.label,
+                      })),
+                    ].map((dest) => (
+                      <a
+                        key={dest.href}
+                        href={dest.href}
+                        onClick={(e) => {
+                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+                            return;
+                          }
+                          if (onNavigateUrl) {
+                            e.preventDefault();
+                            onNavigateUrl(dest.href);
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-[#E8D8C3]/55 hover:bg-[#98E2C6]/45 text-[#1F1916] hover:text-[#D81B80] transition-colors no-underline"
+                      >
+                        {dest.label}
+                      </a>
+                    ))}
+                  </div>
+                </nav>
 
                 {/* Isolated Section Pagination Footer */}
                 <footer className="pt-5 border-t border-[#1F1916]/10 flex flex-wrap items-center justify-between gap-3">

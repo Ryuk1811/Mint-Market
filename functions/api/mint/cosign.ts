@@ -84,7 +84,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const parsed = CosignMintSchema.safeParse(bodyState.body);
   if (!parsed.success) {
     return bodyState.respondJson(
-      { ok: false, error: 'Invalid cosign request.', issues: parsed.error.issues },
+      { ok: false, error: 'Unable to confirm this transaction request.' },
       400
     );
   }

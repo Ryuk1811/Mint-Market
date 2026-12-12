@@ -180,13 +180,13 @@ export async function parseEdgeEncryptedOrJsonBody<T = unknown>(params: {
           });
         },
       };
-    } catch (err) {
+    } catch {
       return {
         ok: false,
         response: Response.json(
           {
             ok: false,
-            error: err instanceof Error ? err.message : 'Unable to process secure request.',
+            error: 'Unable to process secure request.',
           },
           { status: 400, headers: { 'Cache-Control': 'no-store', ...params.corsHeaders } }
         ),

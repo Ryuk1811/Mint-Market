@@ -104,7 +104,7 @@ export function WalletConnectModal({
                   Mint Market
                 </span>
                 <span className="w-1 h-1 rounded-full bg-[#1F1916]/30" />
-                <span className="font-body text-[11px] text-[#4B4039]">Solana Mainnet</span>
+                <span className="font-body text-[11px] text-[#4B4039]">Solana Network</span>
               </div>
               <h2
                 id="wallet-modal-title"
@@ -140,7 +140,7 @@ export function WalletConnectModal({
               {isEmbeddedIframe ? (
                 <>
                   <p className="font-body text-xs text-[#2A221D] leading-relaxed">
-                    You are viewing Mint Market inside an embedded preview frame. Browser wallet extensions like Phantom, Solflare, and Backpack are blocked from iframe access by browser security policies.
+                    You are viewing Mint Market inside an embedded window. Browser wallets like Phantom, Solflare, and Backpack require a full browser tab to connect safely.
                   </p>
                   <a
                     href={typeof window !== 'undefined' ? window.location.href : '/'}

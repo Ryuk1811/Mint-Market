@@ -131,7 +131,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       {
         listings: [],
         configured: false,
-        message: 'Using Firestore ledger + Cloudflare R2 bucket mintmarket.',
       },
       {
         status: 200,
@@ -146,8 +145,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
   const { results } = await env.MINT_MARKET_DB.prepare(
     `SELECT listing_id, creator_pubkey, name, metadata_uri, metadata_json,
-            price_lamports, royalty_bps, collection_address, nonce,
-            expires_at_unix, creator_signature, status, created_at
+            price_lamports, royalty_bps, collection_address, status, created_at
      FROM lazy_listings
      WHERE status = 'listed' AND expires_at_unix > unixepoch()
      ORDER BY created_at DESC
@@ -203,7 +201,7 @@ export const onRequestPost: PagesFunction<Env> = async ({
   const parsed = ListingSubmitSchema.safeParse(bodyState.body);
   if (!parsed.success) {
     return bodyState.respondJson(
-      { ok: false, error: 'Invalid listing payload', issues: parsed.error.issues },
+      { ok: false, error: 'Please check your listing details and try again.' },
       400
     );
   }
@@ -454,7 +452,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({
   const parsed = SettlePatchSchema.safeParse(bodyState.body);
   if (!parsed.success) {
     return bodyState.respondJson(
-      { ok: false, error: 'Invalid settlement payload', issues: parsed.error.issues },
+      { ok: false, error: 'Unable to update this listing right now.' },
       400
     );
   }
@@ -574,9 +572,12 @@ export const onRequestPatch: PagesFunction<Env> = async ({
       env.FIREBASE_PROJECT_ID || 'mintmarket1'
     );
 
-    const uidMatchesCreator =
+    const uidMatchesCreator = Boolean(
       authRes.verified &&
-      (!storedCreatorUid || storedCreatorUid === 'anon' || authRes.user.uid === storedCreatorUid);
+        storedCreatorUid &&
+        storedCreatorUid !== 'anon' &&
+        authRes.user.uid === storedCreatorUid
+    );
 
     let walletChallengeAuthorized = false;
     if (!uidMatchesCreator && storedCreatorPubkey && cancelChallengeToken && cancelMessage && cancelSignatureBase58) {

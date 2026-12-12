@@ -1,12 +1,129 @@
 rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: users
+// Document ID: {userId} (Firebase Auth UID)
+// Fields:
+//   - userId: string (optional on partial merge, must equal {userId} if present, immutable)
+//   - displayName: string (optional, 1..128 chars)
+//   - photoURL: string (optional, <= 512 chars)
+//   - verifiedWalletAddress: string (optional, 32..44 chars)
+//   - siwsSignature: string (optional, 32..160 chars)
+//   - encryptedVault: map (optional, AES-256-GCM cipher envelope)
+//   - encryptedWalletProof: map (optional, AES-256-GCM cipher envelope)
+//   - siwsVerifiedAt: timestamp (optional)
+//   - updatedAt: timestamp | string (optional)
+//
+// Collection: creator_profiles
+// Document ID: {userId} (Firebase Auth UID)
+// Fields:
+//   - uid: string (required, equals {userId}, immutable)
+//   - slug: string (required, 3..32 lowercase alphanumeric/hyphen slug)
+//   - displayName: string (required, 1..64 chars)
+//   - bio: string (required, <= 320 chars)
+//   - isPublic: bool (required)
+//   - walletAddress: string (optional, 32..44 chars)
+//   - websiteUrl: string (optional, HTTP/HTTPS URL <= 200 chars)
+//   - twitterHandle: string (optional, <= 32 chars)
+//   - createdAtIso: string (optional, <= 64 chars, immutable)
+//   - updatedAtIso: string (optional, <= 64 chars)
+//   - updatedAt: timestamp (optional)
+//
+// Collection: creator_slugs
+// Document ID: {slug}
+// Fields:
+//   - slug: string (required, equals {slug}, valid creator slug)
+//   - uid: string (required, equals request.auth.uid)
+//   - updatedAt: timestamp (optional)
+//
+// Collection: lazy_listings
+// Document ID: {listingId}
+// Immutable Fields: id, creatorUid, code, beneficiaryAddress, priceSol, nftType, royaltyBps, supplyCap, createdAt, createdAtIso
+// Fields:
+//   - id: string (required, equals {listingId}, 1..128 chars, immutable)
+//   - creatorUid: string (required, equals request.auth.uid on create, immutable)
+//   - code: string (required, 1..32 chars, immutable)
+//   - title: string (required, 1..32 chars)
+//   - nftType: string (required, enum of supported NFT categories, immutable)
+//   - craftedBy: string (required, 1..64 chars)
+//   - sidenote: string (required, 1..1000 chars)
+//   - beneficiaryAddress: string (required, 32..44 chars, immutable)
+//   - priceSol: number (required, 1.0..1000000.0, immutable)
+//   - supplyCap: int (required, == 1, immutable)
+//   - royaltyBps: int (required, == 0, immutable)
+//   - status: string (required, 'listed' on create; 'listed'|'settling'|'minted'|'cancelled' on update)
+//   - settlingBy: string | null (optional, must equal request.auth.uid when acquiring lock)
+//   - settlingAtMs: int | number | null (optional, recent epoch ms when acquiring lock)
+//   - mintedAssetAddress: string (optional, required 32..44 chars when status == 'minted')
+//   - mintTxSignature: string (optional, required 64..128 chars when status == 'minted')
+//   - buyerPubkey: string (optional, required 32..44 chars when status == 'minted')
+//   - Plus bounded optional metadata, storage parity, and timestamp fields.
+//
+// Collection: self_mints
+// Document ID: {mintId}
+// Immutable Fields: id, creatorUid, beneficiaryAddress, mintTxSignature, mintedAssetAddress, status, supplyCap, royaltyBps, createdAt
+// Fields:
+//   - id: string (required, equals {mintId}, 1..128 chars, immutable)
+//   - creatorUid: string (required, equals request.auth.uid on create, immutable)
+//   - title: string (required, 1..32 chars)
+//   - beneficiaryAddress: string (required, 32..44 chars, immutable)
+//   - mintTxSignature: string (required, 64..128 chars, immutable)
+//   - mintedAssetAddress: string (required, 32..44 chars, immutable)
+//   - status: string (required, 'minted', immutable)
+//   - supplyCap: int (required, == 1, immutable)
+//   - royaltyBps: int (required, == 0, immutable)
+//   - Plus bounded optional showcase, metadata, and timestamp fields.
+//
+// Collection: atomic_events
+// Document ID: {eventId}
+// Immutable ledger (create-only; update and delete denied)
+// Fields:
+//   - id: string (required, equals {eventId}, 1..128 chars)
+//   - uid: string (required, equals request.auth.uid)
+//   - kind: string (required, enum)
+//   - stage: string (required, enum)
+//   - editionTitle: string (required, 1..64 chars)
+//   - editionCode: string (required, 1..32 chars)
+//   - amountSol: number (required, 0..1000000)
+//   - lamports: int (required, 0..1000000000000000)
+//   - walletAddress: string (required, 32..44 chars)
+//   - detail: string (required, 1..500 chars)
+//   - timestampIso: string (required, 1..64 chars)
+//   - timestampLabel: string (required, 1..64 chars)
+//   - txSignature, assetAddress, platformName, platformLogoUrl, updatedAt (optional, bounded)
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
     function isAuthenticated() {
       return request.auth != null;
     }
 
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isValidHttpUrl(url) {
+      return url is string &&
+        url.size() > 0 &&
+        url.size() <= 512 &&
+        (url.matches('^https://.*') || url.matches('^http://.*'));
+    }
+
+    function isValidAssetUri(uri) {
+      return uri is string &&
+        uri.size() > 0 &&
+        uri.size() <= 1024 &&
+        (uri.matches('^https://.*') || uri.matches('^http://.*') || uri.matches('^/.*'));
     }
 
     function isValidCreatorSlug(slug) {
@@ -16,92 +133,679 @@ service cloud.firestore {
         slug.matches('^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])?$');
     }
 
-    function isValidListingPayload(data) {
-      return data.creatorUid == request.auth.uid &&
-        data.title is string && data.title.size() > 0 && data.title.size() <= 32 &&
-        data.craftedBy is string && data.craftedBy.size() > 0 && data.craftedBy.size() <= 64 &&
-        data.sidenote is string && data.sidenote.size() > 0 && data.sidenote.size() <= 1000 &&
-        data.beneficiaryAddress is string && data.beneficiaryAddress.size() >= 32 && data.beneficiaryAddress.size() <= 44 &&
-        data.priceSol is number && data.priceSol >= 1.0 &&
-        data.supplyCap == 1 &&
-        data.royaltyBps == 0 &&
-        (data.status == 'listed' || data.status == 'settling') &&
-        (!('slug' in data) || (data.slug is string && data.slug.size() > 0 && data.slug.size() <= 96)) &&
-        (!('creatorSlug' in data) || isValidCreatorSlug(data.creatorSlug));
+    function isValidNftType(nftType) {
+      return nftType in [
+        'Art',
+        'Photo',
+        'Meme',
+        'Meta',
+        'Aesthetic',
+        'Random',
+        'Generative',
+        '3D',
+        'Pixel',
+        'Collectible'
+      ];
     }
 
-    function isNotTerminal(status) {
-      return status != 'minted' && status != 'cancelled';
+    function isValidCipherEnvelope(env) {
+      return env is map &&
+        env.keys().hasOnly(['v', 'alg', 'ivB64', 'saltB64', 'ciphertextB64']) &&
+        env.keys().hasAll(['v', 'alg', 'ivB64', 'ciphertextB64']) &&
+        env.v == 1 &&
+        env.alg == 'AES-256-GCM' &&
+        env.ivB64 is string && env.ivB64.size() > 0 && env.ivB64.size() <= 64 &&
+        env.ciphertextB64 is string && env.ciphertextB64.size() > 0 && env.ciphertextB64.size() <= 8192 &&
+        (!('saltB64' in env) || (env.saltB64 is string && env.saltB64.size() <= 128));
     }
 
-    function hasImmutableCoreFields() {
-      return request.resource.data.priceSol == resource.data.priceSol &&
-        request.resource.data.beneficiaryAddress == resource.data.beneficiaryAddress &&
-        request.resource.data.creatorUid == resource.data.creatorUid &&
-        request.resource.data.supplyCap == resource.data.supplyCap &&
-        request.resource.data.royaltyBps == resource.data.royaltyBps;
+    function isValidOriginProvenance(prov) {
+      return prov is map &&
+        prov.keys().hasOnly([
+          'platform',
+          'site',
+          'listing_id',
+          'protocol',
+          'supply',
+          'royalty',
+          'sha256',
+          'storage_state',
+          'tx_signature',
+          'asset_address',
+          'permanent_image_uri'
+        ]) &&
+        (!('platform' in prov) || prov.platform == 'Mint Market') &&
+        (!('site' in prov) || isValidHttpUrl(prov.site)) &&
+        (!('listing_id' in prov) || (prov.listing_id is string && prov.listing_id.size() > 0 && prov.listing_id.size() <= 128)) &&
+        (!('protocol' in prov) || prov.protocol == 'solana') &&
+        (!('supply' in prov) || prov.supply == '1 of 1') &&
+        (!('royalty' in prov) || prov.royalty == '0%') &&
+        (!('sha256' in prov) || (prov.sha256 is string && prov.sha256.size() <= 128)) &&
+        (!('storage_state' in prov) || prov.storage_state in ['active_r2', 'purged_sold', 'purged_cancelled']) &&
+        (!('tx_signature' in prov) || (prov.tx_signature is string && prov.tx_signature.size() <= 128)) &&
+        (!('asset_address' in prov) || (prov.asset_address is string && prov.asset_address.size() <= 128)) &&
+        (!('permanent_image_uri' in prov) || isValidHttpUrl(prov.permanent_image_uri));
     }
 
-    function isValidListingUpdate() {
-      return isNotTerminal(resource.data.status) &&
-        hasImmutableCoreFields() &&
-        (
-          (resource.data.creatorUid == request.auth.uid) ||
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'status',
-            'settlingBy',
-            'settlingAtMs',
-            'mintedAssetAddress',
-            'mintTxSignature',
-            'buyerPubkey',
-            'minted_at',
-            'storageState',
-            'purgedAtIso',
-            'permanentMetadataUri',
-            'permanentImageUri',
-            'originPointerMemo',
-            'updatedAt'
-          ])
-        );
+    function isValidMetadataProperties(props) {
+      return props is map &&
+        props.keys().hasOnly(['category', 'files', 'creators']) &&
+        (!('category' in props) || props.category in ['image', 'video', 'audio', 'vr', 'html']) &&
+        (!('files' in props) || (props.files is list && props.files.size() >= 1 && props.files.size() <= 8)) &&
+        (!('creators' in props) || (props.creators is list && props.creators.size() >= 1 && props.creators.size() <= 1));
+    }
+
+    function isValidMetadataPayload(meta) {
+      return meta is map &&
+        meta.keys().hasOnly([
+          'name',
+          'symbol',
+          'description',
+          'image',
+          'external_url',
+          'origin_provenance',
+          'attributes',
+          'properties'
+        ]) &&
+        meta.keys().hasAll(['name', 'description', 'image']) &&
+        meta.name is string && meta.name.size() > 0 && meta.name.size() <= 32 &&
+        (!('symbol' in meta) || (meta.symbol is string && meta.symbol.size() > 0 && meta.symbol.size() <= 16)) &&
+        meta.description is string && meta.description.size() > 0 && meta.description.size() <= 1000 &&
+        isValidHttpUrl(meta.image) &&
+        (!('external_url' in meta) || isValidHttpUrl(meta.external_url)) &&
+        (!('origin_provenance' in meta) || isValidOriginProvenance(meta.origin_provenance)) &&
+        (!('attributes' in meta) || (meta.attributes is list && meta.attributes.size() <= 32)) &&
+        (!('properties' in meta) || isValidMetadataProperties(meta.properties));
+    }
+
+    function isValidVoucher(voucher) {
+      return voucher is map &&
+        voucher.keys().hasOnly([
+          'version',
+          'network',
+          'protocol',
+          'listingId',
+          'creator',
+          'beneficiary',
+          'nftType',
+          'craftedBy',
+          'metadataUri',
+          'name',
+          'priceLamports',
+          'royaltyBps',
+          'supplyCap',
+          'nonce',
+          'expiresAtUnix',
+          'issuerRole',
+          'sha256'
+        ]) &&
+        voucher.keys().hasAll([
+          'version',
+          'network',
+          'protocol',
+          'listingId',
+          'creator',
+          'beneficiary',
+          'nftType',
+          'craftedBy',
+          'metadataUri',
+          'name',
+          'priceLamports',
+          'royaltyBps',
+          'supplyCap',
+          'nonce',
+          'expiresAtUnix'
+        ]) &&
+        voucher.version == 1 &&
+        voucher.network is string && voucher.network.size() > 0 && voucher.network.size() <= 32 &&
+        voucher.protocol == 'solana' &&
+        voucher.listingId is string && voucher.listingId.size() > 0 && voucher.listingId.size() <= 128 &&
+        voucher.creator is string && voucher.creator.size() >= 32 && voucher.creator.size() <= 44 &&
+        voucher.beneficiary is string && voucher.beneficiary.size() >= 32 && voucher.beneficiary.size() <= 44 &&
+        isValidNftType(voucher.nftType) &&
+        voucher.craftedBy is string && voucher.craftedBy.size() > 0 && voucher.craftedBy.size() <= 64 &&
+        isValidHttpUrl(voucher.metadataUri) &&
+        voucher.name is string && voucher.name.size() > 0 && voucher.name.size() <= 32 &&
+        voucher.priceLamports is int && voucher.priceLamports >= 1000000000 &&
+        voucher.royaltyBps == 0 &&
+        voucher.supplyCap == 1 &&
+        voucher.nonce is string && voucher.nonce.size() >= 12 && voucher.nonce.size() <= 64 &&
+        voucher.expiresAtUnix is int && voucher.expiresAtUnix > 0 &&
+        (!('issuerRole' in voucher) || voucher.issuerRole in ['creator', 'platform']) &&
+        (!('sha256' in voucher) || (voucher.sha256 is string && voucher.sha256.size() <= 128));
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUserDoc(data, userId) {
+      return data.keys().hasOnly([
+          'userId',
+          'displayName',
+          'photoURL',
+          'verifiedWalletAddress',
+          'siwsSignature',
+          'encryptedVault',
+          'encryptedWalletProof',
+          'siwsVerifiedAt',
+          'updatedAt'
+        ]) &&
+        (!('userId' in data) || (data.userId is string && data.userId == userId)) &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 128)) &&
+        (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512)) &&
+        (!('verifiedWalletAddress' in data) || (data.verifiedWalletAddress is string && data.verifiedWalletAddress.size() >= 32 && data.verifiedWalletAddress.size() <= 44)) &&
+        (!('siwsSignature' in data) || (data.siwsSignature is string && data.siwsSignature.size() >= 32 && data.siwsSignature.size() <= 160)) &&
+        (!('encryptedVault' in data) || isValidCipherEnvelope(data.encryptedVault)) &&
+        (!('encryptedWalletProof' in data) || isValidCipherEnvelope(data.encryptedWalletProof)) &&
+        (!('siwsVerifiedAt' in data) || data.siwsVerifiedAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() <= 64));
     }
 
     function isValidCreatorProfile(data, userId) {
-      return data.uid == userId &&
+      return data.keys().hasOnly([
+          'uid',
+          'slug',
+          'displayName',
+          'bio',
+          'walletAddress',
+          'websiteUrl',
+          'twitterHandle',
+          'isPublic',
+          'createdAtIso',
+          'updatedAtIso',
+          'updatedAt'
+        ]) &&
+        data.keys().hasAll(['uid', 'slug', 'displayName', 'bio', 'isPublic']) &&
+        data.uid == userId &&
         isValidCreatorSlug(data.slug) &&
         data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 64 &&
         data.bio is string && data.bio.size() <= 320 &&
         data.isPublic is bool &&
-        (!('walletAddress' in data) || (data.walletAddress is string && data.walletAddress.size() <= 44)) &&
-        (!('websiteUrl' in data) || (data.websiteUrl is string && data.websiteUrl.size() <= 200)) &&
-        (!('twitterHandle' in data) || (data.twitterHandle is string && data.twitterHandle.size() <= 32));
+        (!('walletAddress' in data) || (data.walletAddress is string && data.walletAddress.size() >= 32 && data.walletAddress.size() <= 44)) &&
+        (!('websiteUrl' in data) || isValidHttpUrl(data.websiteUrl)) &&
+        (!('twitterHandle' in data) || (data.twitterHandle is string && data.twitterHandle.size() <= 32)) &&
+        (!('createdAtIso' in data) || (data.createdAtIso is string && data.createdAtIso.size() <= 64)) &&
+        (!('updatedAtIso' in data) || (data.updatedAtIso is string && data.updatedAtIso.size() <= 64)) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
+    function isValidCreatorSlugClaim(data, slug) {
+      return data.keys().hasOnly(['slug', 'uid', 'updatedAt']) &&
+        data.keys().hasAll(['slug', 'uid']) &&
+        data.uid == request.auth.uid &&
+        data.slug == slug &&
+        isValidCreatorSlug(slug) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidListingDocument(data, listingId) {
+      return data.keys().hasOnly([
+          'id',
+          'code',
+          'title',
+          'nftType',
+          'craftedBy',
+          'sidenote',
+          'protocol',
+          'beneficiaryAddress',
+          'priceSol',
+          'supplyCap',
+          'royaltyBps',
+          'publishedAtIso',
+          'publishedAtLabel',
+          'imageUrl',
+          'imageMimeType',
+          'imageWidth',
+          'imageHeight',
+          'aspect',
+          'optionalSymbol',
+          'externalUrl',
+          'attributes',
+          'curatorScore',
+          'listingMode',
+          'status',
+          'featuredOnShelf',
+          'creatorPubkey',
+          'creatorUid',
+          'metadataUri',
+          'metadataPayload',
+          'voucher',
+          'creatorSignatureBase58',
+          'mintedAssetAddress',
+          'mintTxSignature',
+          'buyerPubkey',
+          'storageBucket',
+          'mediaObjectKey',
+          'metadataObjectKey',
+          'storageState',
+          'rawBytes',
+          'storedBytes',
+          'compressionCodec',
+          'savingsPercent',
+          'sha256',
+          'originPointerMemo',
+          'permanentImageUri',
+          'permanentMetadataUri',
+          'purgedAtIso',
+          'slug',
+          'creatorSlug',
+          'updatedAtIso',
+          'createdAtIso',
+          'artworkMarkerPubkey',
+          'listingMarkerPubkey',
+          'netPlatformFeeLamports',
+          'selfMintOverheadLamports',
+          'settlingBy',
+          'settlingAtMs',
+          'minted_at',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasAll([
+          'id',
+          'code',
+          'title',
+          'nftType',
+          'craftedBy',
+          'sidenote',
+          'beneficiaryAddress',
+          'priceSol',
+          'supplyCap',
+          'royaltyBps',
+          'creatorUid',
+          'status'
+        ]) &&
+        data.id is string && data.id == listingId && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.creatorUid is string && data.creatorUid.size() > 0 && data.creatorUid.size() <= 128 &&
+        data.code is string && data.code.size() > 0 && data.code.size() <= 32 &&
+        data.title is string && data.title.size() > 0 && data.title.size() <= 32 &&
+        isValidNftType(data.nftType) &&
+        data.craftedBy is string && data.craftedBy.size() > 0 && data.craftedBy.size() <= 64 &&
+        data.sidenote is string && data.sidenote.size() > 0 && data.sidenote.size() <= 1000 &&
+        (!('protocol' in data) || data.protocol == 'solana') &&
+        data.beneficiaryAddress is string && data.beneficiaryAddress.size() >= 32 && data.beneficiaryAddress.size() <= 44 &&
+        data.priceSol is number && data.priceSol >= 1.0 && data.priceSol <= 1000000.0 &&
+        data.supplyCap is int && data.supplyCap == 1 &&
+        data.royaltyBps is int && data.royaltyBps == 0 &&
+        data.status in ['listed', 'settling', 'minted', 'cancelled'] &&
+        (!('publishedAtIso' in data) || (data.publishedAtIso is string && data.publishedAtIso.size() <= 64)) &&
+        (!('publishedAtLabel' in data) || (data.publishedAtLabel is string && data.publishedAtLabel.size() <= 64)) &&
+        (!('imageUrl' in data) || isValidAssetUri(data.imageUrl)) &&
+        (!('imageMimeType' in data) || data.imageMimeType in ['image/png', 'image/jpeg', 'image/svg+xml']) &&
+        (!('imageWidth' in data) || (data.imageWidth is number && data.imageWidth > 0 && data.imageWidth <= 50000)) &&
+        (!('imageHeight' in data) || (data.imageHeight is number && data.imageHeight > 0 && data.imageHeight <= 50000)) &&
+        (!('aspect' in data) || data.aspect in ['4:3', '3:4', '1:1']) &&
+        (!('optionalSymbol' in data) || (data.optionalSymbol is string && data.optionalSymbol.size() <= 16)) &&
+        (!('externalUrl' in data) || isValidHttpUrl(data.externalUrl)) &&
+        (!('attributes' in data) || (data.attributes is list && data.attributes.size() <= 32)) &&
+        (!('curatorScore' in data) || (data.curatorScore is number && data.curatorScore >= 0 && data.curatorScore <= 100)) &&
+        (!('listingMode' in data) || data.listingMode in ['lazy-voucher', 'on-chain']) &&
+        (!('featuredOnShelf' in data) || data.featuredOnShelf is bool) &&
+        (!('creatorPubkey' in data) || (data.creatorPubkey is string && data.creatorPubkey.size() >= 32 && data.creatorPubkey.size() <= 44)) &&
+        (!('metadataUri' in data) || isValidAssetUri(data.metadataUri)) &&
+        (!('metadataPayload' in data) || isValidMetadataPayload(data.metadataPayload)) &&
+        (!('voucher' in data) || isValidVoucher(data.voucher)) &&
+        (!('creatorSignatureBase58' in data) || (data.creatorSignatureBase58 is string && data.creatorSignatureBase58.size() >= 64 && data.creatorSignatureBase58.size() <= 128)) &&
+        (!('mintedAssetAddress' in data) || (data.mintedAssetAddress is string && data.mintedAssetAddress.size() >= 32 && data.mintedAssetAddress.size() <= 44)) &&
+        (!('mintTxSignature' in data) || (data.mintTxSignature is string && data.mintTxSignature.size() >= 64 && data.mintTxSignature.size() <= 128)) &&
+        (!('buyerPubkey' in data) || (data.buyerPubkey is string && data.buyerPubkey.size() >= 32 && data.buyerPubkey.size() <= 44)) &&
+        (!('storageBucket' in data) || (data.storageBucket is string && data.storageBucket.size() <= 64)) &&
+        (!('mediaObjectKey' in data) || (data.mediaObjectKey is string && data.mediaObjectKey.size() <= 256)) &&
+        (!('metadataObjectKey' in data) || (data.metadataObjectKey is string && data.metadataObjectKey.size() <= 256)) &&
+        (!('storageState' in data) || data.storageState in ['active_r2', 'purged_sold', 'purged_cancelled', 'uncompressed_seed']) &&
+        (!('rawBytes' in data) || (data.rawBytes is number && data.rawBytes >= 0 && data.rawBytes <= 100000000)) &&
+        (!('storedBytes' in data) || (data.storedBytes is number && data.storedBytes >= 0 && data.storedBytes <= 100000000)) &&
+        (!('compressionCodec' in data) || data.compressionCodec in ['gzip', 'none']) &&
+        (!('savingsPercent' in data) || (data.savingsPercent is number && data.savingsPercent >= -100 && data.savingsPercent <= 100)) &&
+        (!('sha256' in data) || (data.sha256 is string && data.sha256.size() == 64)) &&
+        (!('originPointerMemo' in data) || (data.originPointerMemo is string && data.originPointerMemo.size() <= 512)) &&
+        (!('permanentImageUri' in data) || isValidAssetUri(data.permanentImageUri)) &&
+        (!('permanentMetadataUri' in data) || isValidAssetUri(data.permanentMetadataUri)) &&
+        (!('purgedAtIso' in data) || (data.purgedAtIso is string && data.purgedAtIso.size() <= 64)) &&
+        (!('slug' in data) || (data.slug is string && data.slug.size() > 0 && data.slug.size() <= 96)) &&
+        (!('creatorSlug' in data) || isValidCreatorSlug(data.creatorSlug)) &&
+        (!('updatedAtIso' in data) || (data.updatedAtIso is string && data.updatedAtIso.size() <= 64)) &&
+        (!('createdAtIso' in data) || (data.createdAtIso is string && data.createdAtIso.size() <= 64)) &&
+        (!('artworkMarkerPubkey' in data) || (data.artworkMarkerPubkey is string && data.artworkMarkerPubkey.size() >= 32 && data.artworkMarkerPubkey.size() <= 44)) &&
+        (!('listingMarkerPubkey' in data) || (data.listingMarkerPubkey is string && data.listingMarkerPubkey.size() >= 32 && data.listingMarkerPubkey.size() <= 44)) &&
+        (!('netPlatformFeeLamports' in data) || (data.netPlatformFeeLamports is int && data.netPlatformFeeLamports >= 0 && data.netPlatformFeeLamports <= 1000000000000)) &&
+        (!('selfMintOverheadLamports' in data) || (data.selfMintOverheadLamports is int && data.selfMintOverheadLamports >= 0 && data.selfMintOverheadLamports <= 1000000000000)) &&
+        (!('settlingBy' in data) || data.settlingBy == null || (data.settlingBy is string && data.settlingBy.size() > 0 && data.settlingBy.size() <= 128)) &&
+        (!('settlingAtMs' in data) || data.settlingAtMs == null || (data.settlingAtMs is number && data.settlingAtMs >= 0)) &&
+        (!('minted_at' in data) || data.minted_at is timestamp) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isNotTerminalListingStatus(status) {
+      return status == 'listed' || status == 'settling';
+    }
+
+    function hasImmutableListingFields() {
+      return (!('id' in resource.data) || request.resource.data.id == resource.data.id) &&
+        request.resource.data.creatorUid == resource.data.creatorUid &&
+        (!('code' in resource.data) || request.resource.data.code == resource.data.code) &&
+        request.resource.data.beneficiaryAddress == resource.data.beneficiaryAddress &&
+        request.resource.data.priceSol == resource.data.priceSol &&
+        (!('nftType' in resource.data) || request.resource.data.nftType == resource.data.nftType) &&
+        request.resource.data.royaltyBps == resource.data.royaltyBps &&
+        request.resource.data.supplyCap == resource.data.supplyCap &&
+        (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt) &&
+        (!('createdAtIso' in resource.data) || request.resource.data.createdAtIso == resource.data.createdAtIso);
+    }
+
+    function isValidMintedSettlementData(data) {
+      return data.status == 'minted' &&
+        data.mintTxSignature is string && data.mintTxSignature.size() >= 64 && data.mintTxSignature.size() <= 128 &&
+        data.mintedAssetAddress is string && data.mintedAssetAddress.size() >= 32 && data.mintedAssetAddress.size() <= 44 &&
+        data.buyerPubkey is string && data.buyerPubkey.size() >= 32 && data.buyerPubkey.size() <= 44 &&
+        (!('settlingBy' in data) || data.settlingBy == null) &&
+        (!('settlingAtMs' in data) || data.settlingAtMs == null) &&
+        (!('storageState' in data) || data.storageState == 'purged_sold');
+    }
+
+    function isValidLockAcquisition(data) {
+      return data.status == 'settling' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status',
+          'settlingBy',
+          'settlingAtMs',
+          'updatedAt'
+        ]) &&
+        data.settlingBy is string && data.settlingBy == request.auth.uid &&
+        data.settlingAtMs is int &&
+        data.settlingAtMs >= request.time.toMillis() - 60000 &&
+        data.settlingAtMs <= request.time.toMillis() + 60000;
+    }
+
+    function isSettlingLockExpired() {
+      return resource.data.status == 'settling' &&
+        'settlingAtMs' in resource.data &&
+        resource.data.settlingAtMs is number &&
+        request.time.toMillis() - resource.data.settlingAtMs >= 90000;
+    }
+
+    function isValidLockRelease(data) {
+      return resource.data.status == 'settling' &&
+        data.status == 'listed' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status',
+          'settlingBy',
+          'settlingAtMs',
+          'updatedAt'
+        ]) &&
+        (!('settlingBy' in data) || data.settlingBy == null) &&
+        (!('settlingAtMs' in data) || data.settlingAtMs == null);
+    }
+
+    function isValidOwnerListingUpdate() {
+      let nextStatus = request.resource.data.status;
+      return resource.data.creatorUid == request.auth.uid && (
+        (nextStatus == resource.data.status) ||
+        (
+          nextStatus == 'cancelled' &&
+          (!('settlingBy' in request.resource.data) || request.resource.data.settlingBy == null) &&
+          (!('settlingAtMs' in request.resource.data) || request.resource.data.settlingAtMs == null) &&
+          (!('storageState' in request.resource.data) || request.resource.data.storageState == 'purged_cancelled')
+        ) ||
+        isValidLockRelease(request.resource.data) ||
+        isValidLockAcquisition(request.resource.data) ||
+        isValidMintedSettlementData(request.resource.data)
+      );
+    }
+
+    function isValidBuyerSettlementUpdate() {
+      let prevStatus = resource.data.status;
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status',
+          'settlingBy',
+          'settlingAtMs',
+          'mintedAssetAddress',
+          'mintTxSignature',
+          'buyerPubkey',
+          'minted_at',
+          'storageState',
+          'purgedAtIso',
+          'permanentMetadataUri',
+          'permanentImageUri',
+          'originPointerMemo',
+          'updatedAt'
+        ]) && (
+          // Acquire short-lived checkout lock on listed (or expired settling) listing
+          ((prevStatus == 'listed' || isSettlingLockExpired()) && isValidLockAcquisition(request.resource.data)) ||
+          // Release checkout lock by lock holder or after expiry
+          (prevStatus == 'settling' && (('settlingBy' in resource.data && resource.data.settlingBy == request.auth.uid) || isSettlingLockExpired()) && isValidLockRelease(request.resource.data)) ||
+          // Commit minted state from settling lock held by this buyer
+          (prevStatus == 'settling' && 'settlingBy' in resource.data && resource.data.settlingBy == request.auth.uid && isValidMintedSettlementData(request.resource.data)) ||
+          // Commit minted state directly from listed when pre-check was read-only
+          (prevStatus == 'listed' && isValidMintedSettlementData(request.resource.data))
+        );
+    }
+
+    function isValidListingUpdate(listingId) {
+      return isNotTerminalListingStatus(resource.data.status) &&
+        hasImmutableListingFields() &&
+        isValidListingDocument(request.resource.data, listingId) &&
+        (isValidOwnerListingUpdate() || isValidBuyerSettlementUpdate());
+    }
+
+    function isValidSelfMintDocument(data, mintId) {
+      return data.keys().hasOnly([
+          'id',
+          'slug',
+          'code',
+          'title',
+          'nftType',
+          'craftedBy',
+          'sidenote',
+          'protocol',
+          'beneficiaryAddress',
+          'priceSol',
+          'supplyCap',
+          'royaltyBps',
+          'publishedAtIso',
+          'publishedAtLabel',
+          'imageUrl',
+          'imageMimeType',
+          'imageWidth',
+          'imageHeight',
+          'aspect',
+          'optionalSymbol',
+          'externalUrl',
+          'attributes',
+          'listingMode',
+          'status',
+          'creatorPubkey',
+          'creatorUid',
+          'creatorSlug',
+          'buyerPubkey',
+          'metadataUri',
+          'metadataPayload',
+          'mintedAssetAddress',
+          'mintTxSignature',
+          'storageBucket',
+          'mediaObjectKey',
+          'metadataObjectKey',
+          'storageState',
+          'sha256',
+          'originPointerMemo',
+          'permanentImageUri',
+          'permanentMetadataUri',
+          'purgedAtIso',
+          'artworkMarkerPubkey',
+          'listingMarkerPubkey',
+          'netPlatformFeeLamports',
+          'selfMintOverheadLamports',
+          'updatedAtIso',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasAll([
+          'id',
+          'creatorUid',
+          'title',
+          'beneficiaryAddress',
+          'mintTxSignature',
+          'mintedAssetAddress',
+          'status',
+          'supplyCap',
+          'royaltyBps'
+        ]) &&
+        data.id is string && data.id == mintId && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.creatorUid is string && data.creatorUid.size() > 0 && data.creatorUid.size() <= 128 &&
+        data.title is string && data.title.size() > 0 && data.title.size() <= 32 &&
+        data.beneficiaryAddress is string && data.beneficiaryAddress.size() >= 32 && data.beneficiaryAddress.size() <= 44 &&
+        data.mintTxSignature is string && data.mintTxSignature.size() >= 64 && data.mintTxSignature.size() <= 128 &&
+        data.mintedAssetAddress is string && data.mintedAssetAddress.size() >= 32 && data.mintedAssetAddress.size() <= 44 &&
+        data.status == 'minted' &&
+        data.supplyCap is int && data.supplyCap == 1 &&
+        data.royaltyBps is int && data.royaltyBps == 0 &&
+        (!('slug' in data) || (data.slug is string && data.slug.size() > 0 && data.slug.size() <= 96)) &&
+        (!('creatorSlug' in data) || isValidCreatorSlug(data.creatorSlug)) &&
+        (!('code' in data) || (data.code is string && data.code.size() > 0 && data.code.size() <= 32)) &&
+        (!('nftType' in data) || isValidNftType(data.nftType)) &&
+        (!('craftedBy' in data) || (data.craftedBy is string && data.craftedBy.size() > 0 && data.craftedBy.size() <= 64)) &&
+        (!('sidenote' in data) || (data.sidenote is string && data.sidenote.size() > 0 && data.sidenote.size() <= 1000)) &&
+        (!('protocol' in data) || data.protocol == 'solana') &&
+        (!('priceSol' in data) || (data.priceSol is number && data.priceSol >= 0 && data.priceSol <= 1000000.0)) &&
+        (!('publishedAtIso' in data) || (data.publishedAtIso is string && data.publishedAtIso.size() <= 64)) &&
+        (!('publishedAtLabel' in data) || (data.publishedAtLabel is string && data.publishedAtLabel.size() <= 64)) &&
+        (!('imageUrl' in data) || isValidAssetUri(data.imageUrl)) &&
+        (!('imageMimeType' in data) || data.imageMimeType in ['image/png', 'image/jpeg', 'image/svg+xml']) &&
+        (!('imageWidth' in data) || (data.imageWidth is number && data.imageWidth > 0 && data.imageWidth <= 50000)) &&
+        (!('imageHeight' in data) || (data.imageHeight is number && data.imageHeight > 0 && data.imageHeight <= 50000)) &&
+        (!('aspect' in data) || data.aspect in ['4:3', '3:4', '1:1']) &&
+        (!('optionalSymbol' in data) || (data.optionalSymbol is string && data.optionalSymbol.size() <= 16)) &&
+        (!('externalUrl' in data) || isValidHttpUrl(data.externalUrl)) &&
+        (!('attributes' in data) || (data.attributes is list && data.attributes.size() <= 32)) &&
+        (!('listingMode' in data) || data.listingMode == 'on-chain') &&
+        (!('creatorPubkey' in data) || (data.creatorPubkey is string && data.creatorPubkey.size() >= 32 && data.creatorPubkey.size() <= 44)) &&
+        (!('buyerPubkey' in data) || (data.buyerPubkey is string && data.buyerPubkey.size() >= 32 && data.buyerPubkey.size() <= 44)) &&
+        (!('metadataUri' in data) || isValidAssetUri(data.metadataUri)) &&
+        (!('metadataPayload' in data) || isValidMetadataPayload(data.metadataPayload)) &&
+        (!('storageBucket' in data) || (data.storageBucket is string && data.storageBucket.size() <= 64)) &&
+        (!('mediaObjectKey' in data) || (data.mediaObjectKey is string && data.mediaObjectKey.size() <= 256)) &&
+        (!('metadataObjectKey' in data) || (data.metadataObjectKey is string && data.metadataObjectKey.size() <= 256)) &&
+        (!('storageState' in data) || data.storageState in ['active_r2', 'purged_sold', 'purged_cancelled', 'uncompressed_seed']) &&
+        (!('sha256' in data) || (data.sha256 is string && data.sha256.size() == 64)) &&
+        (!('originPointerMemo' in data) || (data.originPointerMemo is string && data.originPointerMemo.size() <= 512)) &&
+        (!('permanentImageUri' in data) || isValidAssetUri(data.permanentImageUri)) &&
+        (!('permanentMetadataUri' in data) || isValidAssetUri(data.permanentMetadataUri)) &&
+        (!('purgedAtIso' in data) || (data.purgedAtIso is string && data.purgedAtIso.size() <= 64)) &&
+        (!('artworkMarkerPubkey' in data) || (data.artworkMarkerPubkey is string && data.artworkMarkerPubkey.size() >= 32 && data.artworkMarkerPubkey.size() <= 44)) &&
+        (!('listingMarkerPubkey' in data) || (data.listingMarkerPubkey is string && data.listingMarkerPubkey.size() >= 32 && data.listingMarkerPubkey.size() <= 44)) &&
+        (!('netPlatformFeeLamports' in data) || (data.netPlatformFeeLamports is int && data.netPlatformFeeLamports >= 0 && data.netPlatformFeeLamports <= 1000000000000)) &&
+        (!('selfMintOverheadLamports' in data) || (data.selfMintOverheadLamports is int && data.selfMintOverheadLamports >= 0 && data.selfMintOverheadLamports <= 1000000000000)) &&
+        (!('updatedAtIso' in data) || (data.updatedAtIso is string && data.updatedAtIso.size() <= 64)) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function hasImmutableSelfMintFields() {
+      return (!('id' in resource.data) || request.resource.data.id == resource.data.id) &&
+        request.resource.data.creatorUid == resource.data.creatorUid &&
+        (!('beneficiaryAddress' in resource.data) || request.resource.data.beneficiaryAddress == resource.data.beneficiaryAddress) &&
+        request.resource.data.mintTxSignature == resource.data.mintTxSignature &&
+        request.resource.data.mintedAssetAddress == resource.data.mintedAssetAddress &&
+        (!('status' in resource.data) || request.resource.data.status == resource.data.status) &&
+        (!('supplyCap' in resource.data) || request.resource.data.supplyCap == resource.data.supplyCap) &&
+        (!('royaltyBps' in resource.data) || request.resource.data.royaltyBps == resource.data.royaltyBps) &&
+        (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt);
+    }
+
+    function isValidAtomicEvent(data, eventId) {
+      return data.keys().hasOnly([
+          'id',
+          'uid',
+          'kind',
+          'stage',
+          'editionTitle',
+          'editionCode',
+          'amountSol',
+          'lamports',
+          'walletAddress',
+          'detail',
+          'txSignature',
+          'assetAddress',
+          'platformName',
+          'platformLogoUrl',
+          'timestampIso',
+          'timestampLabel',
+          'updatedAt'
+        ]) &&
+        data.keys().hasAll([
+          'id',
+          'uid',
+          'kind',
+          'stage',
+          'editionTitle',
+          'editionCode',
+          'amountSol',
+          'lamports',
+          'walletAddress',
+          'detail',
+          'timestampIso',
+          'timestampLabel'
+        ]) &&
+        data.id is string && data.id == eventId && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.uid is string && data.uid == request.auth.uid &&
+        data.kind in ['LAZY_LIST', 'ATOMIC_BUY_MINT', 'SELF_MINT', 'SIWS_VERIFY', 'CANCEL_LISTING'] &&
+        data.stage in ['preparing', 'locking', 'simulating', 'signing', 'broadcasting', 'confirming', 'committed', 'rolled_back'] &&
+        data.editionTitle is string && data.editionTitle.size() > 0 && data.editionTitle.size() <= 64 &&
+        data.editionCode is string && data.editionCode.size() > 0 && data.editionCode.size() <= 32 &&
+        data.amountSol is number && data.amountSol >= 0 && data.amountSol <= 1000000.0 &&
+        data.lamports is int && data.lamports >= 0 && data.lamports <= 1000000000000000 &&
+        data.walletAddress is string && data.walletAddress.size() >= 32 && data.walletAddress.size() <= 44 &&
+        data.detail is string && data.detail.size() > 0 && data.detail.size() <= 500 &&
+        data.timestampIso is string && data.timestampIso.size() > 0 && data.timestampIso.size() <= 64 &&
+        data.timestampLabel is string && data.timestampLabel.size() > 0 && data.timestampLabel.size() <= 64 &&
+        (!('txSignature' in data) || (data.txSignature is string && data.txSignature.size() >= 64 && data.txSignature.size() <= 128)) &&
+        (!('assetAddress' in data) || (data.assetAddress is string && data.assetAddress.size() >= 32 && data.assetAddress.size() <= 44)) &&
+        (!('platformName' in data) || data.platformName == 'Mint Market') &&
+        (!('platformLogoUrl' in data) || isValidAssetUri(data.platformLogoUrl)) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // ===============================================================
+    // Collection Match Rules
+    // ===============================================================
+
     match /users/{userId} {
-      allow get, create, update: if isOwner(userId);
-      allow list, delete: if false;
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && isValidUserDoc(request.resource.data, userId);
+      allow update: if isOwner(userId) &&
+        isValidUserDoc(request.resource.data, userId) &&
+        (!('userId' in resource.data) || request.resource.data.userId == resource.data.userId);
+      allow delete: if false;
     }
 
     match /creator_profiles/{userId} {
-      allow get, list: if resource.data.isPublic == true || isOwner(userId);
-      allow create, update: if isOwner(userId) && isValidCreatorProfile(request.resource.data, userId);
+      allow get, list: if isOwner(userId) || (resource != null && resource.data.isPublic == true);
+      allow create: if isOwner(userId) && isValidCreatorProfile(request.resource.data, userId);
+      allow update: if isOwner(userId) &&
+        isValidCreatorProfile(request.resource.data, userId) &&
+        request.resource.data.uid == resource.data.uid &&
+        (!('createdAtIso' in resource.data) || request.resource.data.createdAtIso == resource.data.createdAtIso);
       allow delete: if isOwner(userId);
     }
 
     match /creator_slugs/{slug} {
       allow get: if true;
       allow list: if false;
-      allow create: if isAuthenticated() &&
-        request.resource.data.uid == request.auth.uid &&
-        request.resource.data.slug == slug &&
-        isValidCreatorSlug(slug);
+      allow create: if isAuthenticated() && isValidCreatorSlugClaim(request.resource.data, slug);
       allow update: if false;
       allow delete: if isAuthenticated() && resource.data.uid == request.auth.uid;
     }
 
     match /lazy_listings/{listingId} {
       allow get, list: if true;
-      allow create: if isAuthenticated() && isValidListingPayload(request.resource.data);
-      allow update: if isAuthenticated() && isValidListingUpdate();
+      allow create: if isAuthenticated() &&
+        isValidListingDocument(request.resource.data, listingId) &&
+        request.resource.data.creatorUid == request.auth.uid &&
+        request.resource.data.status == 'listed';
+      allow update: if isAuthenticated() && isValidListingUpdate(listingId);
       allow delete: if isAuthenticated() &&
         resource.data.creatorUid == request.auth.uid &&
         resource.data.status != 'minted';
@@ -110,20 +814,19 @@ service cloud.firestore {
     match /self_mints/{mintId} {
       allow get, list: if true;
       allow create: if isAuthenticated() &&
-        request.resource.data.creatorUid == request.auth.uid &&
-        request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 32 &&
-        request.resource.data.mintTxSignature is string && request.resource.data.mintTxSignature.size() >= 64 &&
-        request.resource.data.mintedAssetAddress is string && request.resource.data.mintedAssetAddress.size() >= 32;
+        isValidSelfMintDocument(request.resource.data, mintId) &&
+        request.resource.data.creatorUid == request.auth.uid;
       allow update: if isAuthenticated() &&
         resource.data.creatorUid == request.auth.uid &&
-        request.resource.data.creatorUid == resource.data.creatorUid;
+        isValidSelfMintDocument(request.resource.data, mintId) &&
+        hasImmutableSelfMintFields();
       allow delete: if false;
     }
 
     match /atomic_events/{eventId} {
       allow get, list: if isAuthenticated() && resource.data.uid == request.auth.uid;
-      allow create, update: if isAuthenticated() && request.resource.data.uid == request.auth.uid;
-      allow delete: if false;
+      allow create: if isAuthenticated() && isValidAtomicEvent(request.resource.data, eventId);
+      allow update, delete: if false;
     }
 
     match /{document=**} {

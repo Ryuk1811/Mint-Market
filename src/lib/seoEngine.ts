@@ -282,8 +282,13 @@ function buildBreadcrumbList(
 
 function renderSsrChrome(origin: string, bodyHtml: string): string {
   const mediumNavLinks = NFT_TYPES.map(
-    (item) =>
-      `<a href="${escapeHtml(getMarketCategoryPath(item.id))}" style="color:#4B4039;text-decoration:underline;">${escapeHtml(item.label)}</a>`
+    (item, idx) =>
+      `<a href="${escapeHtml(getMarketCategoryPath(item.id))}" style="color:#4B4039;text-decoration:underline;">[M${String(idx + 1).padStart(2, '0')}] ${escapeHtml(item.label)}</a>`
+  ).join(' &middot; ');
+
+  const docNavLinks = DOCS_PAGES.map(
+    (doc, idx) =>
+      `<a href="${escapeHtml(getDocPath(doc.id))}" style="color:#4B4039;">[D${String(idx + 1).padStart(2, '0')}] ${escapeHtml(doc.navLabel)}</a>`
   ).join(' &middot; ');
 
   return `
@@ -291,31 +296,34 @@ function renderSsrChrome(origin: string, bodyHtml: string): string {
   <header style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:1rem;padding-bottom:1rem;border-bottom:1px solid rgba(31,25,22,0.12);">
     <a href="/" style="font-weight:700;font-size:1.125rem;color:#1F1916;text-decoration:none;">Mint Market</a>
     <nav aria-label="Primary Views" style="display:flex;flex-wrap:wrap;gap:1rem;font-size:0.875rem;">
-      <a href="/" style="color:#1F1916;">Home</a>
-      <a href="/market" style="color:#1F1916;">Mint Market</a>
-      <a href="/mint" style="color:#1F1916;">Mint Machine</a>
-      <a href="/portfolio" style="color:#1F1916;">Portfolio</a>
-      <a href="/docs" style="color:#1F1916;">Docs</a>
-      <a href="/trust" style="color:#1F1916;">Trust</a>
-      <a href="/facts" style="color:#1F1916;">Facts</a>
+      <a href="/" style="color:#1F1916;">[P01] Home</a>
+      <a href="/market" style="color:#1F1916;">[P02] Mint Market</a>
+      <a href="/mint" style="color:#1F1916;">[P03] Mint Machine</a>
+      <a href="/portfolio" style="color:#1F1916;">[P04] Portfolio</a>
+      <a href="/docs" style="color:#1F1916;">[P05] Guides</a>
+      <a href="/trust" style="color:#1F1916;">[P06] Trust</a>
+      <a href="/facts" style="color:#1F1916;">[P07] Facts</a>
     </nav>
   </header>
   <main style="padding:1.75rem 0;">
     ${bodyHtml}
   </main>
   <section aria-label="Browse by Artwork Medium" style="padding:1rem 0;border-top:1px solid rgba(31,25,22,0.08);font-size:0.8125rem;color:#4B4039;">
-    <strong>Browse 1-of-1 Mediums:</strong> ${mediumNavLinks}
+    <strong>Browse 1-of-1 Categories (M01&ndash;M10):</strong> ${mediumNavLinks}
+  </section>
+  <section aria-label="All Platform Guides and Policies" style="padding:1rem 0;border-top:1px solid rgba(31,25,22,0.08);font-size:0.8125rem;color:#4B4039;">
+    <strong>Guides &amp; Legal Directory (D01&ndash;D14):</strong> ${docNavLinks}
   </section>
   <footer style="padding-top:1rem;border-top:1px solid rgba(31,25,22,0.12);font-size:0.8125rem;color:#4B4039;display:flex;flex-wrap:wrap;justify-content:space-between;gap:1rem;">
     <span>Mint Market &middot; <a href="https://nullminds.me" rel="noopener noreferrer" style="color:#D81B80;">a nullminds project</a> (${escapeHtml(origin)})</span>
-    <nav aria-label="Trust, Legal and Machine Discovery Links" style="display:flex;flex-wrap:wrap;gap:0.875rem;">
-      <a href="/docs/trust-and-contracts" style="color:#4B4039;">Trust</a>
-      <a href="/docs/facts" style="color:#4B4039;">Facts</a>
+    <nav aria-label="Trust, Legal and Directory Links" style="display:flex;flex-wrap:wrap;gap:0.875rem;">
+      <a href="/#section-faq" style="color:#4B4039;">FAQ (L07)</a>
+      <a href="/trust" style="color:#4B4039;">Trust</a>
+      <a href="/facts" style="color:#4B4039;">Facts</a>
       <a href="/docs/terms-of-service" style="color:#4B4039;">Terms</a>
       <a href="/docs/privacy-cookies" style="color:#4B4039;">Privacy</a>
       <a href="/docs/royalties-risk-disclosures" style="color:#4B4039;">Risk</a>
-      <a href="/feed.xml" style="color:#4B4039;">RSS Feed</a>
-      <a href="/llms.txt" style="color:#4B4039;">llms.txt</a>
+      <a href="/rss.xml" style="color:#4B4039;">Gallery Feed</a>
       <a href="/sitemap.xml" style="color:#4B4039;">Sitemap</a>
     </nav>
   </footer>
@@ -420,10 +428,10 @@ export function resolveRouteSeoAndHtml(
           mainEntity: [
             {
               '@type': 'Question',
-              name: 'How is 1-of-1 exclusivity guaranteed on Mint Market?',
+              name: 'How is 1-of-1 exclusivity guaranteed?',
               acceptedAnswer: {
                 '@type': 'Answer',
-                text: 'Every artwork is strictly 1 of 1 and protected by automatic duplicate checks and permanent Solana uniqueness records.',
+                text: 'Every artwork on Mint Market is created as a single, unique item on Solana. Duplicate copies or extra editions are never issued, ensuring each collector owns the one and only original.',
               },
             },
             {
@@ -431,23 +439,63 @@ export function resolveRouteSeoAndHtml(
               name: 'How does listing for free work?',
               acceptedAnswer: {
                 '@type': 'Answer',
-                text: 'Artists sign in and publish verified 1-of-1 listings for 0.000 SOL upfront; the collectible is created directly in the collector wallet when they click Buy Now.',
+                text: 'When you publish an artwork in Mint Machine, it goes live in the gallery immediately without charging you anything upfront. The final collectible is created on Solana the moment a buyer checks out.',
               },
             },
             {
               '@type': 'Question',
-              name: 'Where does the money go when an artwork sells?',
+              name: 'Can an artist cancel an unsold listing?',
               acceptedAnswer: {
                 '@type': 'Answer',
-                text: '91.9% of the creator listing price goes directly to the creator payout wallet and 8.1% goes to the Mint Market treasury in a single Solana transaction.',
+                text: 'Yes, anytime. Open your Portfolio and cancel any active listing with a quick two-step confirmation. It is completely free and takes effect right away.',
               },
             },
             {
               '@type': 'Question',
-              name: 'Are buyer prices all-inclusive?',
+              name: 'Where does the money go when a piece sells?',
               acceptedAnswer: {
                 '@type': 'Answer',
-                text: `Yes. Every listed Buy Now price (such as ${samplePrice} SOL for a 1.00 SOL listing) includes all network creation overhead upfront with 0% secondary royalties.`,
+                text: `91.9% of the sale goes straight into the artist's designated wallet as soon as the purchase completes, while 8.1% supports Mint Market. Every listed Buy Now price (such as ${samplePrice} SOL for a 1.00 SOL listing) is clear and settled immediately.`,
+              },
+            },
+            {
+              '@type': 'Question',
+              name: 'What is Direct Self Mint and when should I use it?',
+              acceptedAnswer: {
+                '@type': 'Answer',
+                text: 'Direct Self Mint creates a 1-of-1 artwork directly inside your own Solana wallet for a single flat 0.025 SOL fee—ideal for personal archives, collector gifts, or keeping a private edition.',
+              },
+            },
+            {
+              '@type': 'Question',
+              name: 'Why does Mint Market charge 0% resale fees?',
+              acceptedAnswer: {
+                '@type': 'Answer',
+                text: 'Collectors keep full ownership and freedom to hold, gift, or trade their artwork anywhere without extra charges on future transfers, while artists earn a clear 91.9% upfront on every primary sale.',
+              },
+            },
+            {
+              '@type': 'Question',
+              name: 'Which wallets and artwork files are supported?',
+              acceptedAnswer: {
+                '@type': 'Answer',
+                text: 'Mint Market works with popular Solana wallets such as Phantom and Solflare. Artists can upload crisp PNG, JPG, or SVG files up to 5 MB (at least 720px) in their original aspect ratio.',
+              },
+            },
+            {
+              '@type': 'Question',
+              name: 'How are artworks kept safe and accessible?',
+              acceptedAnswer: {
+                '@type': 'Answer',
+                text: 'Published artwork files and ownership details are preserved permanently without locking unsold works inside shared holding accounts. Buyers receive full ownership in one single wallet confirmation.',
+              },
+            },
+            {
+              '@type': 'Question',
+              name: 'Who builds and supports Mint Market?',
+              acceptedAnswer: {
+                '@type': 'Answer',
+                text: 'Mint Market is built and operated by nullminds from Udaipur, Rajasthan, Republic of India. Platform facts, legal terms, and direct support contacts are published openly for every artist and buyer.',
               },
             },
           ],
@@ -464,14 +512,37 @@ export function resolveRouteSeoAndHtml(
         <p>
           <a href="/market">Browse Mint Market</a> &middot;
           <a href="/mint">Open Mint Machine</a> &middot;
+          <a href="/portfolio">Manage Portfolio</a> &middot;
+          <a href="/docs">Guides &amp; FAQ</a> &middot;
           <a href="/docs/mint-market-vs-alternatives">Compare Platforms</a>
         </p>
         <ul>
-          <li>Strictly 1-of-1 Solana editions (0% resale royalty, unfrozen)</li>
-          <li>Zero upfront SOL to list (1.00 SOL floor &middot; 91.9% creator / 8.1% platform)</li>
+          <li>Strictly 1-of-1 Solana editions (0% resale fees, full collector freedom)</li>
+          <li>Zero upfront SOL to list (1.00 SOL floor &middot; 91.9% artist payout / 8.1% platform fee)</li>
           <li>Direct Self Mint directly to wallet (${PURE_SELF_MINT_TOTAL_SOL.toFixed(3)} SOL)</li>
           <li>Single all-inclusive Buy Now price with single-approval checkout</li>
         </ul>
+        <h2>Frequently Asked Questions</h2>
+        <dl>
+          <dt>How is 1-of-1 exclusivity guaranteed?</dt>
+          <dd>Every artwork on Mint Market is created as a single, unique item on Solana with duplicate checks.</dd>
+          <dt>How does listing for free work?</dt>
+          <dd>Artists publish listings in Mint Machine with zero upfront fees; collectors pay creation costs at checkout.</dd>
+          <dt>Can an artist cancel an unsold listing?</dt>
+          <dd>Yes, anytime from Portfolio at zero charge.</dd>
+          <dt>Where does the money go when a piece sells?</dt>
+          <dd>91.9% goes immediately to the artist&apos;s wallet and 8.1% supports Mint Market.</dd>
+          <dt>What is Direct Self Mint and when should I use it?</dt>
+          <dd>Create a 1-of-1 collectible directly in your own wallet for a flat 0.025 SOL fee.</dd>
+          <dt>Why does Mint Market charge 0% resale fees?</dt>
+          <dd>Collectors keep full transfer freedom with zero extra resale deductions.</dd>
+          <dt>Which wallets and artwork files are supported?</dt>
+          <dd>Supports Phantom, Solflare, and other Solana wallets, plus PNG, JPG, or SVG artwork up to 5 MB (720px+).</dd>
+          <dt>How are artworks kept safe and accessible?</dt>
+          <dd>Published artworks and ownership proofs are preserved permanently without holding unsold pieces in escrow.</dd>
+          <dt>Who builds and supports Mint Market?</dt>
+          <dd>Built and operated by nullminds in Udaipur, Rajasthan, Republic of India.</dd>
+        </dl>
       </section>`
     );
 
@@ -825,7 +896,7 @@ export function resolveRouteSeoAndHtml(
           <li>Edition: 1 of 1 &middot; 0% resale royalty</li>
           <li>Creator Payout Wallet: ${escapeHtml(edition.beneficiaryAddress)}</li>
           <li>Price Shown: ${finalPriceSol} SOL (all-inclusive)</li>
-          ${edition.mintedAssetAddress ? `<li>On-Chain Asset: ${escapeHtml(edition.mintedAssetAddress)}</li>` : ''}
+          ${edition.mintedAssetAddress ? `<li>Collectible ID: ${escapeHtml(edition.mintedAssetAddress)}</li>` : ''}
         </ul>
       </article>`
     );
@@ -1302,7 +1373,7 @@ export function buildRouteMarkdown(input: ResolveRouteSeoInput): {
         `- Artist: ${edition.craftedBy}${edition.creatorSlug ? ` (${origin}${getCreatorPath(edition.creatorSlug)})` : ''}`,
         `- Status: ${isSold ? 'Sold / Minted' : `Available · Buy Now ${price} SOL (all-inclusive)`}`,
         `- Beneficiary Wallet: ${edition.beneficiaryAddress}`,
-        edition.mintedAssetAddress ? `- On-Chain Asset: ${edition.mintedAssetAddress}` : '',
+        edition.mintedAssetAddress ? `- Collectible ID: ${edition.mintedAssetAddress}` : '',
         edition.mintTxSignature ? `- Mint Signature: ${edition.mintTxSignature}` : '',
         edition.permanentImageUri ? `- Permanent IPFS Image: ${edition.permanentImageUri}` : '',
         '',

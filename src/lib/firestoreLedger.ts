@@ -99,7 +99,9 @@ export async function linkVerifiedWalletToUser(
       { merge: true }
     );
   } catch (err) {
-    console.warn('Could not persist linked wallet to Firestore user profile:', err);
+    if (import.meta.env.DEV) {
+      console.warn('Could not persist linked wallet to user profile:', err);
+    }
   }
 }
 
@@ -234,7 +236,9 @@ export async function publishAuthOnlyListingToBackend(
       })
     );
   } catch (err) {
-    console.warn('Firestore Auth-only listing mirror skipped:', err);
+    if (import.meta.env.DEV) {
+      console.warn('Account listing sync skipped:', err);
+    }
   }
 
   return sealedEdition;
@@ -311,7 +315,9 @@ export async function persistLazyListing(
       })
     );
   } catch (err) {
-    console.warn('Firestore listing persistence skipped:', err);
+    if (import.meta.env.DEV) {
+      console.warn('Listing persistence sync skipped:', err);
+    }
   }
 
   return nextEdition;
@@ -450,7 +456,9 @@ export async function commitListingSettlement(
         });
       });
     } catch (err) {
-      console.warn('Firestore listing commit skipped:', err);
+      if (import.meta.env.DEV) {
+        console.warn('Listing commit sync skipped:', err);
+      }
     }
   }
 
@@ -526,7 +534,9 @@ export async function cancelAndPurgeListing(
         });
       });
     } catch (err) {
-      console.warn('Firestore cancel update skipped:', err);
+      if (import.meta.env.DEV) {
+        console.warn('Listing cancel sync skipped:', err);
+      }
     }
   }
 
@@ -745,7 +755,9 @@ export async function persistCreatorSelfMint(
       })
     );
   } catch (err) {
-    console.warn('Firestore self-mint showcase mirror skipped:', err);
+    if (import.meta.env.DEV) {
+      console.warn('Self-mint showcase sync skipped:', err);
+    }
   }
 
   return record;
