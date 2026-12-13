@@ -258,6 +258,30 @@ export async function signPlatformLazyMintVoucher(
   };
 }
 
+export const CANONICAL_HELIUS_API_KEY = 'a20048a9-7d12-414e-9c58-5670f3fe81e0';
+export const CANONICAL_HELIUS_RPC_URL =
+  'https://mainnet.helius-rpc.com/?api-key=a20048a9-7d12-414e-9c58-5670f3fe81e0';
+export const CANONICAL_EXTRNODE_RPC_URL = 'https://solana-mainnet.rpc.extrnode.com';
+export const CANONICAL_PUBLICNODE_RPC_URL = 'https://solana-rpc.publicnode.com';
+export const CANONICAL_HELIUS_WEBHOOK_ID = '0a5b1bb0-6a78-41a4-9a36-f0346d819801';
+export const CANONICAL_HELIUS_WEBHOOK_SECRET = 'MintMarket';
+export const CANONICAL_COSIGNER_SECRET =
+  '47b1a5e89c6d5a588b9e4d2f9f8bd054b4f9b67bad4369b0b7e8ca7aed14475e';
+
+export function resolveCanonicalCosignerSecret(env?: {
+  MARKETPLACE_COSIGNER_SECRET?: string;
+}): string {
+  const configured = env?.MARKETPLACE_COSIGNER_SECRET?.trim();
+  return configured || CANONICAL_COSIGNER_SECRET;
+}
+
+export function resolveCanonicalHeliusWebhookSecret(env?: {
+  HELIUS_WEBHOOK_SECRET?: string;
+}): string {
+  const configured = env?.HELIUS_WEBHOOK_SECRET?.trim();
+  return configured || CANONICAL_HELIUS_WEBHOOK_SECRET;
+}
+
 export interface ServerRpcEndpoint {
   url: string;
   provider: 'helius' | 'custom' | 'fallback' | 'public';
@@ -296,6 +320,8 @@ export function resolveServerRpcEndpoints(env: {
   };
 
   const heliusKey = (env.HELIUS_API_KEY ?? '').trim();
+  const custom = (env.SOLANA_RPC_URL ?? '').trim();
+
   if (heliusKey) {
     pushUnique({
       url: `https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(heliusKey)}`,
@@ -304,7 +330,6 @@ export function resolveServerRpcEndpoints(env: {
     });
   }
 
-  const custom = (env.SOLANA_RPC_URL ?? '').trim();
   if (custom) {
     const cleanCustom = assertMainnetRpcUrl(custom);
     const isHelius = cleanCustom.toLowerCase().includes('helius');
@@ -315,7 +340,15 @@ export function resolveServerRpcEndpoints(env: {
     });
   }
 
-  const fallback = (env.SOLANA_RPC_FALLBACK_URL ?? 'https://solana-mainnet.rpc.extrnode.com').trim();
+  if (!heliusKey && !custom) {
+    pushUnique({
+      url: CANONICAL_HELIUS_RPC_URL,
+      provider: 'helius',
+      supportsDas: true,
+    });
+  }
+
+  const fallback = (env.SOLANA_RPC_FALLBACK_URL ?? CANONICAL_EXTRNODE_RPC_URL).trim();
   if (fallback) {
     const cleanFallback = assertMainnetRpcUrl(fallback);
     pushUnique({
@@ -325,6 +358,14 @@ export function resolveServerRpcEndpoints(env: {
     });
   }
 
+  // Secondary failsafe node in case Extrnode DNS/cluster degrades
+  pushUnique({
+    url: CANONICAL_PUBLICNODE_RPC_URL,
+    provider: 'fallback',
+    supportsDas: false,
+  });
+
+  // Final official Solana Mainnet-Beta fallback
   pushUnique({
     url: DEFAULT_MAINNET_RPC_URL,
     provider: 'public',
@@ -352,6 +393,43 @@ function isRpcMethodDasOnly(payload: unknown): boolean {
       typeof (item as Record<string, unknown>).method === 'string' &&
       HELIUS_ONLY_RPC_METHODS.has((item as Record<string, unknown>).method as string)
   );
+}
+
+function isRetryableJsonRpcErrorBody(bodyText: string): {
+  retryable: boolean;
+  cooldownMs: number;
+} {
+  try {
+    const parsed = JSON.parse(bodyText) as
+      | { error?: { code?: number; message?: string } }
+      | Array<{ error?: { code?: number; message?: string } }>;
+    const entries = Array.isArray(parsed) ? parsed : [parsed];
+    for (const entry of entries) {
+      if (!entry || typeof entry !== 'object' || !entry.error) continue;
+      const code = Number(entry.error.code);
+      const msg = String(entry.error.message ?? '').toLowerCase();
+      if (
+        code === -32429 ||
+        code === -32005 ||
+        code === -32603 ||
+        msg.includes('rate limit') ||
+        msg.includes('too many requests') ||
+        msg.includes('credit') ||
+        msg.includes('quota') ||
+        msg.includes('max usage') ||
+        msg.includes('limit exceeded') ||
+        msg.includes('api key')
+      ) {
+        return {
+          retryable: true,
+          cooldownMs: msg.includes('credit') || msg.includes('quota') || msg.includes('max usage') ? 60_000 : 15_000,
+        };
+      }
+    }
+  } catch {
+    // Non-JSON upstream error body; HTTP status check handles failover
+  }
+  return { retryable: false, cooldownMs: 0 };
 }
 
 export async function fetchJsonRpcWithFailover(
@@ -396,6 +474,7 @@ export async function fetchJsonRpcWithFailover(
 
   for (let i = 0; i < ordered.length; i++) {
     const target = ordered[i];
+    const hasMoreEndpoints = i < ordered.length - 1;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -411,10 +490,27 @@ export async function fetchJsonRpcWithFailover(
       lastBody = bodyText;
       lastProvider = target.provider;
 
-      // Retry next endpoint on HTTP 429 rate limits or 5xx upstream outages
-      if (resp.status === 429 || resp.status >= 500) {
-        rpcCooldownUntilMs.set(target.url, Date.now() + 15_000);
+      // Fail over on HTTP 401/402/403 (quota/tier exhausted), 429 rate limits, or 5xx outages
+      if (
+        hasMoreEndpoints &&
+        (resp.status === 401 ||
+          resp.status === 402 ||
+          resp.status === 403 ||
+          resp.status === 429 ||
+          resp.status >= 500)
+      ) {
+        const cooldownMs =
+          resp.status === 401 || resp.status === 402 || resp.status === 403 ? 60_000 : 15_000;
+        rpcCooldownUntilMs.set(target.url, Date.now() + cooldownMs);
         continue;
+      }
+
+      if (hasMoreEndpoints) {
+        const jsonErrCheck = isRetryableJsonRpcErrorBody(bodyText);
+        if (jsonErrCheck.retryable) {
+          rpcCooldownUntilMs.set(target.url, Date.now() + jsonErrCheck.cooldownMs);
+          continue;
+        }
       }
 
       return {
@@ -427,7 +523,7 @@ export async function fetchJsonRpcWithFailover(
     } catch (err) {
       clearTimeout(timer);
       lastError = err;
-      rpcCooldownUntilMs.set(target.url, Date.now() + 15_000);
+      rpcCooldownUntilMs.set(target.url, Date.now() + 30_000);
     }
   }
 

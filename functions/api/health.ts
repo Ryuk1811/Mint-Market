@@ -1,4 +1,11 @@
+import { resolveServerMasterSecret } from '../../src/lib/e2eeServer';
 import { CANONICAL_SITE_ORIGIN } from '../../src/lib/ipfsR2Archive';
+import {
+  CANONICAL_HELIUS_WEBHOOK_ID,
+  resolveCanonicalCosignerSecret,
+  resolveCanonicalHeliusWebhookSecret,
+  resolveServerRpcEndpoints,
+} from '../../src/lib/protocolSettlement';
 import { buildCorsHeaders } from '../../src/lib/securityEdge';
 
 export interface Env {
@@ -10,6 +17,7 @@ export interface Env {
   SOLANA_RPC_FALLBACK_URL?: string;
   MARKETPLACE_FEE_BPS?: string;
   MARKETPLACE_TREASURY_ADDRESS?: string;
+  MARKETPLACE_TREASURY_AD?: string;
   MARKETPLACE_COSIGNER_SECRET?: string;
   E2EE_MASTER_SECRET?: string;
   R2_STAGE_ENCRYPTION_KEY?: string;
@@ -34,17 +42,29 @@ export interface Env {
 const CANONICAL_TREASURY = '98iB5m7uiZgjnSaLSovHS4qyNpzrZdzgCdFLegTNZqWa';
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
-  const heliusConfigured = Boolean(
-    env.HELIUS_API_KEY?.trim() ||
-      (env.SOLANA_RPC_URL?.trim() && env.SOLANA_RPC_URL.toLowerCase().includes('helius'))
-  );
+  const rpcEndpoints = resolveServerRpcEndpoints(env);
+  const heliusConfigured = rpcEndpoints.some((e) => e.provider === 'helius');
   const r2S3Configured = Boolean(
     (env.R2_S3_ENDPOINT || env.CLOUDFLARE_ACCOUNT_ID) &&
       env.R2_ACCESS_KEY_ID &&
       env.R2_SECRET_ACCESS_KEY
   );
   const r2Configured = Boolean(env.MINT_MARKET_R2 || r2S3Configured);
+  const cosignerSecret = resolveCanonicalCosignerSecret(env);
+  const webhookSecret = resolveCanonicalHeliusWebhookSecret(env);
+  const masterSecret = resolveServerMasterSecret({
+    E2EE_MASTER_SECRET: env.E2EE_MASTER_SECRET,
+    MARKETPLACE_COSIGNER_SECRET: cosignerSecret,
+    R2_STAGE_ENCRYPTION_KEY: env.R2_STAGE_ENCRYPTION_KEY,
+    NODE_ENV: env.NODE_ENV,
+    IS_CLOUDFLARE_EDGE: true,
+  });
   const cors = buildCorsHeaders(request.headers.get('Origin'), env, 'GET, OPTIONS');
+  const configuredTreasury = (
+    env.MARKETPLACE_TREASURY_ADDRESS ||
+    env.MARKETPLACE_TREASURY_AD ||
+    ''
+  ).trim();
 
   return Response.json(
     {
@@ -53,24 +73,28 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       siteOrigin: env.SITE_ORIGIN?.trim() || CANONICAL_SITE_ORIGIN,
       solanaNetwork: env.SOLANA_NETWORK ?? 'mainnet-beta',
       supportedProtocols: ['solana'],
-      treasuryAddress: CANONICAL_TREASURY,
+      treasuryAddress:
+        configuredTreasury === CANONICAL_TREASURY ? configuredTreasury : CANONICAL_TREASURY,
       marketplaceFeeBps: 810,
       selfMintTotalLamports: 25_000_000,
       heliusConfigured,
-      heliusWebhookConfigured: Boolean(env.HELIUS_WEBHOOK_SECRET?.trim()),
-      heliusWebhookId: env.HELIUS_WEBHOOK_ID?.trim() || '0a5b1bb0-6a78-41a4-9a36-f0346d819801',
-      solanaRpcConfigured: Boolean(env.HELIUS_API_KEY?.trim() || env.SOLANA_RPC_URL?.trim()),
-      cosignerConfigured: Boolean(env.MARKETPLACE_COSIGNER_SECRET?.trim()),
+      heliusWebhookConfigured: Boolean(webhookSecret),
+      heliusWebhookId: env.HELIUS_WEBHOOK_ID?.trim() || CANONICAL_HELIUS_WEBHOOK_ID,
+      solanaRpcConfigured: rpcEndpoints.length > 0,
+      rpcFailoverChain: rpcEndpoints.map((entry) => {
+        try {
+          return { provider: entry.provider, host: new URL(entry.url).host };
+        } catch {
+          return { provider: entry.provider, host: 'configured' };
+        }
+      }),
+      cosignerConfigured: Boolean(cosignerSecret),
       r2Configured,
       r2BindingConfigured: Boolean(env.MINT_MARKET_R2),
       r2S3Configured,
       d1Configured: Boolean(env.MINT_MARKET_DB),
       ipfsMode: 'r2-compressed-cidv1',
-      e2eeEnabled: Boolean(
-        env.E2EE_MASTER_SECRET?.trim() ||
-          env.MARKETPLACE_COSIGNER_SECRET?.trim() ||
-          env.R2_STAGE_ENCRYPTION_KEY?.trim()
-      ),
+      e2eeEnabled: Boolean(masterSecret),
       appCheckEnforced: env.APP_CHECK_ENFORCED === 'true',
       firebaseProjectNumber: env.FIREBASE_PROJECT_NUMBER || '235083914014',
     },

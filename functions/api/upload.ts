@@ -20,6 +20,7 @@ import {
   checkFirestoreSha256Exists,
   checkMarkersAvailableOnChain,
   deriveDeterministicMarkerKeypair,
+  resolveCanonicalCosignerSecret,
   resolveServerRpcEndpoints,
 } from '../../src/lib/protocolSettlement';
 import { putCompressedR2Object, resolveR2Target } from '../../src/lib/r2Storage';
@@ -229,7 +230,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     );
   }
 
-  const cosignerSecret = env.MARKETPLACE_COSIGNER_SECRET?.trim();
+  const cosignerSecret = resolveCanonicalCosignerSecret(env);
   if (cosignerSecret) {
     const markerKp = await deriveDeterministicMarkerKeypair(
       cosignerSecret,

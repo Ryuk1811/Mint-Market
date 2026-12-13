@@ -11,7 +11,9 @@ import {
 import { LazyMintMetadataSchema } from '../../../src/lib/lazyMintVoucher';
 import { extractR2KeyFromUrl } from '../../../src/lib/optionBHandoff';
 import {
+  CANONICAL_HELIUS_WEBHOOK_ID,
   filterConfirmedWebhookTransactions,
+  resolveCanonicalHeliusWebhookSecret,
   resolveServerRpcEndpoints,
   verifyTransactionSettlementOnChain,
   type HeliusWebhookTxLike,
@@ -26,13 +28,14 @@ export const onRequestGet: PagesFunction<Env> = async ({ env }) => {
   const pinnedSite = normalizeCanonicalSiteOrigin(
     env.SITE_ORIGIN || CANONICAL_SITE_ORIGIN
   );
+  const webhookSecret = resolveCanonicalHeliusWebhookSecret(env);
   return Response.json(
     {
       ok: true,
-      webhookId: env.HELIUS_WEBHOOK_ID?.trim() || '0a5b1bb0-6a78-41a4-9a36-f0346d819801',
+      webhookId: env.HELIUS_WEBHOOK_ID?.trim() || CANONICAL_HELIUS_WEBHOOK_ID,
       endpoint: `${pinnedSite}/api/webhook/solana`,
       aliases: [`${pinnedSite}/api/webhook/solana`, `${pinnedSite}/api/webhook`],
-      authConfigured: Boolean(env.HELIUS_WEBHOOK_SECRET?.trim()),
+      authConfigured: Boolean(webhookSecret),
       authMethods: ['Authorization: <secret>', 'Authorization: Bearer <secret>', 'x-helius-auth'],
       monitoredAddresses: [PLATFORM_TREASURY_ADDRESS, MPL_CORE_PROGRAM_ID.toBase58()],
       network: env.SOLANA_NETWORK ?? 'mainnet-beta',
@@ -48,13 +51,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ env }) => {
 };
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
-  const webhookSecret = (env.HELIUS_WEBHOOK_SECRET ?? '').trim();
-  if (!webhookSecret && env.NODE_ENV === 'production') {
-    return new Response(
-      JSON.stringify({ ok: false, error: 'Webhook secret is not configured.' }),
-      { status: 503, headers: { 'Content-Type': 'application/json' } }
-    );
-  }
+  const webhookSecret = resolveCanonicalHeliusWebhookSecret(env);
   if (webhookSecret) {
     const authHeader =
       request.headers.get('authorization') ||

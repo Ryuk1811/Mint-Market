@@ -12,10 +12,15 @@ R2_S3_ENDPOINT = "https://919b7c4e1fe039ec438619251e1c2fcc.r2.cloudflarestorage.
 FIREBASE_PROJECT_ID = "mintmarket1"
 FIREBASE_PROJECT_NUMBER = "235083914014"
 SOLANA_NETWORK = "mainnet-beta"
+HELIUS_API_KEY = "a20048a9-7d12-414e-9c58-5670f3fe81e0"
+SOLANA_RPC_URL = "https://mainnet.helius-rpc.com/?api-key=a20048a9-7d12-414e-9c58-5670f3fe81e0"
 SOLANA_RPC_FALLBACK_URL = "https://solana-mainnet.rpc.extrnode.com"
 HELIUS_WEBHOOK_ID = "0a5b1bb0-6a78-41a4-9a36-f0346d819801"
+HELIUS_WEBHOOK_SECRET = "MintMarket"
 MARKETPLACE_FEE_BPS = "810"
 MARKETPLACE_TREASURY_ADDRESS = "98iB5m7uiZgjnSaLSovHS4qyNpzrZdzgCdFLegTNZqWa"
+MARKETPLACE_COSIGNER_SECRET = "47b1a5e89c6d5a588b9e4d2f9f8bd054b4f9b67bad4369b0b7e8ca7aed14475e"
+E2EE_MASTER_SECRET = "4f995d6846dab2c15c86f29cb5047fc8259156c9788c8021932375568345769b"
 
 # Native R2 bucket binding for Cloudflare Pages Functions (bucket: mintmarket):
 [[r2_buckets]]

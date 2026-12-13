@@ -51,6 +51,7 @@ import {
   type OriginPointerRecord,
 } from './src/lib/optionBHandoff';
 import {
+  CANONICAL_HELIUS_WEBHOOK_ID,
   checkFirestoreSha256Exists,
   checkMarkersAvailableOnChain,
   deriveDeterministicMarkerKeypair,
@@ -58,6 +59,8 @@ import {
   fetchJsonRpcWithFailover,
   filterConfirmedWebhookTransactions,
   inspectAndAuditAtomicTransaction,
+  resolveCanonicalCosignerSecret,
+  resolveCanonicalHeliusWebhookSecret,
   resolveServerRpcEndpoints,
   signPlatformLazyMintVoucher,
   verifyTransactionSettlementOnChain,
@@ -360,11 +363,10 @@ function resolvePersistentDevSecret(): string | null {
   }
 }
 
-function resolveCosignerSecret(): string | null {
-  const configured = process.env.MARKETPLACE_COSIGNER_SECRET?.trim();
-  if (configured) return configured;
-  if (process.env.NODE_ENV === 'production') return null;
-  return process.env.E2EE_MASTER_SECRET?.trim() || resolvePersistentDevSecret();
+function resolveCosignerSecret(): string {
+  return resolveCanonicalCosignerSecret({
+    MARKETPLACE_COSIGNER_SECRET: process.env.MARKETPLACE_COSIGNER_SECRET,
+  });
 }
 
 const uploadMiddleware = multer({
@@ -505,14 +507,11 @@ function sanitizeSvgStrict(rawSvg: string): string {
   return result.svg;
 }
 
-function resolveServerE2eeMasterSecret(): string | null {
-  const configured =
-    process.env.E2EE_MASTER_SECRET?.trim() ||
-    process.env.MARKETPLACE_COSIGNER_SECRET?.trim();
-  if (configured) return configured;
+function resolveServerE2eeMasterSecret(): string {
   return resolveServerMasterSecret({
-    E2EE_MASTER_SECRET: resolvePersistentDevSecret() ?? undefined,
+    E2EE_MASTER_SECRET: process.env.E2EE_MASTER_SECRET,
     MARKETPLACE_COSIGNER_SECRET: process.env.MARKETPLACE_COSIGNER_SECRET,
+    R2_STAGE_ENCRYPTION_KEY: process.env.R2_STAGE_ENCRYPTION_KEY,
     NODE_ENV: process.env.NODE_ENV,
   });
 }
@@ -793,9 +792,13 @@ export function createApiRouter() {
   });
 
   router.get('/health', (_req: Request, res: Response) => {
-    const heliusKey = process.env.HELIUS_API_KEY || '';
-    const rpcUrl = process.env.SOLANA_RPC_URL || '';
-    const heliusConfigured = Boolean(heliusKey.trim() || rpcUrl.toLowerCase().includes('helius'));
+    const runtimeEnv = getServerRuntimeEnv();
+    const rpcEndpoints = resolveServerRpcEndpoints(runtimeEnv);
+    const heliusConfigured = rpcEndpoints.some((e) => e.provider === 'helius');
+    const cosignerSecret = resolveCosignerSecret();
+    const webhookSecret = resolveCanonicalHeliusWebhookSecret({
+      HELIUS_WEBHOOK_SECRET: process.env.HELIUS_WEBHOOK_SECRET,
+    });
     const r2Target = resolveR2Target(process.env);
     const siteOrigin = normalizeCanonicalSiteOrigin(process.env.SITE_ORIGIN || CANONICAL_SITE_ORIGIN);
 
@@ -812,10 +815,17 @@ export function createApiRouter() {
       marketplaceFeeBps: 810,
       selfMintTotalLamports: 25_000_000,
       heliusConfigured,
-      heliusWebhookConfigured: Boolean(process.env.HELIUS_WEBHOOK_SECRET?.trim()),
-      heliusWebhookId: process.env.HELIUS_WEBHOOK_ID?.trim() || '0a5b1bb0-6a78-41a4-9a36-f0346d819801',
-      solanaRpcConfigured: Boolean(heliusKey.trim() || rpcUrl.trim()),
-      cosignerConfigured: Boolean(process.env.MARKETPLACE_COSIGNER_SECRET?.trim()),
+      heliusWebhookConfigured: Boolean(webhookSecret),
+      heliusWebhookId: process.env.HELIUS_WEBHOOK_ID?.trim() || CANONICAL_HELIUS_WEBHOOK_ID,
+      solanaRpcConfigured: rpcEndpoints.length > 0,
+      rpcFailoverChain: rpcEndpoints.map((entry) => {
+        try {
+          return { provider: entry.provider, host: new URL(entry.url).host };
+        } catch {
+          return { provider: entry.provider, host: 'configured' };
+        }
+      }),
+      cosignerConfigured: Boolean(cosignerSecret),
       e2eeEnabled: Boolean(resolveServerE2eeMasterSecret()),
       appCheckEnforced: process.env.APP_CHECK_ENFORCED === 'true',
       ipfsMode: 'r2-compressed-cidv1',
@@ -2930,14 +2940,17 @@ export function createApiRouter() {
 
   router.get(['/webhook/solana', '/webhook'], (_req: Request, res: Response) => {
     const pinnedSite = normalizeCanonicalSiteOrigin(process.env.SITE_ORIGIN || CANONICAL_SITE_ORIGIN);
+    const webhookSecret = resolveCanonicalHeliusWebhookSecret({
+      HELIUS_WEBHOOK_SECRET: process.env.HELIUS_WEBHOOK_SECRET,
+    });
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.json({
       ok: true,
-      webhookId: process.env.HELIUS_WEBHOOK_ID?.trim() || '0a5b1bb0-6a78-41a4-9a36-f0346d819801',
+      webhookId: process.env.HELIUS_WEBHOOK_ID?.trim() || CANONICAL_HELIUS_WEBHOOK_ID,
       endpoint: `${pinnedSite}/api/webhook/solana`,
       aliases: [`${pinnedSite}/api/webhook/solana`, `${pinnedSite}/api/webhook`],
-      authConfigured: Boolean(process.env.HELIUS_WEBHOOK_SECRET?.trim()),
+      authConfigured: Boolean(webhookSecret),
       authMethods: ['Authorization: <secret>', 'Authorization: Bearer <secret>', 'x-helius-auth'],
       monitoredAddresses: [PLATFORM_TREASURY_ADDRESS, MPL_CORE_PROGRAM_ID.toBase58()],
       network: process.env.SOLANA_NETWORK ?? 'mainnet-beta',
@@ -2945,11 +2958,9 @@ export function createApiRouter() {
   });
 
   router.post(['/webhook/solana', '/webhook'], async (req: Request, res: Response) => {
-    const webhookSecret = (process.env.HELIUS_WEBHOOK_SECRET ?? '').trim();
-    if (!webhookSecret && process.env.NODE_ENV === 'production') {
-      res.status(503).json({ ok: false, error: 'Webhook secret is not configured.' });
-      return;
-    }
+    const webhookSecret = resolveCanonicalHeliusWebhookSecret({
+      HELIUS_WEBHOOK_SECRET: process.env.HELIUS_WEBHOOK_SECRET,
+    });
     if (webhookSecret) {
       const authHeader = req.headers['authorization'] || req.headers['x-helius-auth'] || req.query['auth'];
       const token = typeof authHeader === 'string' ? authHeader.replace(/^Bearer\s+/i, '').trim() : '';

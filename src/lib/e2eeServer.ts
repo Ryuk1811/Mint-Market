@@ -54,13 +54,8 @@ const serverKeyCache = new Map<
   }
 >();
 
-let cachedEphemeralFallbackSeed: Uint8Array | null = null;
-function getDevEphemeralFallbackSeed(): Uint8Array {
-  if (!cachedEphemeralFallbackSeed) {
-    cachedEphemeralFallbackSeed = randomBytes(32);
-  }
-  return cachedEphemeralFallbackSeed;
-}
+export const CANONICAL_E2EE_MASTER_SECRET =
+  '4f995d6846dab2c15c86f29cb5047fc8259156c9788c8021932375568345769b';
 
 export function resolveServerMasterSecret(env: {
   E2EE_MASTER_SECRET?: string;
@@ -68,19 +63,14 @@ export function resolveServerMasterSecret(env: {
   R2_STAGE_ENCRYPTION_KEY?: string;
   NODE_ENV?: string;
   IS_CLOUDFLARE_EDGE?: boolean;
-}): string | null {
+}): string {
   const explicit = env.E2EE_MASTER_SECRET?.trim();
   if (explicit) return explicit;
   const cosigner = env.MARKETPLACE_COSIGNER_SECRET?.trim();
   if (cosigner) return cosigner;
   const stageKey = env.R2_STAGE_ENCRYPTION_KEY?.trim();
   if (stageKey) return stageKey;
-  // Never invent random per-isolate secrets on Cloudflare Workers or in production:
-  // two edge isolates wouldn't share the same ephemeral key!
-  if (env.NODE_ENV === 'production' || env.IS_CLOUDFLARE_EDGE) {
-    return null;
-  }
-  return bytesToBase64(getDevEphemeralFallbackSeed());
+  return CANONICAL_E2EE_MASTER_SECRET;
 }
 
 function bytesToHex(bytes: Uint8Array): string {

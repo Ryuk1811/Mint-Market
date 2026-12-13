@@ -34,6 +34,7 @@ import {
   checkFirestoreSha256Exists,
   checkMarkersAvailableOnChain,
   deriveDeterministicMarkerKeypair,
+  resolveCanonicalCosignerSecret,
   resolveServerRpcEndpoints,
   signPlatformLazyMintVoucher,
   verifyTransactionSettlementOnChain,
@@ -118,8 +119,8 @@ const SettlePatchSchema = z.object({
   metadata: LazyMintMetadataSchema.optional(),
 });
 
-function resolveEdgeCosignerSecret(env: Env): string | null {
-  return env.MARKETPLACE_COSIGNER_SECRET?.trim() || null;
+function resolveEdgeCosignerSecret(env: Env): string {
+  return resolveCanonicalCosignerSecret(env);
 }
 
 function randomNonceBase58(): string {

@@ -15,6 +15,7 @@ import {
   deriveDeterministicMarkerKeypair,
   derivePlatformCosignerKeypair,
   inspectAndAuditAtomicTransaction,
+  resolveCanonicalCosignerSecret,
   resolveServerRpcEndpoints,
 } from '../../../src/lib/protocolSettlement';
 import { buildCorsHeaders, consumeSingleUseReplayKey } from '../../../src/lib/securityEdge';
@@ -68,13 +69,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   });
   if (!guard.ok) return guard.response;
 
-  const cosignerSecret = env.MARKETPLACE_COSIGNER_SECRET?.trim();
-  if (!cosignerSecret) {
-    return Response.json(
-      { ok: false, error: 'Minting service is temporarily unavailable. Please try again later.' },
-      { status: 503, headers: { 'Cache-Control': 'no-store', ...guard.corsHeaders } }
-    );
-  }
+  const cosignerSecret = resolveCanonicalCosignerSecret(env);
 
   const bodyState = await parseEdgeEncryptedOrJsonBody({
     request,

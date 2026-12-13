@@ -30,7 +30,10 @@ import {
 import {
   deriveDeterministicMarkerKeypair,
   derivePlatformCosignerKeypair,
+  fetchJsonRpcWithFailover,
   inspectAndAuditAtomicTransaction,
+  resolveCanonicalCosignerSecret,
+  resolveCanonicalHeliusWebhookSecret,
   resolveServerRpcEndpoints,
   signPlatformLazyMintVoucher,
   validateCosignerSecretSeed32Bytes,
@@ -418,8 +421,61 @@ test('validateCosignerSecretSeed32Bytes validates 32-byte hex/base64 seeds and r
   assert.equal(endpoints[1]?.provider, 'fallback');
   assert.equal(endpoints[endpoints.length - 1]?.provider, 'public');
 
+  const defaultEndpoints = resolveServerRpcEndpoints({});
+  assert.equal(defaultEndpoints[0]?.provider, 'helius');
+  assert.ok(defaultEndpoints[0]?.url.includes('mainnet.helius-rpc.com'));
+  assert.ok(defaultEndpoints.some((e) => e.url.includes('extrnode.com')));
+  assert.ok(defaultEndpoints.some((e) => e.url.includes('publicnode.com')));
+  assert.equal(
+    defaultEndpoints[defaultEndpoints.length - 1]?.url,
+    'https://api.mainnet-beta.solana.com'
+  );
+
+  assert.equal(resolveCanonicalCosignerSecret({}).length, 64);
+  assert.equal(resolveCanonicalHeliusWebhookSecret({}), 'MintMarket');
+
   assert.equal(timingSafeEqualStrings('abc123', 'abc123'), true);
   assert.equal(timingSafeEqualStrings('abc123', 'abc124'), false);
   assert.equal(timingSafeEqualStrings('abc123', 'abc12'), false);
+});
+
+test('fetchJsonRpcWithFailover switches from exhausted Helius endpoint (HTTP 429/403 or JSON-RPC quota) to fallback', async () => {
+  const originalFetch = globalThis.fetch;
+  const calledUrls: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    calledUrls.push(url);
+    if (url.includes('helius')) {
+      return new Response(
+        JSON.stringify({ jsonrpc: '2.0', error: { code: -32429, message: 'max usage reached' }, id: 1 }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (url.includes('extrnode')) {
+      throw new Error('ENOTFOUND solana-mainnet.rpc.extrnode.com');
+    }
+    return new Response(JSON.stringify({ jsonrpc: '2.0', result: 'ok', id: 1 }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  try {
+    const endpoints = resolveServerRpcEndpoints({
+      HELIUS_API_KEY: 'exhausted-test-key',
+      SOLANA_RPC_FALLBACK_URL: 'https://solana-mainnet.rpc.extrnode.com',
+    });
+    const res = await fetchJsonRpcWithFailover(endpoints, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'getHealth',
+    });
+    assert.equal(res.ok, true);
+    assert.ok(calledUrls.some((u) => u.includes('helius')));
+    assert.ok(calledUrls.some((u) => u.includes('extrnode')));
+    assert.ok(calledUrls.some((u) => u.includes('publicnode') || u.includes('api.mainnet-beta.solana.com')));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
