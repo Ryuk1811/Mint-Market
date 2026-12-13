@@ -45,7 +45,8 @@ export function normalizeCanonicalSiteOrigin(rawOrigin?: string): string {
       parsed.protocol !== 'https:' ||
       parsed.hostname === 'localhost' ||
       parsed.hostname === '127.0.0.1' ||
-      parsed.hostname.endsWith('.pages.dev')
+      parsed.hostname.endsWith('.pages.dev') ||
+      parsed.hostname.endsWith('.run.app')
     ) {
       return CANONICAL_SITE_ORIGIN;
     }

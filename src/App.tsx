@@ -624,12 +624,12 @@ function MarketplaceShell() {
   const handleAtomicEvent = useCallback((event: AtomicEventEntry) => {
     setAtomicEvents((prev) => {
       const idx = prev.findIndex((item) => item.id === event.id);
-      if (idx >= 0) {
-        const next = [...prev];
-        next[idx] = event;
-        return next;
-      }
-      return [event, ...prev].slice(0, 60);
+      const next =
+        idx >= 0
+          ? prev.map((item, i) => (i === idx ? event : item))
+          : [event, ...prev].slice(0, 60);
+      savePersistedAppState({ cachedAtomicEvents: next });
+      return next;
     });
     const hasConfirmedChainProof =
       event.kind !== 'ATOMIC_BUY_MINT' && event.kind !== 'SELF_MINT'
@@ -904,6 +904,7 @@ function MarketplaceShell() {
                       )}
                       onNavigate={handleSelectTab}
                       onNavigateUrl={navigateUrl}
+                      atomicEvents={atomicEvents}
                       onAtomicEvent={handleAtomicEvent}
                       isSignedIn={isSignedIn}
                       onRequireSignIn={() => setSignInModalOpen(true)}
@@ -915,12 +916,14 @@ function MarketplaceShell() {
                       currentUser={currentUser}
                       creatorListings={creatorListings}
                       selfMints={selfMints}
+                      atomicEvents={atomicEvents}
                       onInspectEdition={setQuickLookEdition}
                       onNavigate={handleSelectTab}
                       onNavigateUrl={navigateUrl}
                       onCancelListing={handleCancelListing}
                       onRequireSignIn={() => setSignInModalOpen(true)}
                       onCreatorProfileUpdated={handleCreatorProfileUpdated}
+                      onAtomicEvent={handleAtomicEvent}
                     />
                   )}
 

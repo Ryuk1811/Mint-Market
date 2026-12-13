@@ -341,29 +341,31 @@ export async function prepareMintOnServer(input: {
   challengeToken?: string;
   authMessage?: string;
   authSignatureBase58?: string;
+  onStage?: (stage: AtomicEventStage, detail: string) => void;
 }): Promise<PrepareMintResponse> {
   const idToken = await getFirebaseIdToken();
   let challengeToken = input.challengeToken;
   let authMessage = input.authMessage;
   let authSignatureBase58 = input.authSignatureBase58;
 
-  if (
-    !idToken &&
-    input.mode === 'self-mint' &&
-    !challengeToken &&
-    input.wallet?.signMessage &&
-    input.wallet.publicKey
-  ) {
+  if (!idToken && input.mode === 'self-mint' && !challengeToken) {
+    if (!input.wallet?.publicKey || !input.wallet?.signMessage) {
+      throw new Error('Connect a Solana wallet that supports message signing to continue.');
+    }
+    const ch = await fetchServerSecurityChallenge('prepare-mint');
+    if (!ch) {
+      throw new Error('Unable to initialize wallet verification challenge. Please try again.');
+    }
+    challengeToken = ch.challengeToken;
+    authMessage = `Mint Market verification\nPurpose: prepare-mint\nNonce: ${ch.nonce}\nPubkey: ${input.buyerOrCreatorPubkey}\nTimestamp: ${Date.now()}`;
+    input.onStage?.('signing', 'Approve wallet verification prompt...');
     try {
-      const ch = await fetchServerSecurityChallenge('prepare-mint');
-      if (ch) {
-        challengeToken = ch.challengeToken;
-        authMessage = `Mint Market verification\nPurpose: prepare-mint\nNonce: ${ch.nonce}\nPubkey: ${input.buyerOrCreatorPubkey}\nTimestamp: ${Date.now()}`;
-        const sig = await input.wallet.signMessage(new TextEncoder().encode(authMessage));
-        authSignatureBase58 = bs58.encode(sig);
-      }
-    } catch {
-      // Non-fatal challenge probe
+      const sig = await input.wallet.signMessage(new TextEncoder().encode(authMessage));
+      authSignatureBase58 = bs58.encode(sig);
+    } catch (err) {
+      throw new Error(
+        err instanceof Error ? err.message : 'Wallet verification signature was declined.'
+      );
     }
   }
 
@@ -414,29 +416,31 @@ export async function cosignAtomicTxOnServer(input: {
   challengeToken?: string;
   authMessage?: string;
   authSignatureBase58?: string;
+  onStage?: (stage: AtomicEventStage, detail: string) => void;
 }): Promise<CosignMintResponse> {
   const idToken = await getFirebaseIdToken();
   let challengeToken = input.challengeToken;
   let authMessage = input.authMessage;
   let authSignatureBase58 = input.authSignatureBase58;
 
-  if (
-    !idToken &&
-    input.mode === 'self-mint' &&
-    !challengeToken &&
-    input.wallet?.signMessage &&
-    input.wallet.publicKey
-  ) {
+  if (!idToken && input.mode === 'self-mint' && !challengeToken) {
+    if (!input.wallet?.publicKey || !input.wallet?.signMessage) {
+      throw new Error('Connect a Solana wallet that supports message signing to continue.');
+    }
+    const ch = await fetchServerSecurityChallenge('cosign');
+    if (!ch) {
+      throw new Error('Unable to initialize transaction verification challenge. Please try again.');
+    }
+    challengeToken = ch.challengeToken;
+    authMessage = `Mint Market verification\nPurpose: cosign\nNonce: ${ch.nonce}\nPubkey: ${input.buyerOrCreatorPubkey}\nTimestamp: ${Date.now()}`;
+    input.onStage?.('signing', 'Approve transaction verification in your wallet...');
     try {
-      const ch = await fetchServerSecurityChallenge('cosign');
-      if (ch) {
-        challengeToken = ch.challengeToken;
-        authMessage = `Mint Market verification\nPurpose: cosign\nNonce: ${ch.nonce}\nPubkey: ${input.buyerOrCreatorPubkey}\nTimestamp: ${Date.now()}`;
-        const sig = await input.wallet.signMessage(new TextEncoder().encode(authMessage));
-        authSignatureBase58 = bs58.encode(sig);
-      }
-    } catch {
-      // Non-fatal challenge probe
+      const sig = await input.wallet.signMessage(new TextEncoder().encode(authMessage));
+      authSignatureBase58 = bs58.encode(sig);
+    } catch (err) {
+      throw new Error(
+        err instanceof Error ? err.message : 'Transaction verification signature was declined.'
+      );
     }
   }
 
@@ -672,6 +676,7 @@ export async function buildAtomicBuyAndMintTransaction(
     metadata: metadataForPin,
     voucher,
     creatorSignatureBase58,
+    onStage,
   });
 
   const paymentInstructions: TransactionInstruction[] = [];
@@ -954,6 +959,7 @@ export async function executeAtomicBuyAndMint(
     voucher,
     creatorSignatureBase58: params.creatorSignatureBase58,
     wallet,
+    onStage,
   });
 
   const coSignedTx = VersionedTransaction.deserialize(
@@ -1078,6 +1084,7 @@ export async function executeCreatorSelfMint(
     originSite: params.origin,
     metadata,
     wallet,
+    onStage,
   });
 
   const markerPubkeys = Array.from(
@@ -1274,6 +1281,7 @@ export async function executeCreatorSelfMint(
     expectedMetadataUri: prepared.permanentMetadataUri,
     selfMintOverheadLamports: feeSplit.totalOverheadLamports,
     wallet,
+    onStage,
   });
 
   const coSignedTx = VersionedTransaction.deserialize(

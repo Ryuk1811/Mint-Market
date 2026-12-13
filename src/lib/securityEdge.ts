@@ -18,6 +18,7 @@ export function buildEdgeHtmlCspHeader(upgradeInsecure: boolean): string {
   const directives = [
     "default-src 'self'",
     "frame-ancestors 'self' https://aistudio.google.com https://*.google.com",
+    "frame-src 'self' https://mintmarket1.firebaseapp.com https://accounts.google.com https://*.google.com https://recaptcha.net https://*.recaptcha.net https://connect.solflare.com https://*.solflare.com",
     "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com https://www.gstatic.com https://www.google.com https://www.googletagmanager.com https://www.google-analytics.com https://www.clarity.ms https://*.clarity.ms https://recaptcha.net https://*.recaptcha.net https://cdn.ui.porsche.com",
     "script-src-attr 'unsafe-inline'",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.ui.porsche.com",

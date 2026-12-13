@@ -22,6 +22,17 @@ export function SignInDialog({ open, onClose, onSuccess }: SignInDialogProps) {
   const [displayName, setDisplayName] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [showNewTabHint, setShowNewTabHint] = useState(false);
+
+  const isEmbeddedIframe =
+    typeof window !== 'undefined' && window.self !== window.top;
+
+  useEffect(() => {
+    if (!open) return;
+    setError('');
+    setShowNewTabHint(false);
+    setLoading(false);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -36,6 +47,7 @@ export function SignInDialog({ open, onClose, onSuccess }: SignInDialogProps) {
 
   const handleGoogleSignIn = async () => {
     setError('');
+    setShowNewTabHint(false);
     setLoading(true);
     try {
       const user = await signInWithGoogle();
@@ -44,7 +56,15 @@ export function SignInDialog({ open, onClose, onSuccess }: SignInDialogProps) {
         onClose();
       }
     } catch (err: unknown) {
-      setError(formatAppError(err, 'MM-AUTH-401', 'Google sign-in failed.').display);
+      const formatted = formatAppError(err, 'MM-AUTH-401', 'Google sign-in failed.');
+      setError(formatted.display);
+      if (
+        isEmbeddedIframe ||
+        formatted.code === 'MM-AUTH-001' ||
+        formatted.code === 'MM-AUTH-002'
+      ) {
+        setShowNewTabHint(true);
+      }
     } finally {
       setLoading(false);
     }
@@ -207,10 +227,20 @@ export function SignInDialog({ open, onClose, onSuccess }: SignInDialogProps) {
 
           {error && (
             <div
-              className="p-3 rounded-xl bg-[#D81B80]/10 border border-[#D81B80]/25 text-[#D81B80] font-body text-xs font-medium"
+              className="p-3 rounded-xl bg-[#D81B80]/10 border border-[#D81B80]/25 text-[#D81B80] font-body text-xs font-medium space-y-2"
               role="alert"
             >
-              {error}
+              <p>{error}</p>
+              {showNewTabHint && typeof window !== 'undefined' && (
+                <a
+                  href={window.location.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 font-heading text-[11px] font-semibold text-[#1F1916] underline hover:text-[#D81B80]"
+                >
+                  <span>Open Mint Market in New Tab to Sign In</span>
+                </a>
+              )}
             </div>
           )}
 

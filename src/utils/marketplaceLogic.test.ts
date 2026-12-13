@@ -561,17 +561,20 @@ test('resolveEditionActionState accurately handles Buy Now states without exhibi
   assert.equal(unavailableState.ctaLabel, 'Unavailable');
 });
 
-test('resolveMintMachineActionState gates sign-in for listings and wallet+SOL balance for self-mint', () => {
+test('resolveMintMachineActionState gates sign-in for listings and wallet+SOL balance for self-mint without dead buttons', () => {
   const listingNoAuth = resolveMintMachineActionState({
     publishMode: 'mintmarket-listing',
     isSignedIn: false,
     walletConnected: false,
     solBalance: null,
     selfMintTotalSol: 0.025,
+    listingPriceSol: 2.5,
     submitting: false,
     uploadingMedia: false,
   });
   assert.equal(listingNoAuth.buttonLabel, 'Sign In to Publish');
+  assert.equal(listingNoAuth.ctaText, 'Sign In to Publish');
+  assert.equal(listingNoAuth.ctaValueLabel, '2.50 SOL');
   assert.equal(listingNoAuth.disabled, false);
 
   const selfNoWallet = resolveMintMachineActionState({
@@ -584,6 +587,8 @@ test('resolveMintMachineActionState gates sign-in for listings and wallet+SOL ba
     uploadingMedia: false,
   });
   assert.equal(selfNoWallet.buttonLabel, 'Connect Wallet to Mint');
+  assert.equal(selfNoWallet.ctaText, 'Connect Wallet to Mint');
+  assert.equal(selfNoWallet.ctaValueLabel, '0.025 SOL');
   assert.equal(selfNoWallet.disabled, false);
 
   const selfLowSol = resolveMintMachineActionState({
@@ -596,8 +601,9 @@ test('resolveMintMachineActionState gates sign-in for listings and wallet+SOL ba
     uploadingMedia: false,
   });
   assert.equal(selfLowSol.isLowBalance, true);
-  assert.equal(selfLowSol.disabled, true);
+  assert.equal(selfLowSol.disabled, false);
   assert.equal(selfLowSol.buttonLabel, 'Insufficient SOL for Minting');
+  assert.equal(selfLowSol.ctaValueLabel, '0.025 SOL');
   assert.ok(selfLowSol.gateNotice?.includes('0.0120 SOL'));
 
   const selfReady = resolveMintMachineActionState({
@@ -611,6 +617,8 @@ test('resolveMintMachineActionState gates sign-in for listings and wallet+SOL ba
   });
   assert.equal(selfReady.isLowBalance, false);
   assert.equal(selfReady.disabled, false);
+  assert.equal(selfReady.ctaText, 'Mint to Wallet');
+  assert.equal(selfReady.ctaValueLabel, '0.025 SOL');
   assert.equal(selfReady.buttonLabel, 'Mint to Wallet (0.025 SOL)');
 });
 

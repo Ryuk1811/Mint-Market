@@ -182,6 +182,8 @@ export interface MintMachineActionState {
   disabled: boolean;
   isLowBalance: boolean;
   buttonLabel: string;
+  ctaText: string;
+  ctaValueLabel: string;
   gateNotice: string | null;
 }
 
@@ -191,11 +193,18 @@ export function resolveMintMachineActionState(params: {
   walletConnected: boolean;
   solBalance: number | null;
   selfMintTotalSol: number;
+  listingPriceSol?: number;
   submitting: boolean;
   uploadingMedia: boolean;
 }): MintMachineActionState {
   if (params.publishMode === 'mintmarket-listing') {
-    const buttonLabel = !params.isSignedIn
+    const safePrice =
+      typeof params.listingPriceSol === 'number' &&
+      Number.isFinite(params.listingPriceSol) &&
+      params.listingPriceSol >= MIN_LISTING_PRICE_SOL
+        ? params.listingPriceSol
+        : MIN_LISTING_PRICE_SOL;
+    const ctaText = !params.isSignedIn
       ? 'Sign In to Publish'
       : params.submitting
         ? 'Publishing Listing...'
@@ -203,7 +212,9 @@ export function resolveMintMachineActionState(params: {
     return {
       disabled: params.submitting || params.uploadingMedia,
       isLowBalance: false,
-      buttonLabel,
+      buttonLabel: ctaText,
+      ctaText,
+      ctaValueLabel: formatSol(safePrice, 2),
       gateNotice: !params.isSignedIn
         ? 'Sign in to publish and manage your listing.'
         : null,
@@ -216,24 +227,36 @@ export function resolveMintMachineActionState(params: {
       params.solBalance < params.selfMintTotalSol
   );
 
+  const ctaText = !params.walletConnected
+    ? 'Connect Wallet to Mint'
+    : params.submitting
+      ? 'Minting on Solana...'
+      : isLowBalance
+        ? 'Insufficient SOL for Minting'
+        : 'Mint to Wallet';
+
+  const ctaValueLabel = formatSol(params.selfMintTotalSol, 3);
+
   const buttonLabel = !params.walletConnected
     ? 'Connect Wallet to Mint'
     : params.submitting
       ? 'Minting on Solana...'
       : isLowBalance
         ? 'Insufficient SOL for Minting'
-        : `Mint to Wallet (${formatSol(params.selfMintTotalSol, 3)})`;
+        : `Mint to Wallet (${ctaValueLabel})`;
 
   const gateNotice = !params.walletConnected
     ? 'Connect your Solana wallet to mint directly.'
     : isLowBalance
-      ? `${formatSol(params.selfMintTotalSol, 3)} required to mint to wallet (wallet balance: ${params.solBalance!.toFixed(4)} SOL).`
+      ? `${ctaValueLabel} required to mint to wallet (wallet balance: ${params.solBalance!.toFixed(4)} SOL).`
       : null;
 
   return {
-    disabled: params.submitting || params.uploadingMedia || isLowBalance,
+    disabled: params.submitting || params.uploadingMedia,
     isLowBalance,
     buttonLabel,
+    ctaText,
+    ctaValueLabel,
     gateNotice,
   };
 }

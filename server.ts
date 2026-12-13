@@ -3168,6 +3168,7 @@ async function startServer() {
   app.use(
     helmet({
       crossOriginEmbedderPolicy: false,
+      crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
       contentSecurityPolicy: {
         directives: {
           defaultSrc: ["'self'"],
@@ -3176,6 +3177,16 @@ async function startServer() {
             'https://aistudio.google.com',
             'https://*.google.com',
             'http://localhost:*',
+          ],
+          frameSrc: [
+            "'self'",
+            'https://mintmarket1.firebaseapp.com',
+            'https://accounts.google.com',
+            'https://*.google.com',
+            'https://recaptcha.net',
+            'https://*.recaptcha.net',
+            'https://connect.solflare.com',
+            'https://*.solflare.com',
           ],
           scriptSrc: [
             "'self'",

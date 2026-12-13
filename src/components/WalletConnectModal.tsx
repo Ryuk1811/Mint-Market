@@ -20,9 +20,13 @@ export function WalletConnectModal({
     useWallet();
 
   const [connectError, setConnectError] = useState('');
+  const [pendingWalletName, setPendingWalletName] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setPendingWalletName(null);
+      return;
+    }
     setConnectError('');
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -36,9 +40,29 @@ export function WalletConnectModal({
 
   useEffect(() => {
     if (connected && open) {
+      setPendingWalletName(null);
       onClose();
     }
   }, [connected, open, onClose]);
+
+  useEffect(() => {
+    if (!open || !pendingWalletName) return;
+    if (activeWallet?.adapter.name !== pendingWalletName) return;
+
+    setPendingWalletName(null);
+    if (connected) return;
+
+    let active = true;
+    void connect().catch((err: unknown) => {
+      if (!active) return;
+      setConnectError(
+        formatAppError(err, 'MM-WAL-400', 'Wallet connection was declined.').display
+      );
+    });
+    return () => {
+      active = false;
+    };
+  }, [open, pendingWalletName, activeWallet?.adapter.name, connected, connect]);
 
   const detectedWallets = useMemo(
     () =>
@@ -71,13 +95,16 @@ export function WalletConnectModal({
       if (activeWallet?.adapter.name === walletName) {
         if (!connected) {
           await connect();
+        } else {
+          onClose();
         }
-        onClose();
         return;
       }
 
+      setPendingWalletName(target.adapter.name);
       select(target.adapter.name);
     } catch (err) {
+      setPendingWalletName(null);
       setConnectError(
         formatAppError(err, 'MM-WAL-400', 'Wallet connection was declined.').display
       );

@@ -35,6 +35,7 @@ import { getCreatorPath, getMarketListingPath } from '../lib/routes';
 import { normalizeCreatorSlug } from '../lib/slugs';
 import { loadPersistedAppState, savePersistedAppState } from '../lib/statePersistence';
 import type {
+  AtomicEventEntry,
   CreatorProfile,
   MarketplaceEdition,
   NavTabId,
@@ -53,12 +54,14 @@ interface PortfolioViewProps {
   currentUser: User | null;
   creatorListings: readonly MarketplaceEdition[];
   selfMints?: readonly MarketplaceEdition[];
+  atomicEvents?: readonly AtomicEventEntry[];
   onInspectEdition: (edition: MarketplaceEdition) => void;
   onNavigate: (tab: NavTabId) => void;
   onNavigateUrl?: (url: string) => void;
   onCancelListing: (edition: MarketplaceEdition) => Promise<void>;
   onRequireSignIn: () => void;
   onCreatorProfileUpdated?: (profile: CreatorProfile) => void;
+  onAtomicEvent?: (event: AtomicEventEntry) => void;
 }
 
 const STATUS_TABS: Array<{ key: PortfolioStatusFilter; label: string }> = [
@@ -72,15 +75,24 @@ export function PortfolioView({
   currentUser,
   creatorListings,
   selfMints: externalSelfMints = [],
+  atomicEvents = [],
   onInspectEdition,
   onNavigate,
   onNavigateUrl,
   onCancelListing,
   onRequireSignIn,
   onCreatorProfileUpdated,
+  onAtomicEvent,
 }: PortfolioViewProps) {
   const { connected, publicKey } = useWallet();
-  const { coreAssets, assetsLoading, refreshWalletData } = useSolanaSession();
+  const {
+    coreAssets,
+    assetsLoading,
+    refreshWalletData,
+    verifyWalletOwnership,
+    siwsVerifiedAddress,
+    siwsVerifying,
+  } = useSolanaSession();
 
   const [initialPersisted] = useState(() => loadPersistedAppState());
   const [statusFilter, setStatusFilter] = useState<PortfolioStatusFilter>(
@@ -96,6 +108,7 @@ export function PortfolioView({
   const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [listingsError, setListingsError] = useState('');
+  const [walletVerifyError, setWalletVerifyError] = useState('');
   const [copiedWalletId, setCopiedWalletId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -994,6 +1007,33 @@ export function PortfolioView({
               />
               <button
                 type="button"
+                disabled={siwsVerifying}
+                onClick={() => {
+                  setWalletVerifyError('');
+                  void verifyWalletOwnership(onAtomicEvent).catch((err: unknown) => {
+                    setWalletVerifyError(
+                      formatAppError(
+                        err,
+                        'MM-WAL-400',
+                        'Wallet verification was cancelled.'
+                      ).display
+                    );
+                  });
+                }}
+                data-testid="portfolio-verify-wallet-btn"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#98E2C6]/60 hover:bg-[#98E2C6]/85 border border-[#FFF8EE]/75 font-heading text-[11px] font-semibold text-[#1F1916] cursor-pointer disabled:opacity-60"
+              >
+                <CheckCircle2 size={12} />
+                <span>
+                  {siwsVerifying
+                    ? 'Verifying...'
+                    : siwsVerifiedAddress === publicKey.toBase58()
+                      ? 'Wallet Verified'
+                      : 'Verify Wallet'}
+                </span>
+              </button>
+              <button
+                type="button"
                 disabled={assetsLoading}
                 onClick={() => void refreshWalletData()}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E8D8C3]/70 hover:bg-[#98E2C6]/45 border border-[#FFF8EE]/70 font-heading text-[11px] font-semibold text-[#1F1916] cursor-pointer"
@@ -1004,6 +1044,15 @@ export function PortfolioView({
             </div>
           )}
         </div>
+
+        {walletVerifyError && (
+          <div
+            role="alert"
+            className="rounded-xl px-4 py-2.5 border border-[#D81B80]/40 bg-[#D81B80]/10 font-body text-xs text-[#D81B80]"
+          >
+            {walletVerifyError}
+          </div>
+        )}
 
         {!connected || !publicKey ? (
           <p className="font-body text-xs text-[#4B4039]">
@@ -1054,6 +1103,94 @@ export function PortfolioView({
                 </div>
               </div>
             ))}
+          </div>
+        )}
+      </section>
+
+      {/* Atomic Events Ledger */}
+      <section
+        aria-label="Atomic Events"
+        data-testid="portfolio-atomic-events"
+        className="mm-glass-card rounded-2xl p-5 sm:p-6 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <h2 className="font-heading text-base font-bold text-[#1F1916]">
+              Atomic Events
+            </h2>
+            <p className="font-body text-xs text-[#4B4039]">
+              Live journal of your publish, mint, purchase, cancel, and wallet verification events.
+            </p>
+          </div>
+          <span className="font-heading text-xs font-semibold text-[#6C5E54] tabular-nums">
+            {atomicEvents.length} {atomicEvents.length === 1 ? 'event' : 'events'}
+          </span>
+        </div>
+
+        {atomicEvents.length === 0 ? (
+          <p className="font-body text-xs text-[#4B4039]">
+            No atomic events recorded yet. Publishing a listing, self-minting, buying an edition, or verifying your wallet logs here.
+          </p>
+        ) : (
+          <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
+            {atomicEvents.slice(0, 20).map((ev) => {
+              const stageLabel =
+                ev.stage === 'committed'
+                  ? 'Confirmed'
+                  : ev.stage === 'rolled_back'
+                    ? 'Cancelled'
+                    : ev.stage.charAt(0).toUpperCase() + ev.stage.slice(1);
+              const stageColor =
+                ev.stage === 'committed'
+                  ? 'text-[#16794F] bg-[#98E2C6]/45 border-[#16794F]/25'
+                  : ev.stage === 'rolled_back'
+                    ? 'text-[#D81B80] bg-[#D81B80]/10 border-[#D81B80]/30'
+                    : 'text-[#1F1916] bg-[#E8D8C3]/65 border-[#1F1916]/15';
+
+              return (
+                <div
+                  key={ev.id}
+                  data-testid={`atomic-event-row-${ev.id}`}
+                  className="rounded-xl bg-[#F1E5D5]/55 border border-[#FFF8EE]/75 p-3.5 flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`px-2 py-0.5 rounded-md border font-heading text-[10px] font-bold uppercase ${stageColor}`}
+                      >
+                        {stageLabel}
+                      </span>
+                      <span className="font-heading text-xs font-bold text-[#1F1916] truncate">
+                        {ev.editionCode} &middot; {ev.editionTitle}
+                      </span>
+                      <span className="font-heading text-[11px] text-[#6C5E54]">
+                        {ev.kind.replace(/_/g, ' ')}
+                      </span>
+                    </div>
+                    <p className="font-body text-xs text-[#4B4039]">{ev.detail}</p>
+                  </div>
+
+                  <div className="flex items-center gap-3 shrink-0">
+                    {ev.amountSol > 0 && (
+                      <span className="font-heading text-xs font-bold text-[#1F1916] tabular-nums">
+                        {formatSol(ev.amountSol, ev.amountSol < 0.1 ? 3 : 2)}
+                      </span>
+                    )}
+                    {ev.txSignature && (
+                      <ExplorerButtonGroup
+                        type="tx"
+                        target={ev.txSignature}
+                        variant="compact"
+                        titlePrefix="View receipt on"
+                      />
+                    )}
+                    <span className="font-heading text-[11px] text-[#6C5E54] whitespace-nowrap">
+                      {ev.timestampLabel || new Date(ev.timestampIso).toLocaleTimeString()}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </section>

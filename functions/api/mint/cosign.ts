@@ -29,7 +29,7 @@ const CosignMintSchema = z.object({
   selfMintOverheadLamports: z.number().int().positive().optional(),
   challengeToken: z.string().max(512).optional(),
   authMessage: z.string().max(512).optional(),
-  authSignatureBase58: z.string().max(128).optional(),
+  authSignatureBase58: z.string().max(256).optional(),
 });
 
 function fromBase64(b64: string): Uint8Array {

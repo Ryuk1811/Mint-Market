@@ -117,7 +117,7 @@ if (typeof window !== 'undefined') {
 
 export async function signInWithGoogle(): Promise<User | null> {
   const result = await signInWithPopup(auth, googleProvider);
-  await syncUserProfile(result.user);
+  void syncUserProfile(result.user);
   return result.user;
 }
 

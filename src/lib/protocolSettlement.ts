@@ -549,25 +549,7 @@ export async function verifyTransactionSettlementOnChain(
     return sigCheck;
   }
 
-  const rpcRes = await fetchJsonRpcWithFailover(rpcEndpoint, {
-    jsonrpc: '2.0',
-    id: `mm-tx-audit-${Date.now()}`,
-    method: 'getTransaction',
-    params: [
-      txSignature,
-      {
-        encoding: 'jsonParsed',
-        commitment: 'confirmed',
-        maxSupportedTransactionVersion: 0,
-      },
-    ],
-  });
-
-  if (!rpcRes.ok) {
-    return { confirmed: false, err: `Transaction verification failed (${rpcRes.status}).` };
-  }
-
-  const json = JSON.parse(rpcRes.bodyText) as {
+  let json: {
     result?: {
       blockTime?: number | null;
       meta?: {
@@ -582,10 +564,44 @@ export async function verifyTransactionSettlementOnChain(
       };
     } | null;
     error?: { message?: string };
-  };
+  } = {};
 
-  if (json.error) {
-    return { confirmed: false, err: json.error.message ?? 'Solana transaction check failed.' };
+  const retryDelaysMs = [0, 450, 750, 1100, 1500];
+  for (let attempt = 0; attempt < retryDelaysMs.length; attempt++) {
+    if (retryDelaysMs[attempt] > 0) {
+      await new Promise((r) => setTimeout(r, retryDelaysMs[attempt]));
+    }
+    const rpcRes = await fetchJsonRpcWithFailover(rpcEndpoint, {
+      jsonrpc: '2.0',
+      id: `mm-tx-audit-${Date.now()}-${attempt}`,
+      method: 'getTransaction',
+      params: [
+        txSignature,
+        {
+          encoding: 'jsonParsed',
+          commitment: 'confirmed',
+          maxSupportedTransactionVersion: 0,
+        },
+      ],
+    });
+
+    if (!rpcRes.ok) {
+      if (attempt === retryDelaysMs.length - 1) {
+        return { confirmed: false, err: `Transaction verification failed (${rpcRes.status}).` };
+      }
+      continue;
+    }
+
+    json = JSON.parse(rpcRes.bodyText) as typeof json;
+    if (json.error) {
+      if (attempt === retryDelaysMs.length - 1) {
+        return { confirmed: false, err: json.error.message ?? 'Solana transaction check failed.' };
+      }
+      continue;
+    }
+    if (json.result && json.result.meta) {
+      break;
+    }
   }
 
   const txResult = json.result;

@@ -8,6 +8,7 @@ import {
   ChevronUp,
   Hammer,
   Image as ImageIcon,
+  LogIn,
   Plus,
   Trash2,
   Upload,
@@ -31,6 +32,7 @@ import {
   checkSha256DuplicateInFirestore,
   commitListingSettlement,
   getFirebaseIdToken,
+  persistAtomicEvent,
   persistCreatorSelfMint,
   publishAuthOnlyListingToBackend,
 } from '../lib/firestoreLedger';
@@ -90,6 +92,7 @@ interface MintMachineViewProps {
   nextSequenceNumber: number;
   onNavigate: (tab: NavTabId) => void;
   onNavigateUrl?: (url: string) => void;
+  atomicEvents?: readonly AtomicEventEntry[];
   onAtomicEvent: (event: AtomicEventEntry) => void;
   isSignedIn: boolean;
   onRequireSignIn: () => void;
@@ -103,6 +106,7 @@ export function MintMachineView({
   nextSequenceNumber,
   onNavigate,
   onNavigateUrl,
+  atomicEvents = [],
   onAtomicEvent,
   isSignedIn,
   onRequireSignIn,
@@ -171,6 +175,7 @@ export function MintMachineView({
       });
     }
   }, [config.priceSol]);
+
   const autoFilledBeneficiaryRef = useRef<string | null>(null);
   useEffect(() => {
     const pubkeyStr = publicKey ? publicKey.toBase58() : null;
@@ -209,6 +214,11 @@ export function MintMachineView({
     [priceInput]
   );
 
+  const activeListingPriceSol =
+    priceValidation.valid && typeof priceValidation.numericValue === 'number'
+      ? priceValidation.numericValue
+      : config.priceSol;
+
   const beneficiaryTrimmed = config.beneficiaryAddress.trim();
   const beneficiaryValid = useMemo(
     () => beneficiaryTrimmed.length > 0 && isValidSolanaAddress(beneficiaryTrimmed),
@@ -223,6 +233,7 @@ export function MintMachineView({
         walletConnected: connected,
         solBalance,
         selfMintTotalSol: SELF_MINT_TOTAL_SOL,
+        listingPriceSol: activeListingPriceSol,
         submitting,
         uploadingMedia,
       }),
@@ -231,6 +242,7 @@ export function MintMachineView({
       isSignedIn,
       connected,
       solBalance,
+      activeListingPriceSol,
       submitting,
       uploadingMedia,
     ]
@@ -421,16 +433,82 @@ export function MintMachineView({
   const handlePublishSubmit = async () => {
     setActionError('');
 
-    // Opposite strict access gates by mode — prompt immediately if the user clicks
-    // "Sign In to Publish" or "Connect Wallet to Mint" so actions are never dead ends.
-    if (config.publishMode === 'mintmarket-listing') {
+    const isListingMode = config.publishMode === 'mintmarket-listing';
+    const cleanName = config.name.trim();
+    const cleanCraftedBy = config.craftedBy.trim();
+    const cleanSidenote = config.sidenote.trim();
+    const cleanBeneficiary = config.beneficiaryAddress.trim();
+    const code = `MM-${String(nextSequenceNumber).padStart(3, '0')}`;
+    const eventId = `ev-studio-${Date.now()}`;
+    const kind: AtomicEventEntry['kind'] = isListingMode ? 'LAZY_LIST' : 'SELF_MINT';
+    const publishedAtIso = new Date().toISOString();
+    const validatedPrice = isListingMode
+      ? priceValidation.numericValue ?? MIN_LISTING_PRICE_SOL
+      : SELF_MINT_TOTAL_SOL;
+    const listingPriceSol = Math.max(MIN_LISTING_PRICE_SOL, Number(validatedPrice.toFixed(4)));
+    const initialWalletAddress = isListingMode
+      ? cleanBeneficiary || publicKey?.toBase58() || 'pending'
+      : publicKey?.toBase58() || 'pending';
+
+    const buildStudioEvent = (
+      stage: AtomicEventStage,
+      detail: string,
+      extra?: {
+        walletAddress?: string;
+        txSignature?: string;
+        assetAddress?: string;
+      }
+    ): AtomicEventEntry => ({
+      id: eventId,
+      kind,
+      stage,
+      platformName: MINT_MARKET_PLATFORM_NAME,
+      platformLogoUrl: MINT_MARKET_PUBLIC_LOGO_URL,
+      editionTitle: cleanName || 'Untitled Artwork',
+      editionCode: code,
+      amountSol: isListingMode ? listingPriceSol : SELF_MINT_TOTAL_SOL,
+      lamports: isListingMode ? Math.round(listingPriceSol * 1_000_000_000) : 25_000_000,
+      walletAddress: extra?.walletAddress ?? initialWalletAddress,
+      detail,
+      txSignature: extra?.txSignature,
+      assetAddress: extra?.assetAddress,
+      timestampIso: publishedAtIso,
+      timestampLabel: 'Just now',
+    });
+
+    const pushStageEvent = (
+      stage: AtomicEventStage,
+      detail: string,
+      extra?: {
+        walletAddress?: string;
+        txSignature?: string;
+        assetAddress?: string;
+      }
+    ): AtomicEventEntry => {
+      setLiveStageMsg(stage === 'committed' || stage === 'rolled_back' ? '' : detail);
+      const ev = buildStudioEvent(stage, detail, extra);
+      onAtomicEvent(ev);
+      return ev;
+    };
+
+    pushStageEvent(
+      'preparing',
+      isListingMode ? 'Validating Mint Market listing request...' : 'Validating Self Mint request...'
+    );
+
+    if (isListingMode) {
       if (!isSignedIn) {
-        setActionError('Sign in to publish your listing with zero upfront fees.');
+        const msg = 'Sign in to publish your listing with zero upfront fees.';
+        setActionError(msg);
+        pushStageEvent('rolled_back', msg);
         onRequireSignIn();
         return;
       }
     } else {
       if (!connected || !publicKey) {
+        const msg = 'Connect a Solana wallet to mint directly to your wallet.';
+        setActionError(msg);
+        pushStageEvent('rolled_back', msg);
         openWalletModal({
           title: 'Connect Solana Wallet',
         });
@@ -438,15 +516,12 @@ export function MintMachineView({
       }
       if (machineActionState.isLowBalance && machineActionState.gateNotice) {
         setActionError(machineActionState.gateNotice);
+        pushStageEvent('rolled_back', machineActionState.gateNotice);
         return;
       }
     }
 
     const errors: typeof fieldErrors = {};
-    const cleanName = config.name.trim();
-    const cleanCraftedBy = config.craftedBy.trim();
-    const cleanSidenote = config.sidenote.trim();
-    const cleanBeneficiary = config.beneficiaryAddress.trim();
 
     if (!config.uploadedMedia) {
       errors.media =
@@ -461,10 +536,10 @@ export function MintMachineView({
     if (!cleanSidenote) {
       errors.sidenote = 'Add a description for this artwork.';
     }
-    if (!cleanBeneficiary || !isValidSolanaAddress(cleanBeneficiary)) {
-      errors.beneficiaryAddress = 'Enter a valid Solana wallet address.';
-    }
-    if (config.publishMode === 'mintmarket-listing') {
+    if (isListingMode) {
+      if (!cleanBeneficiary || !isValidSolanaAddress(cleanBeneficiary)) {
+        errors.beneficiaryAddress = 'Enter a valid Solana wallet address.';
+      }
       const check = validateListingPriceInput(priceInput, MIN_LISTING_PRICE_SOL);
       if (!check.valid) {
         errors.priceSol =
@@ -478,18 +553,19 @@ export function MintMachineView({
       'name',
       'craftedBy',
       'sidenote',
-      'beneficiaryAddress',
-      'priceSol',
+      ...(isListingMode ? (['beneficiaryAddress', 'priceSol'] as const) : []),
     ];
     const firstInvalidKey = orderedErrorKeys.find((k) => Boolean(errors[k]));
     if (firstInvalidKey) {
       const errorCount = orderedErrorKeys.filter((k) => Boolean(errors[k])).length;
       const firstMessage = errors[firstInvalidKey]!;
-      setActionError(
+      const summaryMessage =
         errorCount > 1
           ? `${firstMessage} (${errorCount - 1} other field${errorCount > 2 ? 's' : ''} also need attention.)`
-          : firstMessage
-      );
+          : firstMessage;
+      setActionError(summaryMessage);
+      pushStageEvent('rolled_back', summaryMessage);
+
       if (firstInvalidKey === 'media') {
         artworkStageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       } else if (firstInvalidKey === 'beneficiaryAddress') {
@@ -514,66 +590,29 @@ export function MintMachineView({
     const media = config.uploadedMedia!;
     const dupFs = await checkSha256DuplicateInFirestore(media.sha256);
     if (dupFs.duplicate) {
-      setActionError(
+      const dupMsg =
         dupFs.status === 'minted'
           ? 'This 1-of-1 artwork has already been minted.'
-          : 'An active Mint Market listing already exists for this artwork.'
-      );
+          : 'An active Mint Market listing already exists for this artwork.';
+      setActionError(dupMsg);
+      pushStageEvent('rolled_back', dupMsg);
       return;
     }
 
-    const authToken =
-      config.publishMode === 'mintmarket-listing' ? await getFirebaseIdToken() : undefined;
-    if (config.publishMode === 'mintmarket-listing' && !authToken) {
-      setActionError('Sign in to publish your listing with zero upfront fees.');
+    const authToken = isListingMode ? await getFirebaseIdToken() : undefined;
+    if (isListingMode && !authToken) {
+      const msg = 'Sign in to publish your listing with zero upfront fees.';
+      setActionError(msg);
+      pushStageEvent('rolled_back', msg);
       onRequireSignIn();
       return;
     }
-    const actorAddress =
-      config.publishMode === 'mintmarket-listing'
-        ? cleanBeneficiary
-        : publicKey!.toBase58();
+
+    // In Self Mint mode, recipient is strictly the connected wallet itself (no manual beneficiary field).
+    const actorAddress = isListingMode ? cleanBeneficiary : publicKey!.toBase58();
     const listingId = crypto.randomUUID();
-    const code = `MM-${String(nextSequenceNumber).padStart(3, '0')}`;
     const origin =
       typeof window !== 'undefined' ? window.location.origin : 'https://mintmarket.org';
-    const validatedPrice =
-      config.publishMode === 'mintmarket-listing'
-        ? priceValidation.numericValue ?? MIN_LISTING_PRICE_SOL
-        : SELF_MINT_TOTAL_SOL;
-    const listingPriceSol = Math.max(MIN_LISTING_PRICE_SOL, Number(validatedPrice.toFixed(4)));
-    const publishedAtIso = new Date().toISOString();
-
-    const eventId = `ev-studio-${Date.now()}`;
-    const kind = config.publishMode === 'mintmarket-listing' ? 'LAZY_LIST' : 'SELF_MINT';
-
-    const pushStageEvent = (
-      stage: AtomicEventStage,
-      detail: string,
-      extra?: { txSignature?: string; assetAddress?: string }
-    ) => {
-      setLiveStageMsg(detail);
-      onAtomicEvent({
-        id: eventId,
-        kind,
-        stage,
-        platformName: MINT_MARKET_PLATFORM_NAME,
-        platformLogoUrl: MINT_MARKET_PUBLIC_LOGO_URL,
-        editionTitle: cleanName,
-        editionCode: code,
-        amountSol: config.publishMode === 'mintmarket-listing' ? listingPriceSol : SELF_MINT_TOTAL_SOL,
-        lamports:
-          config.publishMode === 'mintmarket-listing'
-            ? Math.round(listingPriceSol * 1_000_000_000)
-            : 25_000_000,
-        walletAddress: actorAddress,
-        detail,
-        txSignature: extra?.txSignature,
-        assetAddress: extra?.assetAddress,
-        timestampIso: publishedAtIso,
-        timestampLabel: 'Just now',
-      });
-    };
 
     setSubmitting(true);
     setMintConfirmation(null);
@@ -592,7 +631,7 @@ export function MintMachineView({
         }
       }
 
-      if (config.publishMode === 'mintmarket-listing') {
+      if (isListingMode) {
         let uploadedFreshMediaKey: string | undefined;
 
         if (!activeMedia.objectKey) {
@@ -601,7 +640,9 @@ export function MintMachineView({
           }
 
           setUploadingMedia(true);
-          pushStageEvent('preparing', 'Securing artwork media to storage...');
+          pushStageEvent('preparing', 'Securing artwork media to storage...', {
+            walletAddress: actorAddress,
+          });
 
           try {
             let challengeToken: string | undefined;
@@ -609,19 +650,12 @@ export function MintMachineView({
             let authSignatureBase58: string | undefined;
 
             if (!authToken && connected && publicKey && signMessage) {
-              try {
-                const ch = await fetchServerSecurityChallenge('upload');
-                if (ch) {
-                  challengeToken = ch.challengeToken;
-                  authMessage = `Mint Market security challenge authorization\nPurpose: upload\nNonce: ${ch.nonce}\nPubkey: ${publicKey.toBase58()}\nTimestamp: ${Date.now()}`;
-                  const sig = await signMessage(new TextEncoder().encode(authMessage));
-                  authSignatureBase58 = bs58.encode(sig);
-                }
-              } catch {
-                setActionError(
-                  'Wallet signature was declined. Please approve the confirmation prompt in your wallet to continue.'
-                );
-                return;
+              const ch = await fetchServerSecurityChallenge('upload');
+              if (ch) {
+                challengeToken = ch.challengeToken;
+                authMessage = `Mint Market security challenge authorization\nPurpose: upload\nNonce: ${ch.nonce}\nPubkey: ${publicKey.toBase58()}\nTimestamp: ${Date.now()}`;
+                const sig = await signMessage(new TextEncoder().encode(authMessage));
+                authSignatureBase58 = bs58.encode(sig);
               }
             }
 
@@ -683,7 +717,9 @@ export function MintMachineView({
           }
         }
 
-        pushStageEvent('preparing', 'Publishing your 1-of-1 listing...');
+        pushStageEvent('signing', 'Verifying and sealing 1-of-1 listing on Mint Market...', {
+          walletAddress: actorAddress,
+        });
 
         const metadata = buildStandardMetadataPayload({
           origin,
@@ -693,7 +729,7 @@ export function MintMachineView({
           sidenote: cleanSidenote,
           craftedBy: cleanCraftedBy,
           nftType: config.nftType,
-          beneficiaryAddress: cleanBeneficiary,
+          beneficiaryAddress: actorAddress,
           imageUrl: activeMedia.url,
           imageMimeType: activeMedia.mimeType,
           externalUrl: config.externalUrl,
@@ -710,7 +746,7 @@ export function MintMachineView({
           craftedBy: cleanCraftedBy,
           sidenote: cleanSidenote,
           protocol: 'solana',
-          beneficiaryAddress: cleanBeneficiary,
+          beneficiaryAddress: actorAddress,
           priceSol: listingPriceSol,
           supplyCap: 1,
           royaltyBps: 0,
@@ -759,17 +795,32 @@ export function MintMachineView({
           }
           throw publishErr;
         }
-        pushStageEvent('committed', `Published ${persistedEdition.title} (${code}) to Mint Market.`);
+
+        const committedEvent = pushStageEvent(
+          'committed',
+          `Published ${persistedEdition.title} (${code}) to Mint Market.`,
+          { walletAddress: actorAddress }
+        );
         await deleteDraftMediaFromIdb(activeMedia.draftMediaId);
         clearPersistedStudioDraft(activeMedia.draftMediaId);
         const currentPersisted = loadPersistedAppState();
+        const nextCachedEvents = [
+          committedEvent,
+          ...currentPersisted.cachedAtomicEvents.filter((e) => e.id !== committedEvent.id),
+        ].slice(0, 60);
         savePersistedAppState({
           cachedEditions: [
             persistedEdition,
             ...currentPersisted.cachedEditions.filter((e) => e.id !== persistedEdition.id),
           ],
+          cachedAtomicEvents: nextCachedEvents,
           studioConfig: DEFAULT_STUDIO_CONFIG,
         });
+        await Promise.race([
+          persistAtomicEvent(committedEvent),
+          new Promise<void>((resolve) => setTimeout(resolve, 1400)),
+        ]);
+
         onChangeConfig(DEFAULT_STUDIO_CONFIG);
         onLazyListed(persistedEdition);
         const listingPath = getMarketListingPath(persistedEdition);
@@ -807,7 +858,7 @@ export function MintMachineView({
           craftedBy: cleanCraftedBy,
           nftType: config.nftType,
           sidenote: cleanSidenote,
-          beneficiaryAddress: cleanBeneficiary,
+          beneficiaryAddress: actorAddress,
           imageUrl: safePreviewUri,
           imageMimeType: activeMedia.mimeType,
           imageDataBase64: activeMedia.dataBase64,
@@ -818,7 +869,8 @@ export function MintMachineView({
           sha256: activeMedia.sha256,
           authToken,
           origin,
-          onStage: (stage, detail) => pushStageEvent(stage, detail),
+          onStage: (stage, detail) =>
+            pushStageEvent(stage, detail, { walletAddress: actorAddress }),
         });
 
         const purgeInfo = await commitListingSettlement(listingId, {
@@ -840,6 +892,7 @@ export function MintMachineView({
           'committed',
           `Minted ${cleanName} (${code}) directly to wallet.`,
           {
+            walletAddress: actorAddress,
             txSignature: minted.txSignature,
             assetAddress: minted.assetAddress,
           }
@@ -856,7 +909,7 @@ export function MintMachineView({
           craftedBy: cleanCraftedBy,
           sidenote: cleanSidenote,
           protocol: 'solana',
-          beneficiaryAddress: cleanBeneficiary,
+          beneficiaryAddress: actorAddress,
           priceSol: SELF_MINT_TOTAL_SOL,
           supplyCap: 1,
           royaltyBps: 0,
@@ -920,14 +973,23 @@ export function MintMachineView({
         'Mint Machine request could not be completed.'
       );
       setActionError(formatted.display);
-      pushStageEvent('rolled_back', formatted.display);
+      pushStageEvent('rolled_back', formatted.display, { walletAddress: actorAddress });
     } finally {
       setSubmitting(false);
     }
   };
 
+  const renderPrimaryActionIcon = () => {
+    if (config.publishMode === 'mintmarket-listing') {
+      return isSignedIn ? <UploadCloud size={15} /> : <LogIn size={15} />;
+    }
+    return connected ? <Hammer size={15} /> : <Wallet size={15} />;
+  };
+
+  const recentStudioEvents = useMemo(() => atomicEvents.slice(0, 6), [atomicEvents]);
+
   return (
-    <div className="mm-page-shell pt-2 pb-[clamp(2.5rem,6vw,4rem)] space-y-6">
+    <div className="mm-page-shell pt-2 pb-[clamp(2.5rem,6vw,4rem)] space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
           <h1 className="font-heading text-2xl sm:text-3xl font-bold text-[#1F1916]">
@@ -939,25 +1001,27 @@ export function MintMachineView({
         </div>
       </div>
 
+      {/* 2-Window Tidally Locked Studio Workbench */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-[clamp(1.25rem,2.4vw,1.75rem)] items-start">
-        {/* Left Stage: Artwork Upload & Live Canvas Preview (tidally locked on desktop scroll) */}
-        <div
+        {/* Section 1: Artwork Window (tidally locked alongside Details Panel on desktop) */}
+        <section
           ref={artworkStageRef}
+          aria-label="Artwork Window"
           data-testid="mint-machine-artwork-stage"
           style={{ top: 'var(--mm-nav-clearance, 4.5rem)' }}
-          className="lg:col-span-7 lg:sticky lg:self-start flex flex-col gap-5"
+          className="lg:col-span-7 lg:sticky lg:self-start lg:h-[calc(100dvh-var(--mm-nav-clearance,4.5rem)-1.75rem)] lg:min-h-[34rem] lg:max-h-[46rem]"
         >
-          <div className="mm-glass-card rounded-2xl p-5 sm:p-6 space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <span className="px-2.5 py-1 rounded-lg bg-[#1F1916] text-[#FFF9FB] font-heading text-xs font-bold">
+          <div className="mm-glass-card rounded-2xl p-5 sm:p-6 h-full flex flex-col justify-between gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="px-2.5 py-1 rounded-lg bg-[#1F1916] text-[#FFF9FB] font-heading text-xs font-bold shrink-0">
                   MM-{String(nextSequenceNumber).padStart(3, '0')}
                 </span>
-                <span className="font-heading text-sm font-bold text-[#1F1916]">
+                <span className="font-heading text-sm font-bold text-[#1F1916] truncate">
                   {config.name.trim() || 'Untitled Artwork'}
                 </span>
               </div>
-              <div className="flex items-center gap-2 font-heading text-xs font-semibold text-[#1F1916]">
+              <div className="flex items-center gap-2 font-heading text-xs font-semibold text-[#1F1916] shrink-0">
                 <span
                   aria-hidden="true"
                   className="w-2.5 h-2.5 rounded-[3px] shrink-0"
@@ -984,7 +1048,7 @@ export function MintMachineView({
                   void handleSelectedFile(dropped);
                 }
               }}
-              className={`mm-glass-well relative rounded-2xl p-4 sm:p-6 flex flex-col items-center justify-center gap-4 min-h-[clamp(16rem,36dvh,24rem)] border-2 border-dashed transition-colors ${
+              className={`mm-glass-well relative flex-1 min-h-[clamp(16rem,38dvh,26rem)] rounded-2xl p-4 sm:p-6 flex flex-col items-center justify-center gap-4 border-2 border-dashed transition-colors ${
                 dragActive ? 'border-[#D81B80] bg-[#98E2C6]/25' : 'border-[#1F1916]/15'
               }`}
             >
@@ -1010,8 +1074,8 @@ export function MintMachineView({
                   alt={config.name.trim() || config.uploadedMedia.fileName || 'Uploaded artwork preview'}
                   initialWidth={config.uploadedMedia.width}
                   initialHeight={config.uploadedMedia.height}
-                  maxHeightPx={280}
-                  maxViewportHeightRatio={0.3}
+                  maxHeightPx={320}
+                  maxViewportHeightRatio={0.36}
                   isVectorSvg={config.uploadedMedia.mimeType === 'image/svg+xml'}
                   fallbackTitle={config.name.trim() || config.uploadedMedia.fileName || 'Artwork preview'}
                   frameClassName="opacity-100 shadow-md"
@@ -1089,392 +1153,35 @@ export function MintMachineView({
               )}
             </div>
           </div>
-        </div>
+        </section>
 
-        {/* Right Parameter Stack */}
-        <div className="lg:col-span-5 flex flex-col gap-5">
-          {/* Artwork Details */}
-          <div className="mm-glass-card rounded-2xl p-5 space-y-4">
-            <h2 className="font-heading text-sm font-bold text-[#1F1916]">
-              Artwork Details
-            </h2>
-
-            <div ref={titleWrapRef}>
-              <TextField
-                label="Title"
-                maxLength={32}
-                value={config.name}
-                onChange={(val) => {
-                  setFieldErrors((prev) => ({ ...prev, name: undefined }));
-                  onChangeConfig((prev) => ({ ...prev, name: val }));
-                }}
-                width="100%"
-              />
-              {fieldErrors.name && (
-                <p className="mt-1 font-body text-xs text-[#D81B80]" role="alert">
-                  {fieldErrors.name}
-                </p>
-              )}
-            </div>
-
-            <div ref={craftedByWrapRef}>
-              <TextField
-                label="Creator"
-                maxLength={64}
-                value={config.craftedBy}
-                onChange={(val) => {
-                  setFieldErrors((prev) => ({ ...prev, craftedBy: undefined }));
-                  onChangeConfig((prev) => ({ ...prev, craftedBy: val }));
-                }}
-                width="100%"
-              />
-              {fieldErrors.craftedBy && (
-                <p className="mt-1 font-body text-xs text-[#D81B80]" role="alert">
-                  {fieldErrors.craftedBy}
-                </p>
-              )}
-            </div>
-
-            <div className="space-y-2">
-              <span className="block font-heading text-xs font-semibold text-[#1F1916]">
-                Category
-              </span>
-              <div
-                role="radiogroup"
-                aria-label="Category"
-                className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,7.25rem),1fr))] gap-2"
-              >
-                {NFT_TYPES.map((typeItem) => {
-                  const selected = config.nftType === typeItem.id;
-                  return (
-                    <button
-                      key={typeItem.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      onClick={() =>
-                        onChangeConfig((prev) => ({ ...prev, nftType: typeItem.id }))
-                      }
-                      className={`px-3 py-2 rounded-xl border text-left font-heading text-xs flex items-center gap-2 cursor-pointer transition-all ${
-                        selected
-                          ? 'bg-[#1F1916] text-[#FFF9FB] border-[#1F1916] shadow-xs font-semibold'
-                          : 'bg-[#E8D8C3]/55 text-[#1F1916] border-[#FFF8EE]/65 hover:bg-[#98E2C6]/35'
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="w-2.5 h-2.5 rounded-[3px] shrink-0"
-                        style={{
-                          backgroundColor: typeItem.indicatorHex,
-                          border: typeItem.borderHex
-                            ? `1px solid ${selected ? '#FFF9FB' : typeItem.borderHex}`
-                            : selected
-                              ? '1px solid rgba(255,249,251,0.4)'
-                              : undefined,
-                        }}
-                      />
-                      <span className="truncate">{typeItem.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="font-body text-[11px] text-[#4B4039]">{activeTypeMeta.tagline}</p>
-            </div>
-
-            <div ref={sidenoteWrapRef}>
-              <TextArea
-                label="Description"
-                maxLength={1000}
-                value={config.sidenote}
-                onChange={(val) => {
-                  setFieldErrors((prev) => ({ ...prev, sidenote: undefined }));
-                  onChangeConfig((prev) => ({ ...prev, sidenote: val }));
-                }}
-                width="100%"
-              />
-              {fieldErrors.sidenote && (
-                <p className="mt-1 font-body text-xs text-[#D81B80]" role="alert">
-                  {fieldErrors.sidenote}
-                </p>
-              )}
-            </div>
-
-            <div className="pt-2 border-t border-[#1F1916]/10">
-              <button
-                type="button"
-                onClick={() => setOptionalOpen((prev) => !prev)}
-                aria-expanded={optionalOpen}
-                className="w-full flex items-center justify-between font-heading text-xs font-semibold text-[#4B4039] hover:text-[#1F1916] cursor-pointer py-1"
-              >
-                <span>Additional Details (Symbol, Link, Traits)</span>
-                {optionalOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-              </button>
-
-              {optionalOpen && (
-                <div className="mt-3 space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <TextField
-                      label="Symbol (Optional)"
-                      maxLength={10}
-                      value={config.symbol}
-                      onChange={(val) => onChangeConfig((prev) => ({ ...prev, symbol: val }))}
-                      width="100%"
-                    />
-                    <TextField
-                      label="Website (Optional)"
-                      value={config.externalUrl}
-                      onChange={(val) =>
-                        onChangeConfig((prev) => ({ ...prev, externalUrl: val }))
-                      }
-                      width="100%"
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="font-heading text-[11px] font-semibold text-[#4B4039]">
-                        Traits
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onChangeConfig((prev) => ({
-                            ...prev,
-                            customTraits: [
-                              ...prev.customTraits,
-                              { trait_type: '', value: '' },
-                            ].slice(0, 8),
-                          }))
-                        }
-                        className="inline-flex items-center gap-1 font-heading text-[11px] font-semibold text-[#D81B80] cursor-pointer hover:underline"
-                      >
-                        <Plus size={12} />
-                        <span>Add Trait</span>
-                      </button>
-                    </div>
-
-                    {config.customTraits.map((trait, index) => (
-                      <div key={index} className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          placeholder="Trait name"
-                          value={trait.trait_type}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            onChangeConfig((prev) => {
-                              const next = [...prev.customTraits];
-                              next[index] = { ...next[index], trait_type: val };
-                              return { ...prev, customTraits: next };
-                            });
-                          }}
-                          className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-[#FFF8EE]/70 border border-[#1F1916]/15 font-body text-xs text-[#1F1916]"
-                        />
-                        <input
-                          type="text"
-                          placeholder="Value"
-                          value={trait.value}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            onChangeConfig((prev) => {
-                              const next = [...prev.customTraits];
-                              next[index] = { ...next[index], value: val };
-                              return { ...prev, customTraits: next };
-                            });
-                          }}
-                          className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-[#FFF8EE]/70 border border-[#1F1916]/15 font-body text-xs text-[#1F1916]"
-                        />
-                        <button
-                          type="button"
-                          aria-label="Remove trait"
-                          onClick={() =>
-                            onChangeConfig((prev) => ({
-                              ...prev,
-                              customTraits: prev.customTraits.filter((_, idx) => idx !== index),
-                            }))
-                          }
-                          className="p-1.5 rounded-lg text-[#6C5E54] hover:text-[#D81B80] cursor-pointer"
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Network, Payout & Listing Price */}
-          <div className="mm-glass-card rounded-2xl p-5 space-y-4">
-            <h2 className="font-heading text-sm font-bold text-[#1F1916]">
-              Payout &amp; Pricing
-            </h2>
-
-            <div className="space-y-1.5">
-              <span className="block font-heading text-xs font-semibold text-[#1F1916]">
-                Network
-              </span>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  aria-pressed="true"
-                  data-testid="protocol-solana-btn"
-                  onClick={() => onChangeConfig((prev) => ({ ...prev, protocol: 'solana' }))}
-                  className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#1F1916] text-[#FFF9FB] border border-[#FFF8EE]/35 font-heading text-xs font-semibold cursor-pointer shadow-sm"
-                >
-                  <svg
-                    width="16"
-                    height="14"
-                    viewBox="0 0 397.7 311.7"
-                    fill="none"
-                    aria-hidden="true"
-                  >
-                    <linearGradient id="mm-sol-grad" x1="0%" y1="100%" x2="100%" y2="0%">
-                      <stop offset="0%" stopColor="#98E2C6" />
-                      <stop offset="50%" stopColor="#5EEAD4" />
-                      <stop offset="100%" stopColor="#D81B80" />
-                    </linearGradient>
-                    <path
-                      d="M64.6 237.9c2.4-2.4 5.7-3.8 9.2-3.8h317.4c5.8 0 8.7 7 4.6 11.1l-62.7 62.7c-2.4 2.4-5.7 3.8-9.2 3.8H6.5c-5.8 0-8.7-7-4.6-11.1l62.7-62.7z"
-                      fill="url(#mm-sol-grad)"
-                    />
-                    <path
-                      d="M64.6 3.8C67.1 1.4 70.4 0 73.8 0h317.4c5.8 0 8.7 7 4.6 11.1l-62.7 62.7c-2.4 2.4-5.7 3.8-9.2 3.8H6.5c-5.8 0-8.7-7-4.6-11.1L64.6 3.8z"
-                      fill="url(#mm-sol-grad)"
-                    />
-                    <path
-                      d="M333.1 120.1c-2.4-2.4-5.7-3.8-9.2-3.8H6.5c-5.8 0-8.7 7-4.6 11.1l62.7 62.7c2.4 2.4 5.7 3.8 9.2 3.8h317.4c5.8 0 8.7-7 4.6-11.1l-62.7-62.7z"
-                      fill="url(#mm-sol-grad)"
-                    />
-                  </svg>
-                  <span>Solana</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <label
-                  htmlFor="beneficiary-address-input"
-                  className="font-heading text-xs font-semibold text-[#1F1916]"
-                >
-                  Payout Wallet Address
-                </label>
-                {publicKey && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const addr = publicKey.toBase58();
-                      setFieldErrors((prev) => ({ ...prev, beneficiaryAddress: undefined }));
-                      onChangeConfig((prev) => ({
-                        ...prev,
-                        beneficiaryAddress: addr,
-                      }));
-                    }}
-                    className="font-heading text-[11px] font-semibold text-[#D81B80] hover:underline cursor-pointer"
-                  >
-                    Use Connected ({truncateAddress(publicKey.toBase58(), 4, 4)})
-                  </button>
-                )}
-              </div>
-              <input
-                ref={beneficiaryInputRef}
-                id="beneficiary-address-input"
-                type="text"
-                placeholder="Enter Solana wallet address"
-                value={config.beneficiaryAddress}
-                onChange={(e) => {
-                  const nextVal = e.target.value;
-                  onChangeConfig((prev) => ({ ...prev, beneficiaryAddress: nextVal }));
-                  const clean = nextVal.trim();
-                  if (clean && !isValidSolanaAddress(clean)) {
-                    setFieldErrors((prev) => ({
-                      ...prev,
-                      beneficiaryAddress: 'Enter a valid Solana wallet address.',
-                    }));
-                  } else {
-                    setFieldErrors((prev) => ({ ...prev, beneficiaryAddress: undefined }));
-                  }
-                }}
-                aria-invalid={Boolean(fieldErrors.beneficiaryAddress) || (Boolean(beneficiaryTrimmed) && !beneficiaryValid)}
-                className={`w-full px-3.5 py-2.5 rounded-xl bg-[#FFF8EE]/80 border font-heading text-xs text-[#1F1916] focus:outline-none ${
-                  fieldErrors.beneficiaryAddress
-                    ? 'border-[#D81B80]'
-                    : 'border-[#1F1916]/18 focus:border-[#D81B80]'
-                }`}
-              />
-              {fieldErrors.beneficiaryAddress && (
-                <p className="font-body text-xs text-[#D81B80]" role="alert">
-                  {fieldErrors.beneficiaryAddress}
-                </p>
-              )}
-            </div>
-
-            {config.publishMode === 'mintmarket-listing' ? (
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="listing-price-input"
-                  className="block font-heading text-xs font-semibold text-[#1F1916]"
-                >
-                  Listing Price (SOL)
-                </label>
-                <div
-                  className={`flex items-center rounded-xl bg-[#FFF8EE]/80 border transition-colors ${
-                    fieldErrors.priceSol
-                      ? 'border-[#D81B80]'
-                      : 'border-[#1F1916]/18 focus-within:border-[#D81B80]'
-                  }`}
-                >
-                  <input
-                    ref={priceInputRef}
-                    id="listing-price-input"
-                    data-testid="listing-price-input"
-                    type="text"
-                    inputMode="decimal"
-                    autoComplete="off"
-                    placeholder="1.00"
-                    value={priceInput}
-                    onChange={(e) => handlePriceInputChange(e.target.value)}
-                    aria-invalid={Boolean(fieldErrors.priceSol)}
-                    className="w-full px-3.5 py-2.5 bg-transparent border-0 font-heading text-sm text-[#1F1916] tabular-nums focus:outline-none"
-                  />
-                  <span className="pr-3.5 font-heading text-xs font-semibold text-[#6C5E54] select-none shrink-0">
-                    SOL
-                  </span>
-                </div>
-                {fieldErrors.priceSol && (
-                  <p className="font-body text-xs text-[#D81B80]" role="alert">
-                    {fieldErrors.priceSol}
-                  </p>
-                )}
-              </div>
-            ) : (
-              <div className="rounded-xl bg-[#98E2C6]/30 border border-[#FFF8EE]/70 px-3.5 py-2.5 flex items-center justify-between gap-2 font-heading text-xs">
-                <span className="text-[#4B4039]">Minting Fee</span>
-                <span className="font-bold text-[#1F1916] tabular-nums">
-                  {SELF_MINT_TOTAL_SOL.toFixed(3)} SOL
-                </span>
-              </div>
-            )}
-          </div>
-
-          {/* Publishing Mode */}
-          <div className="mm-glass-mint rounded-2xl p-5 space-y-4">
-            <div className="space-y-2">
-              <span className="block font-heading text-xs font-bold text-[#1F1916]">
-                Publishing Mode
-              </span>
+        {/* Section 2: Details Panel (tidally locked height, selector on top, internal scroll view, single dynamic CTA at bottom) */}
+        <section
+          aria-label="Details Panel"
+          data-testid="mint-machine-details-panel"
+          style={{ top: 'var(--mm-nav-clearance, 4.5rem)' }}
+          className="lg:col-span-5 lg:sticky lg:self-start lg:h-[calc(100dvh-var(--mm-nav-clearance,4.5rem)-1.75rem)] lg:min-h-[34rem] lg:max-h-[46rem]"
+        >
+          <div className="mm-glass-card rounded-2xl h-full flex flex-col overflow-hidden">
+            {/* Top Bar: Mode Selector & Auth/Wallet Gate */}
+            <div className="shrink-0 p-4 sm:p-5 border-b border-[#1F1916]/12 bg-[#98E2C6]/22 space-y-3">
               <div
                 role="tablist"
                 aria-label="Publishing Mode"
-                className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#E8D8C3]/65 border border-[#FFF8EE]/60"
+                className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#E8D8C3]/75 border border-[#FFF8EE]/70"
               >
                 <button
                   type="button"
                   role="tab"
                   aria-selected={config.publishMode === 'mintmarket-listing'}
+                  data-testid="mint-mode-listing-tab"
                   onClick={() => {
                     setActionError('');
+                    setFieldErrors((prev) => ({
+                      ...prev,
+                      beneficiaryAddress: undefined,
+                      priceSol: undefined,
+                    }));
                     onChangeConfig((prev) => ({
                       ...prev,
                       publishMode: 'mintmarket-listing',
@@ -1492,9 +1199,18 @@ export function MintMachineView({
                   type="button"
                   role="tab"
                   aria-selected={config.publishMode === 'self-mint'}
+                  data-testid="mint-mode-self-mint-tab"
                   onClick={() => {
                     setActionError('');
-                    onChangeConfig((prev) => ({ ...prev, publishMode: 'self-mint' }));
+                    setFieldErrors((prev) => ({
+                      ...prev,
+                      beneficiaryAddress: undefined,
+                      priceSol: undefined,
+                    }));
+                    onChangeConfig((prev) => ({
+                      ...prev,
+                      publishMode: 'self-mint',
+                    }));
                   }}
                   className={`py-2 px-3 rounded-lg font-heading text-xs font-semibold cursor-pointer transition-all ${
                     config.publishMode === 'self-mint'
@@ -1506,216 +1222,667 @@ export function MintMachineView({
                 </button>
               </div>
 
-              <p className="font-body text-xs text-[#2A221D] leading-relaxed">
-                {config.publishMode === 'mintmarket-listing'
-                  ? 'List your 1-of-1 artwork with your account — no wallet connection or upfront fees required. An 8.1% marketplace fee applies when sold.'
-                  : 'Create your 1-of-1 artwork directly inside your connected Solana wallet for a fixed 0.025 SOL fee.'}
-              </p>
-            </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-body text-[11px] text-[#2A221D] leading-snug flex-1 min-w-0">
+                  {config.publishMode === 'mintmarket-listing'
+                    ? 'No upfront fees — list with your account (8.1% fee only when sold).'
+                    : 'Mint directly into your connected wallet for 0.025 SOL.'}
+                </p>
 
-            {config.publishMode === 'mintmarket-listing' && !isSignedIn && (
-              <div className="rounded-xl px-3.5 py-2.5 bg-[#FFF8EE]/75 border border-[#1F1916]/15 flex items-center justify-between gap-3">
-                <span className="font-body text-xs text-[#4B4039]">
-                  Sign in to publish and manage your listing.
-                </span>
-                <button
-                  type="button"
-                  onClick={onRequireSignIn}
-                  className="px-3 py-1.5 rounded-lg bg-[#1F1916] text-[#FFF9FB] font-heading text-[11px] font-semibold cursor-pointer shrink-0"
-                >
-                  Sign In
-                </button>
-              </div>
-            )}
-
-            {config.publishMode === 'self-mint' && !connected && (
-              <div className="rounded-xl px-3.5 py-2.5 bg-[#FFF8EE]/75 border border-[#1F1916]/15 flex items-center justify-between gap-3">
-                <span className="font-body text-xs text-[#4B4039]">
-                  Connect your Solana wallet to mint directly.
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    openWalletModal({
-                      title: 'Connect Solana Wallet',
-                    })
-                  }
-                  className="px-3 py-1.5 rounded-lg bg-[#1F1916] text-[#FFF9FB] font-heading text-[11px] font-semibold cursor-pointer shrink-0"
-                >
-                  Connect Wallet
-                </button>
-              </div>
-            )}
-
-            {config.publishMode === 'self-mint' && connected && (
-              <div className="rounded-xl px-3.5 py-2.5 bg-[#FFF8EE]/75 border border-[#1F1916]/15 flex flex-wrap items-center justify-between gap-2">
-                <span className="font-heading text-xs font-semibold text-[#1F1916]">
-                  {wallet.wallet?.adapter.name ?? 'Solana Wallet'}: {truncateAddress(publicKey?.toBase58() ?? '', 4, 4)}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => openWalletModal()}
-                  className="font-heading text-[11px] font-semibold text-[#D81B80] hover:underline cursor-pointer"
-                >
-                  Switch Wallet
-                </button>
-              </div>
-            )}
-
-            {config.publishMode === 'self-mint' &&
-              machineActionState.isLowBalance &&
-              machineActionState.gateNotice && (
-                <div className="rounded-xl px-3.5 py-2.5 bg-[#D81B80]/10 border border-[#D81B80]/30 flex items-center gap-2 font-heading text-xs text-[#D81B80]">
-                  <AlertCircle size={14} className="shrink-0" />
-                  <span>{machineActionState.gateNotice}</span>
-                </div>
-              )}
-
-            <button
-              type="button"
-              disabled={machineActionState.disabled}
-              onClick={() => void handlePublishSubmit()}
-              data-testid="mint-machine-submit"
-              className={`relative overflow-hidden w-full py-3 px-5 rounded-xl font-heading text-xs sm:text-[13px] font-semibold inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg hover:brightness-105 transition-all disabled:opacity-60 ${
-                (config.publishMode === 'mintmarket-listing' && !isSignedIn) ||
-                (config.publishMode === 'self-mint' && !connected)
-                  ? 'bg-[#1F1916] text-[#FFF9FB]'
-                  : 'bg-[#D81B80] text-[#FFF9FB]'
-              }`}
-            >
-              {config.publishMode === 'mintmarket-listing' ? (
-                <UploadCloud size={15} />
-              ) : !connected ? (
-                <Wallet size={15} />
-              ) : (
-                <Hammer size={15} />
-              )}
-              <span>{machineActionState.buttonLabel}</span>
-            </button>
-
-            {liveStageMsg && submitting && (
-              <div className="flex items-center justify-between gap-2 rounded-xl bg-[#FFF8EE]/75 border border-[#1F1916]/12 px-3.5 py-2">
-                <p className="font-body text-xs text-[#1F1916]">{liveStageMsg}</p>
-                <BrandSignature logoSizeClassName="w-5 h-5" wordmarkSizeClassName="text-[11px]" />
-              </div>
-            )}
-
-            {actionError && (
-              <div
-                role="alert"
-                className="rounded-xl px-4 py-3 border border-[#D81B80]/40 bg-[#D81B80]/10 font-body text-xs text-[#D81B80] font-medium"
-              >
-                {actionError}
-              </div>
-            )}
-
-            {mintConfirmation && (
-              <div
-                role="status"
-                className="rounded-xl mm-glass-card px-4 py-3 space-y-2"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 font-heading text-xs font-semibold text-[#1F1916]">
-                    <span className="text-[#D81B80]">
-                      <Check size={14} />
-                    </span>
-                    <span>{mintConfirmation.message}</span>
-                  </div>
-                  <BrandSignature logoSizeClassName="w-5 h-5" wordmarkSizeClassName="text-[11px]" />
-                </div>
-                <div className="flex flex-wrap items-center gap-3 font-heading text-xs">
-                  {mintConfirmation.txSignature && (
-                    <div className="inline-flex items-center gap-1.5">
-                      <span className="text-[#4B4039] font-medium">Receipt:</span>
-                      <ExplorerButtonGroup
-                        type="tx"
-                        target={mintConfirmation.txSignature}
-                        variant="compact"
-                        titlePrefix="View transaction on"
-                      />
-                    </div>
-                  )}
-                  {mintConfirmation.assetAddress && (
-                    <div className="inline-flex items-center gap-1.5">
-                      <span className="text-[#4B4039] font-medium">Collectible:</span>
-                      <ExplorerButtonGroup
-                        type="address"
-                        target={mintConfirmation.assetAddress}
-                        variant="compact"
-                        titlePrefix="View collectible on"
-                      />
-                    </div>
-                  )}
-                  {mintConfirmation.listingPath && (
-                    <a
-                      href={mintConfirmation.listingPath}
-                      onClick={(e) => {
-                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-                        if (onNavigateUrl) {
-                          e.preventDefault();
-                          onNavigateUrl(mintConfirmation.listingPath!);
-                        }
-                      }}
-                      className="text-[#D81B80] font-semibold hover:underline"
+                {config.publishMode === 'mintmarket-listing' ? (
+                  !isSignedIn ? (
+                    <button
+                      type="button"
+                      onClick={onRequireSignIn}
+                      className="px-2.5 py-1 rounded-lg bg-[#1F1916] text-[#FFF9FB] font-heading text-[11px] font-semibold cursor-pointer shrink-0"
                     >
-                      Open Listing Page &rarr;
-                    </a>
-                  )}
-                  <a
-                    href="/market"
-                    onClick={(e) => {
-                      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-                      e.preventDefault();
-                      if (onNavigateUrl) onNavigateUrl('/market');
-                      else onNavigate('mint-market');
-                    }}
-                    className="text-[#D81B80] font-semibold hover:underline cursor-pointer"
-                  >
-                    View in Mint Market &rarr;
-                  </a>
-                  <a
-                    href="/portfolio"
-                    onClick={(e) => {
-                      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-                      e.preventDefault();
-                      if (onNavigateUrl) onNavigateUrl('/portfolio');
-                      else onNavigate('portfolio');
-                    }}
-                    className="text-[#1F1916] font-semibold hover:underline cursor-pointer"
-                  >
-                    Open Portfolio &rarr;
-                  </a>
+                      Sign In
+                    </button>
+                  ) : (
+                    <span className="font-heading text-[11px] font-semibold text-[#16794F] shrink-0">
+                      Signed In
+                    </span>
+                  )
+                ) : !connected ? (
                   <button
                     type="button"
-                    onClick={() => {
-                      const prevDraftId = configRef.current.uploadedMedia?.draftMediaId;
-                      if (configRef.current.uploadedMedia?.localBlobUrl?.startsWith('blob:')) {
-                        try {
-                          URL.revokeObjectURL(configRef.current.uploadedMedia.localBlobUrl);
-                        } catch {
-                          // Ignore
-                        }
-                      }
-                      clearPersistedStudioDraft(prevDraftId);
-                      setMintConfirmation(null);
-                      setActionError('');
-                      setFieldErrors({});
-                      onChangeConfig((prev) => ({
-                        ...prev,
-                        name: '',
-                        sidenote: '',
-                        uploadedMedia: null,
-                      }));
-                    }}
-                    className="inline-flex items-center gap-1 text-[#1F1916] font-semibold hover:text-[#D81B80] cursor-pointer"
+                    onClick={() =>
+                      openWalletModal({
+                        title: 'Connect Solana Wallet',
+                      })
+                    }
+                    className="px-2.5 py-1 rounded-lg bg-[#1F1916] text-[#FFF9FB] font-heading text-[11px] font-semibold cursor-pointer shrink-0"
                   >
-                    <span>Start New Artwork &rarr;</span>
+                    Connect Wallet
                   </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => openWalletModal()}
+                    className="font-heading text-[11px] font-semibold text-[#D81B80] hover:underline cursor-pointer shrink-0"
+                  >
+                    {truncateAddress(publicKey?.toBase58() ?? '', 4, 4)} &middot; Switch
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Internal Scroll View for All Artwork & Pricing Controls */}
+            <div
+              data-testid="mint-machine-details-scroll"
+              className="flex-1 min-h-0 lg:overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-5"
+            >
+              {/* Artwork Details */}
+              <div className="space-y-4">
+                <h2 className="font-heading text-sm font-bold text-[#1F1916]">
+                  Artwork Details
+                </h2>
+
+                <div ref={titleWrapRef}>
+                  <TextField
+                    label="Title"
+                    maxLength={32}
+                    value={config.name}
+                    onChange={(val) => {
+                      setFieldErrors((prev) => ({ ...prev, name: undefined }));
+                      onChangeConfig((prev) => ({ ...prev, name: val }));
+                    }}
+                    width="100%"
+                  />
+                  {fieldErrors.name && (
+                    <p className="mt-1 font-body text-xs text-[#D81B80]" role="alert">
+                      {fieldErrors.name}
+                    </p>
+                  )}
+                </div>
+
+                <div ref={craftedByWrapRef}>
+                  <TextField
+                    label="Creator"
+                    maxLength={64}
+                    value={config.craftedBy}
+                    onChange={(val) => {
+                      setFieldErrors((prev) => ({ ...prev, craftedBy: undefined }));
+                      onChangeConfig((prev) => ({ ...prev, craftedBy: val }));
+                    }}
+                    width="100%"
+                  />
+                  {fieldErrors.craftedBy && (
+                    <p className="mt-1 font-body text-xs text-[#D81B80]" role="alert">
+                      {fieldErrors.craftedBy}
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <span className="block font-heading text-xs font-semibold text-[#1F1916]">
+                    Category
+                  </span>
+                  <div
+                    role="radiogroup"
+                    aria-label="Category"
+                    className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,7.25rem),1fr))] gap-2"
+                  >
+                    {NFT_TYPES.map((typeItem) => {
+                      const selected = config.nftType === typeItem.id;
+                      return (
+                        <button
+                          key={typeItem.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          onClick={() =>
+                            onChangeConfig((prev) => ({ ...prev, nftType: typeItem.id }))
+                          }
+                          className={`px-3 py-2 rounded-xl border text-left font-heading text-xs flex items-center gap-2 cursor-pointer transition-all ${
+                            selected
+                              ? 'bg-[#1F1916] text-[#FFF9FB] border-[#1F1916] shadow-xs font-semibold'
+                              : 'bg-[#E8D8C3]/55 text-[#1F1916] border-[#FFF8EE]/65 hover:bg-[#98E2C6]/35'
+                          }`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="w-2.5 h-2.5 rounded-[3px] shrink-0"
+                            style={{
+                              backgroundColor: typeItem.indicatorHex,
+                              border: typeItem.borderHex
+                                ? `1px solid ${selected ? '#FFF9FB' : typeItem.borderHex}`
+                                : selected
+                                  ? '1px solid rgba(255,249,251,0.4)'
+                                  : undefined,
+                            }}
+                          />
+                          <span className="truncate">{typeItem.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="font-body text-[11px] text-[#4B4039]">{activeTypeMeta.tagline}</p>
+                </div>
+
+                <div ref={sidenoteWrapRef}>
+                  <TextArea
+                    label="Description"
+                    maxLength={1000}
+                    value={config.sidenote}
+                    onChange={(val) => {
+                      setFieldErrors((prev) => ({ ...prev, sidenote: undefined }));
+                      onChangeConfig((prev) => ({ ...prev, sidenote: val }));
+                    }}
+                    width="100%"
+                  />
+                  {fieldErrors.sidenote && (
+                    <p className="mt-1 font-body text-xs text-[#D81B80]" role="alert">
+                      {fieldErrors.sidenote}
+                    </p>
+                  )}
+                </div>
+
+                <div className="pt-2 border-t border-[#1F1916]/10">
+                  <button
+                    type="button"
+                    onClick={() => setOptionalOpen((prev) => !prev)}
+                    aria-expanded={optionalOpen}
+                    className="w-full flex items-center justify-between font-heading text-xs font-semibold text-[#4B4039] hover:text-[#1F1916] cursor-pointer py-1"
+                  >
+                    <span>Additional Details (Symbol, Link, Traits)</span>
+                    {optionalOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                  </button>
+
+                  {optionalOpen && (
+                    <div className="mt-3 space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <TextField
+                          label="Symbol (Optional)"
+                          maxLength={10}
+                          value={config.symbol}
+                          onChange={(val) => onChangeConfig((prev) => ({ ...prev, symbol: val }))}
+                          width="100%"
+                        />
+                        <TextField
+                          label="Website (Optional)"
+                          value={config.externalUrl}
+                          onChange={(val) =>
+                            onChangeConfig((prev) => ({ ...prev, externalUrl: val }))
+                          }
+                          width="100%"
+                        />
+                      </div>
+
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="font-heading text-[11px] font-semibold text-[#4B4039]">
+                            Traits
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onChangeConfig((prev) => ({
+                                ...prev,
+                                customTraits: [
+                                  ...prev.customTraits,
+                                  { trait_type: '', value: '' },
+                                ].slice(0, 8),
+                              }))
+                            }
+                            className="inline-flex items-center gap-1 font-heading text-[11px] font-semibold text-[#D81B80] cursor-pointer hover:underline"
+                          >
+                            <Plus size={12} />
+                            <span>Add Trait</span>
+                          </button>
+                        </div>
+
+                        {config.customTraits.map((trait, index) => (
+                          <div key={index} className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              placeholder="Trait name"
+                              value={trait.trait_type}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                onChangeConfig((prev) => {
+                                  const next = [...prev.customTraits];
+                                  next[index] = { ...next[index], trait_type: val };
+                                  return { ...prev, customTraits: next };
+                                });
+                              }}
+                              className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-[#FFF8EE]/70 border border-[#1F1916]/15 font-body text-xs text-[#1F1916]"
+                            />
+                            <input
+                              type="text"
+                              placeholder="Value"
+                              value={trait.value}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                onChangeConfig((prev) => {
+                                  const next = [...prev.customTraits];
+                                  next[index] = { ...next[index], value: val };
+                                  return { ...prev, customTraits: next };
+                                });
+                              }}
+                              className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-[#FFF8EE]/70 border border-[#1F1916]/15 font-body text-xs text-[#1F1916]"
+                            />
+                            <button
+                              type="button"
+                              aria-label="Remove trait"
+                              onClick={() =>
+                                onChangeConfig((prev) => ({
+                                  ...prev,
+                                  customTraits: prev.customTraits.filter((_, idx) => idx !== index),
+                                }))
+                              }
+                              className="p-1.5 rounded-lg text-[#6C5E54] hover:text-[#D81B80] cursor-pointer"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
-            )}
+
+              {/* Network, Payout & Pricing */}
+              <div className="pt-4 border-t border-[#1F1916]/12 space-y-4">
+                <h2 className="font-heading text-sm font-bold text-[#1F1916]">
+                  {config.publishMode === 'mintmarket-listing'
+                    ? 'Network, Payout & Pricing'
+                    : 'Network & Minting Fee'}
+                </h2>
+
+                <div className="space-y-1.5">
+                  <span className="block font-heading text-xs font-semibold text-[#1F1916]">
+                    Network
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      aria-pressed="true"
+                      data-testid="protocol-solana-btn"
+                      onClick={() => onChangeConfig((prev) => ({ ...prev, protocol: 'solana' }))}
+                      className="inline-flex items-center gap-2.5 px-4 py-2 rounded-xl bg-[#1F1916] text-[#FFF9FB] border border-[#FFF8EE]/35 font-heading text-xs font-semibold cursor-pointer shadow-sm"
+                    >
+                      <svg
+                        width="16"
+                        height="14"
+                        viewBox="0 0 397.7 311.7"
+                        fill="none"
+                        aria-hidden="true"
+                      >
+                        <linearGradient id="mm-sol-grad" x1="0%" y1="100%" x2="100%" y2="0%">
+                          <stop offset="0%" stopColor="#98E2C6" />
+                          <stop offset="50%" stopColor="#5EEAD4" />
+                          <stop offset="100%" stopColor="#D81B80" />
+                        </linearGradient>
+                        <path
+                          d="M64.6 237.9c2.4-2.4 5.7-3.8 9.2-3.8h317.4c5.8 0 8.7 7 4.6 11.1l-62.7 62.7c-2.4 2.4-5.7 3.8-9.2 3.8H6.5c-5.8 0-8.7-7-4.6-11.1l62.7-62.7z"
+                          fill="url(#mm-sol-grad)"
+                        />
+                        <path
+                          d="M64.6 3.8C67.1 1.4 70.4 0 73.8 0h317.4c5.8 0 8.7 7 4.6 11.1l-62.7 62.7c-2.4 2.4-5.7 3.8-9.2 3.8H6.5c-5.8 0-8.7-7-4.6-11.1L64.6 3.8z"
+                          fill="url(#mm-sol-grad)"
+                        />
+                        <path
+                          d="M333.1 120.1c-2.4-2.4-5.7-3.8-9.2-3.8H6.5c-5.8 0-8.7 7-4.6 11.1l62.7 62.7c2.4 2.4 5.7 3.8 9.2 3.8h317.4c5.8 0 8.7-7 4.6-11.1l-62.7-62.7z"
+                          fill="url(#mm-sol-grad)"
+                        />
+                      </svg>
+                      <span>Solana</span>
+                    </button>
+                  </div>
+                </div>
+
+                {config.publishMode === 'mintmarket-listing' ? (
+                  <>
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="beneficiary-address-input"
+                          className="font-heading text-xs font-semibold text-[#1F1916]"
+                        >
+                          Payout Wallet Address
+                        </label>
+                        {publicKey && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const addr = publicKey.toBase58();
+                              setFieldErrors((prev) => ({ ...prev, beneficiaryAddress: undefined }));
+                              onChangeConfig((prev) => ({
+                                ...prev,
+                                beneficiaryAddress: addr,
+                              }));
+                            }}
+                            className="font-heading text-[11px] font-semibold text-[#D81B80] hover:underline cursor-pointer"
+                          >
+                            Use Connected ({truncateAddress(publicKey.toBase58(), 4, 4)})
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        ref={beneficiaryInputRef}
+                        id="beneficiary-address-input"
+                        data-testid="beneficiary-address-input"
+                        type="text"
+                        placeholder="Enter Solana wallet address"
+                        value={config.beneficiaryAddress}
+                        onChange={(e) => {
+                          const nextVal = e.target.value;
+                          onChangeConfig((prev) => ({ ...prev, beneficiaryAddress: nextVal }));
+                          const clean = nextVal.trim();
+                          if (clean && !isValidSolanaAddress(clean)) {
+                            setFieldErrors((prev) => ({
+                              ...prev,
+                              beneficiaryAddress: 'Enter a valid Solana wallet address.',
+                            }));
+                          } else {
+                            setFieldErrors((prev) => ({ ...prev, beneficiaryAddress: undefined }));
+                          }
+                        }}
+                        aria-invalid={
+                          Boolean(fieldErrors.beneficiaryAddress) ||
+                          (Boolean(beneficiaryTrimmed) && !beneficiaryValid)
+                        }
+                        className={`w-full px-3.5 py-2.5 rounded-xl bg-[#FFF8EE]/80 border font-heading text-xs text-[#1F1916] focus:outline-none ${
+                          fieldErrors.beneficiaryAddress
+                            ? 'border-[#D81B80]'
+                            : 'border-[#1F1916]/18 focus:border-[#D81B80]'
+                        }`}
+                      />
+                      {fieldErrors.beneficiaryAddress && (
+                        <p className="font-body text-xs text-[#D81B80]" role="alert">
+                          {fieldErrors.beneficiaryAddress}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="listing-price-input"
+                        className="block font-heading text-xs font-semibold text-[#1F1916]"
+                      >
+                        Listing Price (SOL)
+                      </label>
+                      <div
+                        className={`flex items-center rounded-xl bg-[#FFF8EE]/80 border transition-colors ${
+                          fieldErrors.priceSol
+                            ? 'border-[#D81B80]'
+                            : 'border-[#1F1916]/18 focus-within:border-[#D81B80]'
+                        }`}
+                      >
+                        <input
+                          ref={priceInputRef}
+                          id="listing-price-input"
+                          data-testid="listing-price-input"
+                          type="text"
+                          inputMode="decimal"
+                          autoComplete="off"
+                          placeholder="1.00"
+                          value={priceInput}
+                          onChange={(e) => handlePriceInputChange(e.target.value)}
+                          aria-invalid={Boolean(fieldErrors.priceSol)}
+                          className="w-full px-3.5 py-2.5 bg-transparent border-0 font-heading text-sm text-[#1F1916] tabular-nums focus:outline-none"
+                        />
+                        <span className="pr-3.5 font-heading text-xs font-semibold text-[#6C5E54] select-none shrink-0">
+                          SOL
+                        </span>
+                      </div>
+                      {fieldErrors.priceSol && (
+                        <p className="font-body text-xs text-[#D81B80]" role="alert">
+                          {fieldErrors.priceSol}
+                        </p>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <div className="space-y-2.5" data-testid="self-mint-summary-card">
+                    <div className="rounded-xl bg-[#98E2C6]/30 border border-[#FFF8EE]/70 px-3.5 py-2.5 flex items-center justify-between gap-2 font-heading text-xs">
+                      <span className="text-[#4B4039]">Mints To</span>
+                      <span className="font-bold text-[#1F1916] tabular-nums">
+                        {connected && publicKey
+                          ? truncateAddress(publicKey.toBase58(), 6, 4)
+                          : 'Connected Solana Wallet'}
+                      </span>
+                    </div>
+                    <div className="rounded-xl bg-[#98E2C6]/30 border border-[#FFF8EE]/70 px-3.5 py-2.5 flex items-center justify-between gap-2 font-heading text-xs">
+                      <span className="text-[#4B4039]">Fixed Minting Fee</span>
+                      <span className="font-bold text-[#1F1916] tabular-nums">
+                        {SELF_MINT_TOTAL_SOL.toFixed(3)} SOL
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Confirmation Card */}
+              {mintConfirmation && (
+                <div
+                  role="status"
+                  className="rounded-xl mm-glass-mint px-4 py-3 space-y-2 border border-[#FFF8EE]/75"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-heading text-xs font-semibold text-[#1F1916]">
+                      <span className="text-[#D81B80]">
+                        <Check size={14} />
+                      </span>
+                      <span>{mintConfirmation.message}</span>
+                    </div>
+                    <BrandSignature logoSizeClassName="w-5 h-5" wordmarkSizeClassName="text-[11px]" />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 font-heading text-xs">
+                    {mintConfirmation.txSignature && (
+                      <div className="inline-flex items-center gap-1.5">
+                        <span className="text-[#4B4039] font-medium">Receipt:</span>
+                        <ExplorerButtonGroup
+                          type="tx"
+                          target={mintConfirmation.txSignature}
+                          variant="compact"
+                          titlePrefix="View transaction on"
+                        />
+                      </div>
+                    )}
+                    {mintConfirmation.assetAddress && (
+                      <div className="inline-flex items-center gap-1.5">
+                        <span className="text-[#4B4039] font-medium">Collectible:</span>
+                        <ExplorerButtonGroup
+                          type="address"
+                          target={mintConfirmation.assetAddress}
+                          variant="compact"
+                          titlePrefix="View collectible on"
+                        />
+                      </div>
+                    )}
+                    {mintConfirmation.listingPath && (
+                      <a
+                        href={mintConfirmation.listingPath}
+                        onClick={(e) => {
+                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                          if (onNavigateUrl) {
+                            e.preventDefault();
+                            onNavigateUrl(mintConfirmation.listingPath!);
+                          }
+                        }}
+                        className="text-[#D81B80] font-semibold hover:underline"
+                      >
+                        Open Listing Page &rarr;
+                      </a>
+                    )}
+                    <a
+                      href="/market"
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                        e.preventDefault();
+                        if (onNavigateUrl) onNavigateUrl('/market');
+                        else onNavigate('mint-market');
+                      }}
+                      className="text-[#D81B80] font-semibold hover:underline cursor-pointer"
+                    >
+                      View in Mint Market &rarr;
+                    </a>
+                    <a
+                      href="/portfolio"
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                        e.preventDefault();
+                        if (onNavigateUrl) onNavigateUrl('/portfolio');
+                        else onNavigate('portfolio');
+                      }}
+                      className="text-[#1F1916] font-semibold hover:underline cursor-pointer"
+                    >
+                      Open Portfolio &rarr;
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const prevDraftId = configRef.current.uploadedMedia?.draftMediaId;
+                        if (configRef.current.uploadedMedia?.localBlobUrl?.startsWith('blob:')) {
+                          try {
+                            URL.revokeObjectURL(configRef.current.uploadedMedia.localBlobUrl);
+                          } catch {
+                            // Ignore
+                          }
+                        }
+                        clearPersistedStudioDraft(prevDraftId);
+                        setMintConfirmation(null);
+                        setActionError('');
+                        setFieldErrors({});
+                        onChangeConfig((prev) => ({
+                          ...prev,
+                          name: '',
+                          sidenote: '',
+                          uploadedMedia: null,
+                        }));
+                      }}
+                      className="inline-flex items-center gap-1 text-[#1F1916] font-semibold hover:text-[#D81B80] cursor-pointer"
+                    >
+                      <span>Start New Artwork &rarr;</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Live Atomic Events Feed inside Details Scroll View */}
+              {recentStudioEvents.length > 0 && (
+                <div
+                  data-testid="mint-machine-atomic-events"
+                  className="pt-4 border-t border-[#1F1916]/12 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-heading text-xs font-bold text-[#1F1916]">
+                      Atomic Events
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onNavigateUrl ? onNavigateUrl('/portfolio') : onNavigate('portfolio')
+                      }
+                      className="font-heading text-[11px] font-semibold text-[#D81B80] hover:underline cursor-pointer"
+                    >
+                      View All in Portfolio
+                    </button>
+                  </div>
+                  <div className="space-y-1.5">
+                    {recentStudioEvents.map((ev) => (
+                      <div
+                        key={ev.id}
+                        className="rounded-xl bg-[#FFF8EE]/70 border border-[#1F1916]/12 px-3 py-2 flex items-start justify-between gap-2"
+                      >
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex items-center gap-1.5 font-heading text-[11px] font-bold text-[#1F1916]">
+                            <span
+                              className={
+                                ev.stage === 'committed'
+                                  ? 'text-[#16794F]'
+                                  : ev.stage === 'rolled_back'
+                                    ? 'text-[#D81B80]'
+                                    : 'text-[#1F1916]'
+                              }
+                            >
+                              {ev.stage === 'committed'
+                                ? 'Confirmed'
+                                : ev.stage === 'rolled_back'
+                                  ? 'Cancelled'
+                                  : ev.stage.toUpperCase()}
+                            </span>
+                            <span className="text-[#6C5E54]">&middot;</span>
+                            <span className="truncate">
+                              {ev.editionCode} {ev.editionTitle}
+                            </span>
+                          </div>
+                          <p className="font-body text-[11px] text-[#4B4039] leading-snug">
+                            {ev.detail}
+                          </p>
+                        </div>
+                        {ev.txSignature && (
+                          <ExplorerButtonGroup
+                            type="tx"
+                            target={ev.txSignature}
+                            variant="compact"
+                            titlePrefix="View receipt on"
+                          />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Bottom Pinned Bar: Live Status + Single Dynamic Action Button */}
+            <div className="shrink-0 p-4 sm:p-5 border-t border-[#1F1916]/12 bg-[#FFF8EE]/75 backdrop-blur-md space-y-2.5">
+              {liveStageMsg && submitting && (
+                <div className="flex items-center justify-between gap-2 rounded-xl bg-[#FFF8EE]/85 border border-[#1F1916]/12 px-3 py-2">
+                  <p className="font-body text-xs text-[#1F1916]">{liveStageMsg}</p>
+                  <BrandSignature logoSizeClassName="w-5 h-5" wordmarkSizeClassName="text-[11px]" />
+                </div>
+              )}
+
+              {actionError && (
+                <div
+                  role="alert"
+                  className="rounded-xl px-3.5 py-2.5 border border-[#D81B80]/40 bg-[#D81B80]/10 font-body text-xs text-[#D81B80] font-medium"
+                >
+                  {actionError}
+                </div>
+              )}
+
+              {config.publishMode === 'self-mint' &&
+                machineActionState.isLowBalance &&
+                machineActionState.gateNotice &&
+                !actionError && (
+                  <div className="rounded-xl px-3.5 py-2 bg-[#D81B80]/10 border border-[#D81B80]/30 flex items-center gap-2 font-heading text-xs text-[#D81B80]">
+                    <AlertCircle size={14} className="shrink-0" />
+                    <span>{machineActionState.gateNotice}</span>
+                  </div>
+                )}
+
+              <button
+                type="button"
+                disabled={machineActionState.disabled}
+                onClick={() => void handlePublishSubmit()}
+                data-testid="mint-machine-submit"
+                className={`relative overflow-hidden w-full py-3 px-4 rounded-xl font-heading text-xs sm:text-[13px] font-semibold inline-flex items-center justify-between gap-3 cursor-pointer shadow-lg hover:brightness-105 transition-all disabled:opacity-60 ${
+                  (config.publishMode === 'mintmarket-listing' && !isSignedIn) ||
+                  (config.publishMode === 'self-mint' && !connected)
+                    ? 'bg-[#1F1916] text-[#FFF9FB]'
+                    : 'bg-[#D81B80] text-[#FFF9FB]'
+                }`}
+              >
+                <span className="inline-flex items-center gap-2 min-w-0">
+                  {renderPrimaryActionIcon()}
+                  <span className="truncate">{machineActionState.ctaText}</span>
+                </span>
+                <span
+                  data-testid="mint-machine-submit-value"
+                  className="px-2.5 py-0.5 rounded-lg bg-[#FFF9FB]/18 text-[#FFF9FB] font-heading text-[11px] font-bold tabular-nums shrink-0"
+                >
+                  {machineActionState.ctaValueLabel}
+                </span>
+              </button>
+            </div>
           </div>
-        </div>
+        </section>
       </div>
     </div>
   );
