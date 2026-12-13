@@ -25,7 +25,9 @@ export function resolveEdgeMasterSecret(env: Env): string | null {
   return resolveServerMasterSecret({
     E2EE_MASTER_SECRET: env.E2EE_MASTER_SECRET,
     MARKETPLACE_COSIGNER_SECRET: env.MARKETPLACE_COSIGNER_SECRET,
-    NODE_ENV: env.NODE_ENV ?? (env.MARKETPLACE_COSIGNER_SECRET ? 'production' : 'development'),
+    R2_STAGE_ENCRYPTION_KEY: env.R2_STAGE_ENCRYPTION_KEY,
+    NODE_ENV: env.NODE_ENV,
+    IS_CLOUDFLARE_EDGE: true,
   });
 }
 
@@ -253,7 +255,7 @@ export async function verifyEdgeActorOrChallenge(params: {
     if (!masterSecret) {
       return { authorized: false, error: 'Verification service is temporarily unavailable.' };
     }
-    const tokenCheck = verifySignedChallengeToken({
+    const tokenCheck = await verifySignedChallengeToken({
       secret: masterSecret,
       challengeToken: params.challengeToken,
       expectedPurpose: params.purpose,

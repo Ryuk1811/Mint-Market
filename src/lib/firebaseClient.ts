@@ -18,7 +18,7 @@ import {
   updateProfile,
   type User,
 } from 'firebase/auth';
-import { doc, getFirestore, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, getFirestore, initializeFirestore, serverTimestamp, setDoc } from 'firebase/firestore';
 import { encryptVaultJson } from './e2eeCrypto';
 import { registerClientAppCheck } from './secureApiClient';
 
@@ -36,7 +36,13 @@ const firebaseConfig = {
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
 export const auth = getAuth(app);
-export const db = getFirestore(app);
+export const db = (() => {
+  try {
+    return initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+  } catch {
+    return getFirestore(app);
+  }
+})();
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 

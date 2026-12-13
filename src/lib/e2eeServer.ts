@@ -3,11 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Server-Side E2EE Key Derivation, Envelope Decryption/Encryption,
- * Single-Use Challenge Token Signing, and R2 AES-256-GCM Staging Encryption at Rest.
- * Compatible with Node.js 22+ and Cloudflare Workers (`nodejs_compat`).
+ * Single-Use Challenge Token Signing, Cosign Permit Tokens, and R2 AES-256-GCM Staging Encryption.
+ * Pure WebCrypto + pure-TypeScript NIST P-256 arithmetic: 100% compatible with
+ * Cloudflare Workers / Pages Functions (even without node:crypto ECDH) AND Node.js 22+.
  */
 
-import { createECDH, createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import {
   E2EE_ALG_LABEL,
   E2EE_HKDF_INFO_REQUEST,
@@ -65,55 +65,177 @@ function getDevEphemeralFallbackSeed(): Uint8Array {
 export function resolveServerMasterSecret(env: {
   E2EE_MASTER_SECRET?: string;
   MARKETPLACE_COSIGNER_SECRET?: string;
+  R2_STAGE_ENCRYPTION_KEY?: string;
   NODE_ENV?: string;
+  IS_CLOUDFLARE_EDGE?: boolean;
 }): string | null {
   const explicit = env.E2EE_MASTER_SECRET?.trim();
   if (explicit) return explicit;
   const cosigner = env.MARKETPLACE_COSIGNER_SECRET?.trim();
   if (cosigner) return cosigner;
-  if (env.NODE_ENV === 'production') {
+  const stageKey = env.R2_STAGE_ENCRYPTION_KEY?.trim();
+  if (stageKey) return stageKey;
+  // Never invent random per-isolate secrets on Cloudflare Workers or in production:
+  // two edge isolates wouldn't share the same ephemeral key!
+  if (env.NODE_ENV === 'production' || env.IS_CLOUDFLARE_EDGE) {
     return null;
   }
   return bytesToBase64(getDevEphemeralFallbackSeed());
 }
 
+function bytesToHex(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) {
+    out += bytes[i].toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
 function toBase64Url(buf: Uint8Array): string {
-  return Buffer.from(buf)
-    .toString('base64')
+  return bytesToBase64(buf)
     .replace(/\+/g, '-')
     .replace(/\//g, '_')
     .replace(/=+$/g, '');
 }
 
+function fromBase64Url(b64u: string): Uint8Array {
+  const normalized = b64u.replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (normalized.length % 4)) % 4;
+  return base64ToBytes(normalized + '='.repeat(padLen));
+}
+
+function constantTimeEqualStrings(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function sha256Bytes(input: string | Uint8Array): Promise<Uint8Array> {
+  const data = typeof input === 'string' ? new TextEncoder().encode(input) : input;
+  const digest = await crypto.subtle.digest('SHA-256', toArrayBuffer(data));
+  return new Uint8Array(digest);
+}
+
+async function hmacSha256Hex(secret: string, message: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    toArrayBuffer(enc.encode(secret)),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, toArrayBuffer(enc.encode(message)));
+  return bytesToHex(new Uint8Array(sig));
+}
+
+// ---------------------------------------------------------------------------
+// Pure-TypeScript NIST P-256 (secp256r1) Scalar Multiplication
+// Allows deterministic P-256 public key derivation inside Cloudflare Workers
+// without relying on `node:crypto` createECDH (which crashes Workers with 1101).
+// ---------------------------------------------------------------------------
+const P256_P = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffn;
+const P256_A = P256_P - 3n;
+const P256_GX = 0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296n;
+const P256_GY = 0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5n;
+
+function modP(a: bigint): bigint {
+  const r = a % P256_P;
+  return r >= 0n ? r : r + P256_P;
+}
+
+function modInvP(a: bigint): bigint {
+  let t = 0n;
+  let newT = 1n;
+  let r = P256_P;
+  let newR = modP(a);
+  while (newR !== 0n) {
+    const q = r / newR;
+    [t, newT] = [newT, t - q * newT];
+    [r, newR] = [newR, r - q * newR];
+  }
+  return t < 0n ? t + P256_P : t;
+}
+
+type AffinePoint = { x: bigint; y: bigint } | null;
+
+function p256Double(pt: AffinePoint): AffinePoint {
+  if (!pt || pt.y === 0n) return null;
+  const lam = modP((3n * pt.x * pt.x + P256_A) * modInvP(2n * pt.y));
+  const x3 = modP(lam * lam - 2n * pt.x);
+  const y3 = modP(lam * (pt.x - x3) - pt.y);
+  return { x: x3, y: y3 };
+}
+
+function p256Add(p1: AffinePoint, p2: AffinePoint): AffinePoint {
+  if (!p1) return p2;
+  if (!p2) return p1;
+  if (p1.x === p2.x) {
+    if (p1.y === p2.y) return p256Double(p1);
+    return null;
+  }
+  const lam = modP((p2.y - p1.y) * modInvP(p2.x - p1.x));
+  const x3 = modP(lam * lam - p1.x - p2.x);
+  const y3 = modP(lam * (p1.x - x3) - p1.y);
+  return { x: x3, y: y3 };
+}
+
+function p256ScalarMultBase(scalarBytes: Uint8Array): { xBytes: Uint8Array; yBytes: Uint8Array } {
+  let k = 0n;
+  for (let i = 0; i < scalarBytes.length; i++) {
+    k = (k << 8n) | BigInt(scalarBytes[i]);
+  }
+  let acc: AffinePoint = null;
+  let base: AffinePoint = { x: P256_GX, y: P256_GY };
+  while (k > 0n) {
+    if (k & 1n) {
+      acc = p256Add(acc, base);
+    }
+    base = p256Double(base);
+    k >>= 1n;
+  }
+  if (!acc) {
+    throw new Error('Derived invalid P-256 point at infinity.');
+  }
+  return {
+    xBytes: bigintToFixed32Bytes(acc.x),
+    yBytes: bigintToFixed32Bytes(acc.y),
+  };
+}
+
+function bigintToFixed32Bytes(val: bigint): Uint8Array {
+  const hex = val.toString(16).padStart(64, '0');
+  const out = new Uint8Array(32);
+  for (let i = 0; i < 32; i++) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
 /**
  * Deterministically derives the server's ECDH P-256 identity keypair from `masterSecret`
- * so stateless Cloudflare Workers isolates & Node server instances share the same P-256 key.
+ * so stateless Cloudflare Workers isolates & Node server instances share the exact same P-256 key.
  */
 async function getOrDeriveServerEcdhIdentity(masterSecret: string): Promise<{
   keyId: string;
   privateKey: CryptoKey;
   publicKeyJwk: JsonWebKey;
 }> {
-  const hashHex = createHash('sha256')
-    .update(`MINT_MARKET_E2EE_IDENTITY_V1:${masterSecret}`)
-    .digest('hex');
+  const hashHex = bytesToHex(await sha256Bytes(`MINT_MARKET_E2EE_IDENTITY_V1:${masterSecret}`));
   const cached = serverKeyCache.get(hashHex);
   if (cached) return cached;
 
-  const scalarSeed = createHash('sha256')
-    .update(`MINT_MARKET_P256_SCALAR_V1:${masterSecret}`)
-    .digest();
+  const scalarSeed = await sha256Bytes(`MINT_MARKET_P256_SCALAR_V1:${masterSecret}`);
   // Guarantee scalar is strictly within [1, n-1] for NIST P-256 (order high byte 0xFF)
   scalarSeed[0] &= 0x7f;
-  if (scalarSeed.every((b: number) => b === 0)) {
+  if (scalarSeed.every((b) => b === 0)) {
     scalarSeed[31] = 1;
   }
 
-  const ecdh = createECDH('prime256v1');
-  ecdh.setPrivateKey(scalarSeed);
-  const uncompressedPub = ecdh.getPublicKey(); // 65 bytes: 0x04 || X(32) || Y(32)
-  const xBytes = uncompressedPub.subarray(1, 33);
-  const yBytes = uncompressedPub.subarray(33, 65);
+  const { xBytes, yBytes } = p256ScalarMultBase(scalarSeed);
 
   const publicKeyJwk: JsonWebKey = {
     kty: 'EC',
@@ -148,9 +270,10 @@ async function getOrDeriveServerEcdhIdentity(masterSecret: string): Promise<{
 export async function getServerE2eePublicBundle(masterSecret: string): Promise<ServerE2eePublicBundle> {
   const identity = await getOrDeriveServerEcdhIdentity(masterSecret);
   const ts = Date.now();
-  const attestation = createHmac('sha256', masterSecret)
-    .update(`E2EE_KEY:${identity.keyId}:${identity.publicKeyJwk.x}:${identity.publicKeyJwk.y}:${ts}`)
-    .digest('hex');
+  const attestation = await hmacSha256Hex(
+    masterSecret,
+    `E2EE_KEY:${identity.keyId}:${identity.publicKeyJwk.x}:${identity.publicKeyJwk.y}:${ts}`
+  );
 
   return {
     keyId: identity.keyId,
@@ -282,13 +405,13 @@ export interface IssuedChallengeBundle {
   challengeToken: string;
 }
 
-export function issueSignedChallenge(params: {
+export async function issueSignedChallenge(params: {
   secret: string;
   purpose: string;
   domain: string;
   ttlMs?: number;
-}): IssuedChallengeBundle {
-  const nonce = Buffer.from(randomBytes(16)).toString('hex');
+}): Promise<IssuedChallengeBundle> {
+  const nonce = bytesToHex(randomBytes(16));
   const expiresAtMs = Date.now() + (params.ttlMs ?? 5 * 60 * 1000);
   const data = JSON.stringify({
     nonce,
@@ -296,8 +419,8 @@ export function issueSignedChallenge(params: {
     domain: params.domain,
     exp: expiresAtMs,
   });
-  const b64 = Buffer.from(data, 'utf8').toString('base64url');
-  const sig = createHmac('sha256', params.secret).update(b64).digest('hex');
+  const b64 = toBase64Url(new TextEncoder().encode(data));
+  const sig = await hmacSha256Hex(params.secret, b64);
   return {
     nonce,
     purpose: params.purpose,
@@ -307,26 +430,27 @@ export function issueSignedChallenge(params: {
   };
 }
 
-export function verifySignedChallengeToken(params: {
+export async function verifySignedChallengeToken(params: {
   secret: string;
   challengeToken: string;
   expectedPurpose?: string;
-}): { valid: true; nonce: string; purpose: string; domain: string; expiresAtMs: number } | { valid: false; reason: string } {
+}): Promise<
+  | { valid: true; nonce: string; purpose: string; domain: string; expiresAtMs: number }
+  | { valid: false; reason: string }
+> {
   const parts = params.challengeToken.trim().split('.');
   if (parts.length !== 2) {
     return { valid: false, reason: 'Malformed challenge token.' };
   }
   const [b64, sigHex] = parts;
-  const expectedSig = createHmac('sha256', params.secret).update(b64).digest('hex');
-  const a = Buffer.from(sigHex, 'utf8');
-  const b = Buffer.from(expectedSig, 'utf8');
-  if (a.length !== b.length || !timingSafeEqual(a, b)) {
+  const expectedSig = await hmacSha256Hex(params.secret, b64);
+  if (!constantTimeEqualStrings(sigHex, expectedSig)) {
     return { valid: false, reason: 'Challenge token signature mismatch.' };
   }
 
   let obj: { nonce?: string; purpose?: string; domain?: string; exp?: number };
   try {
-    obj = JSON.parse(Buffer.from(b64, 'base64url').toString('utf8'));
+    obj = JSON.parse(new TextDecoder().decode(fromBase64Url(b64)));
   } catch {
     return { valid: false, reason: 'Malformed challenge token payload.' };
   }
@@ -348,6 +472,78 @@ export function verifySignedChallengeToken(params: {
     domain: obj.domain || '',
     expiresAtMs: obj.exp!,
   };
+}
+
+/**
+ * Issues a single-use HMAC-signed permit token returned by `/api/mint/prepare` and consumed
+ * by `/api/mint/cosign`, proving the actor already passed prepare-mint authentication for the
+ * exact `listingId` + `actorPubkey` + `metadataUri` without prompting a duplicate wallet signMessage.
+ */
+export async function issueCosignPermitToken(params: {
+  secret: string;
+  listingId: string;
+  actorPubkey: string;
+  metadataUri: string;
+  ttlMs?: number;
+}): Promise<string> {
+  const nonce = bytesToHex(randomBytes(16));
+  const exp = Date.now() + (params.ttlMs ?? 5 * 60 * 1000);
+  const payload = JSON.stringify({
+    nonce,
+    listingId: params.listingId,
+    actorPubkey: params.actorPubkey,
+    metadataUri: params.metadataUri,
+    exp,
+  });
+  const b64 = toBase64Url(new TextEncoder().encode(payload));
+  const sig = await hmacSha256Hex(params.secret, `COSIGN_PERMIT:${b64}`);
+  return `${b64}.${sig}`;
+}
+
+export async function verifyCosignPermitToken(params: {
+  secret: string;
+  token: string;
+  expectedListingId: string;
+  expectedActorPubkey: string;
+  expectedMetadataUri: string;
+}): Promise<{ valid: true; nonce: string } | { valid: false; reason: string }> {
+  const parts = params.token.trim().split('.');
+  if (parts.length !== 2) {
+    return { valid: false, reason: 'Malformed cosign permit token.' };
+  }
+  const [b64, sigHex] = parts;
+  const expectedSig = await hmacSha256Hex(params.secret, `COSIGN_PERMIT:${b64}`);
+  if (!constantTimeEqualStrings(sigHex, expectedSig)) {
+    return { valid: false, reason: 'Cosign permit signature mismatch.' };
+  }
+
+  let obj: {
+    nonce?: string;
+    listingId?: string;
+    actorPubkey?: string;
+    metadataUri?: string;
+    exp?: number;
+  };
+  try {
+    obj = JSON.parse(new TextDecoder().decode(fromBase64Url(b64)));
+  } catch {
+    return { valid: false, reason: 'Malformed cosign permit payload.' };
+  }
+
+  if (!obj.nonce || !/^[a-f0-9]{32}$/i.test(obj.nonce)) {
+    return { valid: false, reason: 'Invalid cosign permit nonce.' };
+  }
+  if (!Number.isFinite(obj.exp) || (obj.exp ?? 0) <= Date.now()) {
+    return { valid: false, reason: 'Cosign permit expired; please retry minting.' };
+  }
+  if (
+    obj.listingId !== params.expectedListingId ||
+    obj.actorPubkey !== params.expectedActorPubkey ||
+    obj.metadataUri !== params.expectedMetadataUri
+  ) {
+    return { valid: false, reason: 'Cosign permit does not match this mint request.' };
+  }
+  return { valid: true, nonce: obj.nonce };
 }
 
 /**

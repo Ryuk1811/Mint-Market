@@ -3,9 +3,11 @@ import { z } from 'zod';
 import type { Env } from '../health';
 import {
   parseEdgeEncryptedOrJsonBody,
+  resolveEdgeMasterSecret,
   runEdgeSecurityGuards,
   verifyEdgeActorOrChallenge,
 } from '../security/_helpers';
+import { verifyCosignPermitToken } from '../../../src/lib/e2eeServer';
 import { isMintMarketIpfsUri } from '../../../src/lib/ipfsR2Archive';
 import { LazyMintVoucherSchema } from '../../../src/lib/lazyMintVoucher';
 import {
@@ -15,7 +17,7 @@ import {
   inspectAndAuditAtomicTransaction,
   resolveServerRpcEndpoints,
 } from '../../../src/lib/protocolSettlement';
-import { buildCorsHeaders } from '../../../src/lib/securityEdge';
+import { buildCorsHeaders, consumeSingleUseReplayKey } from '../../../src/lib/securityEdge';
 
 const CosignMintSchema = z.object({
   mode: z.enum(['market-buy', 'self-mint']),
@@ -25,8 +27,9 @@ const CosignMintSchema = z.object({
   buyerOrCreatorPubkey: z.string().min(32).max(44),
   expectedMetadataUri: z.string().url(),
   voucher: LazyMintVoucherSchema.optional(),
-  creatorSignatureBase58: z.string().min(64).max(128).optional(),
+  creatorSignatureBase58: z.string().min(64).max(256).optional(),
   selfMintOverheadLamports: z.number().int().positive().optional(),
+  cosignPermitToken: z.string().max(1024).optional(),
   challengeToken: z.string().max(512).optional(),
   authMessage: z.string().max(512).optional(),
   authSignatureBase58: z.string().max(256).optional(),
@@ -91,19 +94,43 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   const data = parsed.data;
 
-  const actor = await verifyEdgeActorOrChallenge({
-    request,
-    env,
-    purpose: 'cosign',
-    expectedPubkey: data.buyerOrCreatorPubkey,
-    challengeToken: data.challengeToken,
-    authMessage: data.authMessage,
-    authSignatureBase58: data.authSignatureBase58,
-    voucher: data.voucher,
-    creatorSignatureBase58: data.creatorSignatureBase58,
-  });
-  if (!actor.authorized) {
-    return bodyState.respondJson({ ok: false, error: actor.error }, 401);
+  let actorAuthorized = false;
+  if (data.cosignPermitToken) {
+    const permitSecret = resolveEdgeMasterSecret(env) || cosignerSecret;
+    const permitCheck = await verifyCosignPermitToken({
+      secret: permitSecret,
+      token: data.cosignPermitToken,
+      expectedListingId: data.listingId,
+      expectedActorPubkey: data.buyerOrCreatorPubkey,
+      expectedMetadataUri: data.expectedMetadataUri,
+    });
+    if (permitCheck.valid) {
+      const fresh = await consumeSingleUseReplayKey(
+        `cosign-permit:${permitCheck.nonce}`,
+        5 * 60_000,
+        env.MINT_MARKET_DB
+      );
+      if (fresh) {
+        actorAuthorized = true;
+      }
+    }
+  }
+
+  if (!actorAuthorized) {
+    const actor = await verifyEdgeActorOrChallenge({
+      request,
+      env,
+      purpose: 'cosign',
+      expectedPubkey: data.buyerOrCreatorPubkey,
+      challengeToken: data.challengeToken,
+      authMessage: data.authMessage,
+      authSignatureBase58: data.authSignatureBase58,
+      voucher: data.voucher,
+      creatorSignatureBase58: data.creatorSignatureBase58,
+    });
+    if (!actor.authorized) {
+      return bodyState.respondJson({ ok: false, error: actor.error }, 401);
+    }
   }
 
   if (!isMintMarketIpfsUri(data.expectedMetadataUri, env.SITE_ORIGIN)) {

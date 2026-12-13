@@ -64,13 +64,14 @@ import {
   computeNextEditionSequence,
   mergeEditionsNonDestructive,
   migratePersistedPayload,
+  reconcileStaleAtomicEvents,
   reconstructMediaBlobUrl,
 } from '../lib/statePersistence';
 import { getMultiExplorerLinks } from '../lib/heliusClient';
 import { archivePreMintIpfsBundleToR2 } from '../lib/ipfsR2Archive';
 import { filterConfirmedWebhookTransactions } from '../lib/protocolSettlement';
 import type { LazyMintMetadata } from '../lib/lazyMintVoucher';
-import type { CreatorProfile, MarketplaceEdition } from '../types/marketplace';
+import type { AtomicEventEntry, CreatorProfile, MarketplaceEdition } from '../types/marketplace';
 
 const TEST_EDITIONS: MarketplaceEdition[] = [
   {
@@ -1191,3 +1192,43 @@ test('Insights editorial hub, About disambiguation page, safe link schemes, and 
   assert.ok(buildSitemapIndexXml('https://mintmarket.org').includes('/sitemap-insights.xml'));
 });
 
+test('reconcileStaleAtomicEvents converts orphaned in-flight stages to rolled_back while preserving settled events', () => {
+  const sampleEvents: AtomicEventEntry[] = [
+    {
+      id: 'ev-1',
+      kind: 'SELF_MINT',
+      stage: 'preparing',
+      platformName: 'Mint Market',
+      platformLogoUrl: 'https://mintmarket.org/logo.png',
+      editionTitle: 'Orphaned Mint',
+      editionCode: 'MM-001',
+      amountSol: 0.025,
+      lamports: 25_000_000,
+      walletAddress: '98iB5m7uiZgjnSaLSovHS4qyNpzrZdzgCdFLegTNZqWa',
+      detail: 'Validating Self Mint request...',
+      timestampIso: '2026-12-13T00:00:00Z',
+      timestampLabel: 'Just now',
+    },
+    {
+      id: 'ev-2',
+      kind: 'LAZY_LIST',
+      stage: 'committed',
+      platformName: 'Mint Market',
+      platformLogoUrl: 'https://mintmarket.org/logo.png',
+      editionTitle: 'Completed Listing',
+      editionCode: 'MM-002',
+      amountSol: 1.0,
+      lamports: 1_000_000_000,
+      walletAddress: '98iB5m7uiZgjnSaLSovHS4qyNpzrZdzgCdFLegTNZqWa',
+      detail: 'Published to Mint Market.',
+      timestampIso: '2026-12-13T00:01:00Z',
+      timestampLabel: '1m ago',
+    },
+  ];
+
+  const reconciled = reconcileStaleAtomicEvents(sampleEvents);
+  assert.equal(reconciled[0].stage, 'rolled_back');
+  assert.equal(reconciled[0].detail, 'Previous attempt did not complete. Ready to try again.');
+  assert.equal(reconciled[1].stage, 'committed');
+  assert.equal(reconciled[1].detail, 'Published to Mint Market.');
+});

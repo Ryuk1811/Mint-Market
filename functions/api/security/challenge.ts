@@ -45,7 +45,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     );
   }
 
-  const bundle = issueSignedChallenge({
+  const bundle = await issueSignedChallenge({
     secret: masterSecret,
     purpose,
     domain: url.host || 'mintmarket.org',

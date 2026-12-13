@@ -56,11 +56,29 @@ export interface R2BucketUsageReport {
   capacityBytes: number;
 }
 
+async function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  fallbackValue: T
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((resolve) => {
+        timer = setTimeout(() => resolve(fallbackValue), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 export async function getFirebaseIdToken(): Promise<string | undefined> {
   const user = auth.currentUser;
   if (!user) return undefined;
   try {
-    return await user.getIdToken();
+    return await withTimeout(user.getIdToken(), 2_500, undefined);
   } catch {
     return undefined;
   }
@@ -115,9 +133,14 @@ export async function checkSha256DuplicateInFirestore(
   const clean = sha256?.trim().toLowerCase();
   if (!clean) return { duplicate: false };
   try {
-    const snap = await getDocs(
-      query(collection(db, LISTINGS_COLLECTION), where('sha256', '==', clean), limit(5))
+    const snap = await withTimeout(
+      getDocs(
+        query(collection(db, LISTINGS_COLLECTION), where('sha256', '==', clean), limit(5))
+      ),
+      2_500,
+      null
     );
+    if (!snap) return { duplicate: false };
     for (const docSnap of snap.docs) {
       const data = docSnap.data() as Record<string, unknown>;
       const status = String(data.status ?? 'listed');
@@ -947,8 +970,12 @@ export async function fetchCreatorSelfMints(uid: string): Promise<MarketplaceEdi
 
 export async function fetchCreatorProfileByUid(uid: string): Promise<CreatorProfile | null> {
   try {
-    const snap = await getDoc(doc(db, CREATOR_PROFILES_COLLECTION, uid));
-    if (!snap.exists()) return null;
+    const snap = await withTimeout(
+      getDoc(doc(db, CREATOR_PROFILES_COLLECTION, uid)),
+      3_500,
+      null
+    );
+    if (!snap || !snap.exists()) return null;
     return snap.data() as CreatorProfile;
   } catch {
     return null;

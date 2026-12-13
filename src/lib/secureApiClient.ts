@@ -40,6 +40,49 @@ export async function getClientAppCheckHeader(): Promise<Record<string, string>>
   return {};
 }
 
+async function fetchWithTimeout(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+  timeoutMs = 20_000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, {
+      ...init,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('Request timed out while waiting for the Mint Market server. Please try again.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function safeParseResponseJson<T>(resp: Response): Promise<T> {
+  const rawText = await resp.text();
+  if (!rawText) {
+    return {
+      ok: false,
+      error: `Empty response from server (HTTP ${resp.status}).`,
+    } as unknown as T;
+  }
+  try {
+    return JSON.parse(rawText) as T;
+  } catch {
+    return {
+      ok: false,
+      error:
+        resp.status >= 500
+          ? `Server error (HTTP ${resp.status}). Please try again shortly.`
+          : `Unexpected server response (HTTP ${resp.status}).`,
+    } as unknown as T;
+  }
+}
+
 async function getServerE2eeKey(forceRefresh = false): Promise<{
   keyId: string;
   serverPublicKeyJwk: JsonWebKey;
@@ -53,13 +96,13 @@ async function getServerE2eeKey(forceRefresh = false): Promise<{
   }
 
   try {
-    const resp = await fetch('/api/security/e2ee-key', { cache: 'no-store' });
+    const resp = await fetchWithTimeout('/api/security/e2ee-key', { cache: 'no-store' }, 10_000);
     if (!resp.ok) return null;
-    const json = (await resp.json()) as {
+    const json = await safeParseResponseJson<{
       ok?: boolean;
       keyId?: string;
       serverPublicKeyJwk?: JsonWebKey;
-    };
+    }>(resp);
     if (!json.ok || !json.keyId || !json.serverPublicKeyJwk) {
       return null;
     }
@@ -86,19 +129,23 @@ export async function fetchServerSecurityChallenge(
   expiresAtMs: number;
 }> {
   const appCheckHeaders = await getClientAppCheckHeader();
-  const resp = await fetch(`/api/security/challenge?purpose=${encodeURIComponent(purpose)}`, {
-    method: 'GET',
-    cache: 'no-store',
-    headers: appCheckHeaders,
-  });
-  const json = (await resp.json()) as {
+  const resp = await fetchWithTimeout(
+    `/api/security/challenge?purpose=${encodeURIComponent(purpose)}`,
+    {
+      method: 'GET',
+      cache: 'no-store',
+      headers: appCheckHeaders,
+    },
+    10_000
+  );
+  const json = await safeParseResponseJson<{
     ok?: boolean;
     error?: string;
     nonce?: string;
     challengeToken?: string;
     domain?: string;
     expiresAtMs?: number;
-  };
+  }>(resp);
   if (!resp.ok || !json.ok || !json.nonce || !json.challengeToken) {
     throw new Error(json.error || 'Could not acquire single-use security challenge.');
   }
@@ -132,17 +179,21 @@ export async function secureApiJson<T = unknown>(
     });
 
     const sendEncrypted = async (env: typeof sealed) => {
-      const resp = await fetch(url, {
-        method: options.method,
-        headers: {
-          'Content-Type': 'application/json',
-          [E2EE_HEADER_NAME]: '1',
-          ...appCheckHeaders,
-          ...(options.headers ?? {}),
+      const resp = await fetchWithTimeout(
+        url,
+        {
+          method: options.method,
+          headers: {
+            'Content-Type': 'application/json',
+            [E2EE_HEADER_NAME]: '1',
+            ...appCheckHeaders,
+            ...(options.headers ?? {}),
+          },
+          body: JSON.stringify(env.envelope),
         },
-        body: JSON.stringify(env.envelope),
-      });
-      const raw = (await resp.json()) as E2eeEncryptedResponseEnvelope | T;
+        35_000
+      );
+      const raw = await safeParseResponseJson<E2eeEncryptedResponseEnvelope | T>(resp);
       if (
         raw &&
         typeof raw === 'object' &&
@@ -182,15 +233,19 @@ export async function secureApiJson<T = unknown>(
     return firstAttempt;
   }
 
-  const resp = await fetch(url, {
-    method: options.method,
-    headers: {
-      'Content-Type': 'application/json',
-      ...appCheckHeaders,
-      ...(options.headers ?? {}),
+  const resp = await fetchWithTimeout(
+    url,
+    {
+      method: options.method,
+      headers: {
+        'Content-Type': 'application/json',
+        ...appCheckHeaders,
+        ...(options.headers ?? {}),
+      },
+      body: JSON.stringify(options.body),
     },
-    body: JSON.stringify(options.body),
-  });
-  const data = (await resp.json()) as T;
+    35_000
+  );
+  const data = await safeParseResponseJson<T>(resp);
   return { ok: resp.ok, status: resp.status, data };
 }

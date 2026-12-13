@@ -62,9 +62,17 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       solanaRpcConfigured: Boolean(env.HELIUS_API_KEY?.trim() || env.SOLANA_RPC_URL?.trim()),
       cosignerConfigured: Boolean(env.MARKETPLACE_COSIGNER_SECRET?.trim()),
       r2Configured,
+      r2BindingConfigured: Boolean(env.MINT_MARKET_R2),
+      r2S3Configured,
+      d1Configured: Boolean(env.MINT_MARKET_DB),
       ipfsMode: 'r2-compressed-cidv1',
-      e2eeEnabled: Boolean(env.E2EE_MASTER_SECRET?.trim() || env.MARKETPLACE_COSIGNER_SECRET?.trim() || env.NODE_ENV !== 'production'),
+      e2eeEnabled: Boolean(
+        env.E2EE_MASTER_SECRET?.trim() ||
+          env.MARKETPLACE_COSIGNER_SECRET?.trim() ||
+          env.R2_STAGE_ENCRYPTION_KEY?.trim()
+      ),
       appCheckEnforced: env.APP_CHECK_ENFORCED === 'true',
+      firebaseProjectNumber: env.FIREBASE_PROJECT_NUMBER || '235083914014',
     },
     {
       headers: {

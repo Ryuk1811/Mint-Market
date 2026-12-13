@@ -2,11 +2,13 @@ import { z } from 'zod';
 import type { Env } from '../health';
 import {
   parseEdgeEncryptedOrJsonBody,
+  resolveEdgeMasterSecret,
   runEdgeSecurityGuards,
   verifyEdgeActorOrChallenge,
 } from '../security/_helpers';
 import { gzipDecompressBytes } from '../../../src/lib/compression';
 import { base64ToBytes } from '../../../src/lib/e2eeCrypto';
+import { issueCosignPermitToken } from '../../../src/lib/e2eeServer';
 import {
   CANONICAL_SITE_ORIGIN,
   archivePreMintIpfsBundleToR2,
@@ -276,6 +278,13 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   });
 
   const cosignerKp = await derivePlatformCosignerKeypair(cosignerSecret);
+  const permitSecret = resolveEdgeMasterSecret(env) || cosignerSecret;
+  const cosignPermitToken = await issueCosignPermitToken({
+    secret: permitSecret,
+    listingId: data.listingId,
+    actorPubkey: data.buyerOrCreatorPubkey,
+    metadataUri: archived.permanentMetadataUri,
+  });
 
   return bodyState.respondJson({
     ok: true,
@@ -297,5 +306,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     listingMarkerPubkey,
     platformCosignerPubkey: cosignerKp.publicKey.toBase58(),
     markerRentLamports: NATIVE_MARKER_RENT_LAMPORTS,
+    cosignPermitToken,
   });
 };

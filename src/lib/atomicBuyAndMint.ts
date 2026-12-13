@@ -72,6 +72,7 @@ export interface PrepareMintResponse {
   listingMarkerPubkey?: string;
   platformCosignerPubkey: string;
   markerRentLamports: number;
+  cosignPermitToken?: string;
 }
 
 export interface CosignMintResponse {
@@ -112,6 +113,7 @@ export interface AtomicBuyAndMintResult {
   permanentImageUri: string;
   artworkMarkerPubkey?: string;
   listingMarkerPubkey?: string;
+  cosignPermitToken?: string;
 }
 
 export interface ExecutedTransactionResult {
@@ -190,6 +192,41 @@ function formatSimulationFailureMessage(
   return fallbackMessage;
 }
 
+function withWalletTimeout<T>(
+  promise: Promise<T>,
+  actionLabel: string,
+  timeoutMs = 60_000
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const isEmbeddedFrame =
+      typeof window !== 'undefined' &&
+      (() => {
+        try {
+          return window.self !== window.top;
+        } catch {
+          return true;
+        }
+      })();
+    const timer = setTimeout(() => {
+      const hint = isEmbeddedFrame
+        ? ' Browser extension popups can be blocked inside embedded previews — open the live app tab directly and ensure your wallet is unlocked.'
+        : ' Open your Solana wallet extension to approve, or unlock your wallet and try again.';
+      reject(new Error(`${actionLabel} timed out after ${Math.round(timeoutMs / 1000)}s.${hint}`));
+    }, timeoutMs);
+
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 async function signAndBroadcastPartiallySignedTx(
   wallet: WalletContextState,
   connection: Connection,
@@ -197,7 +234,10 @@ async function signAndBroadcastPartiallySignedTx(
   extraSigners?: Keypair[]
 ): Promise<string> {
   if (wallet.signTransaction) {
-    const walletSignedTx = await wallet.signTransaction(tx);
+    const walletSignedTx = await withWalletTimeout(
+      wallet.signTransaction(tx),
+      'Wallet transaction signature'
+    );
     if (extraSigners && extraSigners.length > 0) {
       const missingAssetSigners = extraSigners.filter((signer) => {
         const idx = walletSignedTx.message.staticAccountKeys.findIndex((k) =>
@@ -216,11 +256,14 @@ async function signAndBroadcastPartiallySignedTx(
     });
   }
   if (wallet.sendTransaction) {
-    return await wallet.sendTransaction(tx, connection, {
-      skipPreflight: false,
-      maxRetries: 3,
-      ...(extraSigners && extraSigners.length > 0 ? { signers: extraSigners } : {}),
-    });
+    return await withWalletTimeout(
+      wallet.sendTransaction(tx, connection, {
+        skipPreflight: false,
+        maxRetries: 3,
+        ...(extraSigners && extraSigners.length > 0 ? { signers: extraSigners } : {}),
+      }),
+      'Wallet transaction approval'
+    );
   }
   throw new Error('Connected wallet does not support transaction signing.');
 }
@@ -360,7 +403,10 @@ export async function prepareMintOnServer(input: {
     authMessage = `Mint Market verification\nPurpose: prepare-mint\nNonce: ${ch.nonce}\nPubkey: ${input.buyerOrCreatorPubkey}\nTimestamp: ${Date.now()}`;
     input.onStage?.('signing', 'Approve wallet verification prompt...');
     try {
-      const sig = await input.wallet.signMessage(new TextEncoder().encode(authMessage));
+      const sig = await withWalletTimeout(
+        input.wallet.signMessage(new TextEncoder().encode(authMessage)),
+        'Wallet verification prompt'
+      );
       authSignatureBase58 = bs58.encode(sig);
     } catch (err) {
       throw new Error(
@@ -412,6 +458,7 @@ export async function cosignAtomicTxOnServer(input: {
   voucher?: LazyMintVoucher;
   creatorSignatureBase58?: string;
   selfMintOverheadLamports?: number;
+  cosignPermitToken?: string;
   wallet?: WalletContextState;
   challengeToken?: string;
   authMessage?: string;
@@ -423,7 +470,7 @@ export async function cosignAtomicTxOnServer(input: {
   let authMessage = input.authMessage;
   let authSignatureBase58 = input.authSignatureBase58;
 
-  if (!idToken && input.mode === 'self-mint' && !challengeToken) {
+  if (!idToken && input.mode === 'self-mint' && !input.cosignPermitToken && !challengeToken) {
     if (!input.wallet?.publicKey || !input.wallet?.signMessage) {
       throw new Error('Connect a Solana wallet that supports message signing to continue.');
     }
@@ -435,7 +482,10 @@ export async function cosignAtomicTxOnServer(input: {
     authMessage = `Mint Market verification\nPurpose: cosign\nNonce: ${ch.nonce}\nPubkey: ${input.buyerOrCreatorPubkey}\nTimestamp: ${Date.now()}`;
     input.onStage?.('signing', 'Approve transaction verification in your wallet...');
     try {
-      const sig = await input.wallet.signMessage(new TextEncoder().encode(authMessage));
+      const sig = await withWalletTimeout(
+        input.wallet.signMessage(new TextEncoder().encode(authMessage)),
+        'Transaction verification prompt'
+      );
       authSignatureBase58 = bs58.encode(sig);
     } catch (err) {
       throw new Error(
@@ -459,6 +509,7 @@ export async function cosignAtomicTxOnServer(input: {
         voucher: input.voucher,
         creatorSignatureBase58: input.creatorSignatureBase58,
         selfMintOverheadLamports: input.selfMintOverheadLamports,
+        cosignPermitToken: input.cosignPermitToken,
         challengeToken,
         authMessage,
         authSignatureBase58,
@@ -586,7 +637,10 @@ export async function signLazyListingVoucher(input: SignLazyListingInput): Promi
   const canonicalBytes = serializeLazyMintVoucher(voucher);
   onStage?.('signing', 'Approve listing signature in your wallet...');
 
-  const sigBytes = await wallet.signMessage(canonicalBytes);
+  const sigBytes = await withWalletTimeout(
+    wallet.signMessage(canonicalBytes),
+    'Listing signature prompt'
+  );
   const creatorSignatureBase58 = bs58.encode(sigBytes);
 
   const verified = await verifyCreatorVoucherSignature(voucher, creatorSignatureBase58);
@@ -777,7 +831,8 @@ export async function buildAtomicBuyAndMintTransaction(
     'simulating',
     'Verifying pricing and network fees...'
   );
-  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
+  const bhFetchedAt = Date.now();
+  let { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
   const simMessage = new TransactionMessage({
     payerKey: buyerPubkey,
     recentBlockhash: blockhash,
@@ -835,6 +890,12 @@ export async function buildAtomicBuyAndMintTransaction(
     );
   }
 
+  if (Date.now() - bhFetchedAt > 12_000) {
+    const freshBh = await connection.getLatestBlockhash('confirmed');
+    blockhash = freshBh.blockhash;
+    lastValidBlockHeight = freshBh.lastValidBlockHeight;
+  }
+
   const finalMessage = new TransactionMessage({
     payerKey: buyerPubkey,
     recentBlockhash: blockhash,
@@ -863,6 +924,7 @@ export async function buildAtomicBuyAndMintTransaction(
     permanentImageUri: prepared.permanentImageUri,
     artworkMarkerPubkey: prepared.artworkMarkerPubkey,
     listingMarkerPubkey: prepared.listingMarkerPubkey,
+    cosignPermitToken: prepared.cosignPermitToken,
   };
 }
 
@@ -958,6 +1020,7 @@ export async function executeAtomicBuyAndMint(
     expectedMetadataUri: built.permanentMetadataUri,
     voucher,
     creatorSignatureBase58: params.creatorSignatureBase58,
+    cosignPermitToken: built.cosignPermitToken,
     wallet,
     onStage,
   });
@@ -1164,7 +1227,8 @@ export async function executeCreatorSelfMint(
   ];
 
   onStage?.('simulating', 'Calculating network and minting fees...');
-  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
+  const bhFetchedAt = Date.now();
+  let { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
 
   const simMessage = new TransactionMessage({
     payerKey: creatorPubkey,
@@ -1257,6 +1321,12 @@ export async function executeCreatorSelfMint(
     );
   }
 
+  if (Date.now() - bhFetchedAt > 12_000) {
+    const freshBh = await connection.getLatestBlockhash('confirmed');
+    blockhash = freshBh.blockhash;
+    lastValidBlockHeight = freshBh.lastValidBlockHeight;
+  }
+
   const finalMessage = new TransactionMessage({
     payerKey: creatorPubkey,
     recentBlockhash: blockhash,
@@ -1280,6 +1350,7 @@ export async function executeCreatorSelfMint(
     buyerOrCreatorPubkey: creatorPubkey.toBase58(),
     expectedMetadataUri: prepared.permanentMetadataUri,
     selfMintOverheadLamports: feeSplit.totalOverheadLamports,
+    cosignPermitToken: prepared.cosignPermitToken,
     wallet,
     onStage,
   });

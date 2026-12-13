@@ -14,11 +14,7 @@ import {
   useWallet,
   WalletProvider,
 } from '@solana/wallet-adapter-react';
-import {
-  CoinbaseWalletAdapter,
-  PhantomWalletAdapter,
-  SolflareWalletAdapter,
-} from '@solana/wallet-adapter-wallets';
+import { CoinbaseWalletAdapter } from '@solana/wallet-adapter-wallets';
 import bs58 from 'bs58';
 import { linkVerifiedWalletToUser } from '../lib/firestoreLedger';
 import {
@@ -430,14 +426,7 @@ export function SolanaWalletProvider({ children }: SolanaWalletProviderProps) {
     console.warn(`[Solana Wallet] (${adapterName})`, error.message);
   }, []);
 
-  const wallets = useMemo(
-    () => [
-      new PhantomWalletAdapter(),
-      new SolflareWalletAdapter(),
-      new CoinbaseWalletAdapter(),
-    ],
-    []
-  );
+  const wallets = useMemo(() => [new CoinbaseWalletAdapter()], []);
 
   return (
     <ConnectionProvider endpoint={rpcStatus.endpoint} config={STATIC_CONNECTION_CONFIG}>

@@ -173,6 +173,14 @@ function openDraftVaultDb(): Promise<IDBDatabase | null> {
     return Promise.resolve(null);
   }
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (db: IDBDatabase | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(db);
+    };
+    const timer = setTimeout(() => finish(null), 2_500);
     try {
       const req = window.indexedDB.open(IDB_DB_NAME, IDB_DB_VERSION);
       req.onupgradeneeded = () => {
@@ -181,10 +189,11 @@ function openDraftVaultDb(): Promise<IDBDatabase | null> {
           db.createObjectStore(IDB_STORE_NAME, { keyPath: 'draftMediaId' });
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
+      req.onsuccess = () => finish(req.result);
+      req.onerror = () => finish(null);
+      req.onblocked = () => finish(null);
     } catch {
-      resolve(null);
+      finish(null);
     }
   });
 }
@@ -202,21 +211,28 @@ export async function saveDraftMediaToIdb(record: DraftMediaVaultRecord): Promis
   if (!db) return;
 
   await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        db.close();
+      } catch {
+        // Ignore
+      }
+      resolve();
+    };
+    const timer = setTimeout(finish, 2_500);
     try {
       const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
       const store = tx.objectStore(IDB_STORE_NAME);
       store.put(safeRecord);
-      tx.oncomplete = () => {
-        db.close();
-        resolve();
-      };
-      tx.onerror = () => {
-        db.close();
-        resolve();
-      };
+      tx.oncomplete = finish;
+      tx.onerror = finish;
+      tx.onabort = finish;
     } catch {
-      db.close();
-      resolve();
+      finish();
     }
   });
 }
@@ -232,15 +248,27 @@ export async function loadDraftMediaFromIdb(
   if (!db) return null;
 
   return await new Promise<DraftMediaVaultRecord | null>((resolve) => {
+    let settled = false;
+    const finish = (val: DraftMediaVaultRecord | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        db.close();
+      } catch {
+        // Ignore
+      }
+      resolve(val);
+    };
+    const timer = setTimeout(() => finish(null), 2_500);
     try {
       const tx = db.transaction(IDB_STORE_NAME, 'readonly');
       const store = tx.objectStore(IDB_STORE_NAME);
       const req = store.get(draftMediaId);
       req.onsuccess = () => {
         const result = req.result as DraftMediaVaultRecord | undefined;
-        db.close();
         if (!result || !(result.bytes instanceof Uint8Array || ArrayBuffer.isView(result.bytes))) {
-          resolve(null);
+          finish(null);
           return;
         }
         const bytes =
@@ -252,15 +280,11 @@ export async function loadDraftMediaFromIdb(
           bytes,
         };
         memoryDraftVault.set(draftMediaId, restored);
-        resolve(restored);
+        finish(restored);
       };
-      req.onerror = () => {
-        db.close();
-        resolve(null);
-      };
+      req.onerror = () => finish(null);
     } catch {
-      db.close();
-      resolve(null);
+      finish(null);
     }
   });
 }
@@ -276,6 +300,19 @@ export async function deleteDraftMediaFromIdb(draftMediaId?: string): Promise<vo
   if (!db) return;
 
   await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        db.close();
+      } catch {
+        // Ignore
+      }
+      resolve();
+    };
+    const timer = setTimeout(finish, 2_500);
     try {
       const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
       const store = tx.objectStore(IDB_STORE_NAME);
@@ -284,17 +321,11 @@ export async function deleteDraftMediaFromIdb(draftMediaId?: string): Promise<vo
       } else {
         store.clear();
       }
-      tx.oncomplete = () => {
-        db.close();
-        resolve();
-      };
-      tx.onerror = () => {
-        db.close();
-        resolve();
-      };
+      tx.oncomplete = finish;
+      tx.onerror = finish;
+      tx.onabort = finish;
     } catch {
-      db.close();
-      resolve();
+      finish();
     }
   });
 }
@@ -806,7 +837,37 @@ export function migratePersistedPayload(rawParsed: unknown): LoadedAppState {
   };
 }
 
-export function loadPersistedAppState(): LoadedAppState {
+const IN_FLIGHT_ATOMIC_STAGES = new Set<string>([
+  'preparing',
+  'locking',
+  'simulating',
+  'signing',
+  'broadcasting',
+  'confirming',
+]);
+
+/**
+ * Reconciles orphaned in-flight atomic events restored from a prior closed/reloaded tab
+ * so they never appear perpetually spinning or preparing after a browser refresh.
+ */
+export function reconcileStaleAtomicEvents(
+  events: readonly AtomicEventEntry[]
+): AtomicEventEntry[] {
+  return events.map((ev) => {
+    if (!ev || !IN_FLIGHT_ATOMIC_STAGES.has(ev.stage)) {
+      return ev;
+    }
+    return {
+      ...ev,
+      stage: 'rolled_back',
+      detail: 'Previous attempt did not complete. Ready to try again.',
+    };
+  });
+}
+
+export function loadPersistedAppState(options?: {
+  reconcileInFlight?: boolean;
+}): LoadedAppState {
   const empty = migratePersistedPayload(null);
   if (typeof window === 'undefined') {
     return empty;
@@ -829,9 +890,19 @@ export function loadPersistedAppState(): LoadedAppState {
 
     const parsed = JSON.parse(raw) as unknown;
     const migrated = migratePersistedPayload(parsed);
+    let needsWrite = migrated.migratedFromVersion !== null;
 
-    // Persist upgraded schema once silently if migrated from an older schema version
-    if (migrated.migratedFromVersion !== null) {
+    if (options?.reconcileInFlight && migrated.cachedAtomicEvents.length > 0) {
+      const reconciled = reconcileStaleAtomicEvents(migrated.cachedAtomicEvents);
+      const changed = reconciled.some((ev, idx) => ev !== migrated.cachedAtomicEvents[idx]);
+      if (changed) {
+        migrated.cachedAtomicEvents = reconciled;
+        needsWrite = true;
+      }
+    }
+
+    // Persist upgraded schema or reconciled orphaned events once silently
+    if (needsWrite) {
       writeSerializedState(migrated);
     }
 

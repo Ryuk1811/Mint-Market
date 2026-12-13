@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import {
   base64ToBytes,
   bytesToBase64,
@@ -12,8 +13,10 @@ import {
   decryptR2StagingBytes,
   encryptR2StagingBytes,
   getServerE2eePublicBundle,
+  issueCosignPermitToken,
   issueSignedChallenge,
   openE2eeJsonRequest,
+  verifyCosignPermitToken,
   verifySignedChallengeToken,
 } from './e2eeServer';
 import {
@@ -111,6 +114,22 @@ describe('AES-256-GCM Client Vault Encryption', () => {
 });
 
 describe('Full End-to-End Encryption (E2EE) Request/Response Pipeline', () => {
+  it('derives the exact same NIST P-256 public key as OpenSSL prime256v1', async () => {
+    const serverBundle = await getServerE2eePublicBundle(TEST_MASTER_SECRET);
+    const scalar = crypto
+      .createHash('sha256')
+      .update(`MINT_MARKET_P256_SCALAR_V1:${TEST_MASTER_SECRET}`)
+      .digest();
+    scalar[0] &= 0x7f;
+    const ecdh = crypto.createECDH('prime256v1');
+    ecdh.setPrivateKey(scalar);
+    const uncompressed = ecdh.getPublicKey();
+    const expectedX = Buffer.from(uncompressed.subarray(1, 33)).toString('base64url');
+    const expectedY = Buffer.from(uncompressed.subarray(33, 65)).toString('base64url');
+    assert.equal(serverBundle.serverPublicKeyJwk.x, expectedX);
+    assert.equal(serverBundle.serverPublicKeyJwk.y, expectedY);
+  });
+
   it('completes client ECDH P-256 seal -> server open -> server response encrypt -> client response open', async () => {
     const serverBundle = await getServerE2eePublicBundle(TEST_MASTER_SECRET);
     assert.equal(serverBundle.alg, 'ECDH-P256+HKDF-SHA256+AES-256-GCM');
@@ -235,8 +254,8 @@ describe('Full End-to-End Encryption (E2EE) Request/Response Pipeline', () => {
 });
 
 describe('Single-Use Security Challenge System', () => {
-  it('issues and verifies signed challenge tokens binding purpose and domain', () => {
-    const challenge = issueSignedChallenge({
+  it('issues and verifies signed challenge tokens binding purpose and domain', async () => {
+    const challenge = await issueSignedChallenge({
       secret: TEST_MASTER_SECRET,
       purpose: 'upload',
       domain: 'mintmarket.org',
@@ -246,7 +265,7 @@ describe('Single-Use Security Challenge System', () => {
     assert.ok(challenge.nonce);
     assert.ok(challenge.challengeToken);
 
-    const check = verifySignedChallengeToken({
+    const check = await verifySignedChallengeToken({
       secret: TEST_MASTER_SECRET,
       challengeToken: challenge.challengeToken,
       expectedPurpose: 'upload',
@@ -259,14 +278,14 @@ describe('Single-Use Security Challenge System', () => {
     }
   });
 
-  it('rejects challenge token when purpose does not match', () => {
-    const challenge = issueSignedChallenge({
+  it('rejects challenge token when purpose does not match', async () => {
+    const challenge = await issueSignedChallenge({
       secret: TEST_MASTER_SECRET,
       purpose: 'upload',
       domain: 'mintmarket.org',
     });
 
-    const check = verifySignedChallengeToken({
+    const check = await verifySignedChallengeToken({
       secret: TEST_MASTER_SECRET,
       challengeToken: challenge.challengeToken,
       expectedPurpose: 'cosign', // Wrong purpose
@@ -277,15 +296,15 @@ describe('Single-Use Security Challenge System', () => {
     }
   });
 
-  it('rejects expired challenge token', () => {
-    const challenge = issueSignedChallenge({
+  it('rejects expired challenge token', async () => {
+    const challenge = await issueSignedChallenge({
       secret: TEST_MASTER_SECRET,
       purpose: 'upload',
       domain: 'mintmarket.org',
       ttlMs: -1000, // Expired in the past
     });
 
-    const check = verifySignedChallengeToken({
+    const check = await verifySignedChallengeToken({
       secret: TEST_MASTER_SECRET,
       challengeToken: challenge.challengeToken,
     });
@@ -293,6 +312,33 @@ describe('Single-Use Security Challenge System', () => {
     if (!check.valid) {
       assert.match(check.reason, /expired/i);
     }
+  });
+
+  it('issues and verifies single-use cosign permit tokens bound to listing, actor, and metadata URI', async () => {
+    const permit = await issueCosignPermitToken({
+      secret: TEST_MASTER_SECRET,
+      listingId: '00000000-0000-4000-8000-000000000001',
+      actorPubkey: '98iB111111111111111111111111111111111111111',
+      metadataUri: 'https://mintmarket.org/ipfs/bafkreitest123',
+    });
+
+    const validRes = await verifyCosignPermitToken({
+      secret: TEST_MASTER_SECRET,
+      token: permit,
+      expectedListingId: '00000000-0000-4000-8000-000000000001',
+      expectedActorPubkey: '98iB111111111111111111111111111111111111111',
+      expectedMetadataUri: 'https://mintmarket.org/ipfs/bafkreitest123',
+    });
+    assert.equal(validRes.valid, true);
+
+    const mismatchedActor = await verifyCosignPermitToken({
+      secret: TEST_MASTER_SECRET,
+      token: permit,
+      expectedListingId: '00000000-0000-4000-8000-000000000001',
+      expectedActorPubkey: 'DifferentPubkey111111111111111111111111111111',
+      expectedMetadataUri: 'https://mintmarket.org/ipfs/bafkreitest123',
+    });
+    assert.equal(mismatchedActor.valid, false);
   });
 });
 

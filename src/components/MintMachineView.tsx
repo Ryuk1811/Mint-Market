@@ -588,26 +588,6 @@ export function MintMachineView({
     }
 
     const media = config.uploadedMedia!;
-    const dupFs = await checkSha256DuplicateInFirestore(media.sha256);
-    if (dupFs.duplicate) {
-      const dupMsg =
-        dupFs.status === 'minted'
-          ? 'This 1-of-1 artwork has already been minted.'
-          : 'An active Mint Market listing already exists for this artwork.';
-      setActionError(dupMsg);
-      pushStageEvent('rolled_back', dupMsg);
-      return;
-    }
-
-    const authToken = isListingMode ? await getFirebaseIdToken() : undefined;
-    if (isListingMode && !authToken) {
-      const msg = 'Sign in to publish your listing with zero upfront fees.';
-      setActionError(msg);
-      pushStageEvent('rolled_back', msg);
-      onRequireSignIn();
-      return;
-    }
-
     // In Self Mint mode, recipient is strictly the connected wallet itself (no manual beneficiary field).
     const actorAddress = isListingMode ? cleanBeneficiary : publicKey!.toBase58();
     const listingId = crypto.randomUUID();
@@ -618,6 +598,26 @@ export function MintMachineView({
     setMintConfirmation(null);
 
     try {
+      const dupFs = await checkSha256DuplicateInFirestore(media.sha256);
+      if (dupFs.duplicate) {
+        const dupMsg =
+          dupFs.status === 'minted'
+            ? 'This 1-of-1 artwork has already been minted.'
+            : 'An active Mint Market listing already exists for this artwork.';
+        setActionError(dupMsg);
+        pushStageEvent('rolled_back', dupMsg, { walletAddress: actorAddress });
+        return;
+      }
+
+      const authToken = isListingMode ? await getFirebaseIdToken() : undefined;
+      if (isListingMode && !authToken) {
+        const msg = 'Sign in to publish your listing with zero upfront fees.';
+        setActionError(msg);
+        pushStageEvent('rolled_back', msg, { walletAddress: actorAddress });
+        onRequireSignIn();
+        return;
+      }
+
       let activeMedia = media;
 
       // Ensure raw bytes are hydrated for both listing upload & post-finality self-mint archive

@@ -89,9 +89,11 @@ import {
 import {
   getServerE2eePublicBundle,
   isE2eeRequestEnvelope,
+  issueCosignPermitToken,
   issueSignedChallenge,
   openE2eeJsonRequest,
   resolveServerMasterSecret,
+  verifyCosignPermitToken,
   verifySignedChallengeToken,
   type DecryptedE2eeSessionContext,
 } from './src/lib/e2eeServer';
@@ -475,6 +477,7 @@ const CosignMintSchema = z.object({
   voucher: LazyMintVoucherSchema.optional(),
   creatorSignatureBase58: z.string().min(64).max(256).optional(),
   selfMintOverheadLamports: z.number().int().positive().optional(),
+  cosignPermitToken: z.string().max(1024).optional(),
   challengeToken: z.string().max(512).optional(),
   authMessage: z.string().max(512).optional(),
   authSignatureBase58: z.string().max(256).optional(),
@@ -623,7 +626,7 @@ async function verifyExpressActorOrChallenge(params: {
     if (!masterSecret) {
       return { authorized: false, error: 'Verification service is temporarily unavailable.', status: 503 };
     }
-    const tokenCheck = verifySignedChallengeToken({
+    const tokenCheck = await verifySignedChallengeToken({
       secret: masterSecret,
       challengeToken: params.challengeToken,
       expectedPurpose: params.purpose,
@@ -776,7 +779,7 @@ export function createApiRouter() {
     }
   });
 
-  router.get('/security/challenge', securityLimiter, (req: Request, res: Response) => {
+  router.get('/security/challenge', securityLimiter, async (req: Request, res: Response) => {
     const masterSecret = resolveServerE2eeMasterSecret();
     if (!masterSecret) {
       res.status(503).json({ ok: false, error: 'Verification service is temporarily unavailable.' });
@@ -784,7 +787,7 @@ export function createApiRouter() {
     }
     const purpose = typeof req.query.purpose === 'string' ? req.query.purpose.trim() : 'general';
     const domain = req.get('host') || 'mintmarket.org';
-    const bundle = issueSignedChallenge({ secret: masterSecret, purpose, domain });
+    const bundle = await issueSignedChallenge({ secret: masterSecret, purpose, domain });
     res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, ...bundle });
   });
@@ -813,11 +816,15 @@ export function createApiRouter() {
       heliusWebhookId: process.env.HELIUS_WEBHOOK_ID?.trim() || '0a5b1bb0-6a78-41a4-9a36-f0346d819801',
       solanaRpcConfigured: Boolean(heliusKey.trim() || rpcUrl.trim()),
       cosignerConfigured: Boolean(process.env.MARKETPLACE_COSIGNER_SECRET?.trim()),
-      e2eeEnabled: true,
+      e2eeEnabled: Boolean(resolveServerE2eeMasterSecret()),
       appCheckEnforced: process.env.APP_CHECK_ENFORCED === 'true',
       ipfsMode: 'r2-compressed-cidv1',
       ipfsGatewayBase: `${siteOrigin}/ipfs`,
       r2Configured: r2Target.mode !== 'unconfigured',
+      r2BindingConfigured: r2Target.mode === 'binding',
+      r2S3Configured: r2Target.mode === 's3',
+      d1Configured: false,
+      firebaseProjectNumber: process.env.FIREBASE_PROJECT_NUMBER || '235083914014',
     });
   });
 
@@ -2238,6 +2245,13 @@ export function createApiRouter() {
       });
 
       const cosignerKp = await derivePlatformCosignerKeypair(cosignerSecret);
+      const permitSecret = resolveServerE2eeMasterSecret() || cosignerSecret;
+      const cosignPermitToken = await issueCosignPermitToken({
+        secret: permitSecret,
+        listingId: data.listingId,
+        actorPubkey: data.buyerOrCreatorPubkey,
+        metadataUri: archived.permanentMetadataUri,
+      });
       await bodyState.respondJson({
         ok: true,
         chain: 'solana',
@@ -2258,6 +2272,7 @@ export function createApiRouter() {
         listingMarkerPubkey,
         platformCosignerPubkey: cosignerKp.publicKey.toBase58(),
         markerRentLamports: NATIVE_MARKER_RENT_LAMPORTS,
+        cosignPermitToken,
       });
     } catch {
       await bodyState.respondJson(
@@ -2297,19 +2312,42 @@ export function createApiRouter() {
     }
 
     const data = parsed.data;
-    const actor = await verifyExpressActorOrChallenge({
-      req,
-      purpose: 'cosign',
-      expectedPubkey: data.buyerOrCreatorPubkey,
-      challengeToken: data.challengeToken,
-      authMessage: data.authMessage,
-      authSignatureBase58: data.authSignatureBase58,
-      voucher: data.voucher,
-      creatorSignatureBase58: data.creatorSignatureBase58,
-    });
-    if (!actor.authorized) {
-      await bodyState.respondJson({ ok: false, error: actor.error }, actor.status);
-      return;
+    let actorAuthorized = false;
+    if (data.cosignPermitToken) {
+      const permitSecret = resolveServerE2eeMasterSecret() || cosignerSecret;
+      const permitCheck = await verifyCosignPermitToken({
+        secret: permitSecret,
+        token: data.cosignPermitToken,
+        expectedListingId: data.listingId,
+        expectedActorPubkey: data.buyerOrCreatorPubkey,
+        expectedMetadataUri: data.expectedMetadataUri,
+      });
+      if (permitCheck.valid) {
+        const fresh = await consumeSingleUseReplayKey(
+          `cosign-permit:${permitCheck.nonce}`,
+          5 * 60_000
+        );
+        if (fresh) {
+          actorAuthorized = true;
+        }
+      }
+    }
+
+    if (!actorAuthorized) {
+      const actor = await verifyExpressActorOrChallenge({
+        req,
+        purpose: 'cosign',
+        expectedPubkey: data.buyerOrCreatorPubkey,
+        challengeToken: data.challengeToken,
+        authMessage: data.authMessage,
+        authSignatureBase58: data.authSignatureBase58,
+        voucher: data.voucher,
+        creatorSignatureBase58: data.creatorSignatureBase58,
+      });
+      if (!actor.authorized) {
+        await bodyState.respondJson({ ok: false, error: actor.error }, actor.status);
+        return;
+      }
     }
 
     const sha =

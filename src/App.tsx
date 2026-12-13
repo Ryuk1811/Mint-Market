@@ -186,7 +186,7 @@ function MarketplaceShell() {
   const { walletModalOpen, openWalletModal, closeWalletModal, coreAssets } =
     useSolanaSession();
 
-  const [initialPersisted] = useState(() => loadPersistedAppState());
+  const [initialPersisted] = useState(() => loadPersistedAppState({ reconcileInFlight: true }));
   const studioHydratedRef = useRef(false);
 
   const [route, setRoute] = useState<AppRoute>(() =>
