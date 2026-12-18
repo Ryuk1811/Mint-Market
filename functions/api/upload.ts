@@ -23,13 +23,15 @@ import {
   resolveCanonicalCosignerSecret,
   resolveServerRpcEndpoints,
 } from '../../src/lib/protocolSettlement';
-import { putCompressedR2Object, resolveR2Target } from '../../src/lib/r2Storage';
+import { putCompressedR2Object, resolveR2Target, headR2Object } from '../../src/lib/r2Storage';
 import { buildCorsHeaders, sanitizeAndValidateSvg } from '../../src/lib/securityEdge';
 
 const EncryptedUploadBodySchema = z.object({
   fileName: z.string().trim().min(1).max(160).optional(),
   mimeType: z.string().max(64).optional(),
-  dataBase64: z.string().min(8).max(8_000_000),
+  // MAX_MEDIA_BYTES is 25 MB of raw media; base64 inflates by ~4/3, plus JSON
+  // envelope overhead. 40 MB gives ample headroom for a 25 MB file.
+  dataBase64: z.string().min(8).max(40_000_000),
   creatorPubkey: z.string().min(32).max(128).optional(),
   challengeToken: z.string().max(512).optional(),
   authMessage: z.string().max(512).optional(),
@@ -86,7 +88,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       env,
       pathname: '/api/upload',
       corsHeaders: guard.corsHeaders,
-      maxBodyBytes: 10 * 1024 * 1024,
+      maxBodyBytes: 40 * 1024 * 1024,
     });
     if (!bodyState.ok) return bodyState.response;
     respondJson = bodyState.respondJson;
@@ -129,7 +131,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       return respondJson({ ok: false, error: 'Uploaded file is empty.' }, 400);
     }
     if (file.size > MAX_MEDIA_BYTES) {
-      return respondJson({ ok: false, error: 'Image exceeds the 5.00 MB limit.' }, 413);
+      return respondJson({ ok: false, error: 'Image exceeds the 25.00 MB limit.' }, 413);
     }
 
     buffer = new Uint8Array(await file.arrayBuffer());
@@ -147,7 +149,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return respondJson({ ok: false, error: 'Uploaded image file is empty.' }, 400);
   }
   if (buffer.byteLength > MAX_MEDIA_BYTES) {
-    return respondJson({ ok: false, error: 'Image exceeds the 5.00 MB limit.' }, 413);
+    return respondJson({ ok: false, error: 'Image exceeds the 25.00 MB limit.' }, 413);
   }
 
   const actor = await verifyEdgeActorOrChallenge({
@@ -292,6 +294,24 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (!putRes.stored) {
     return respondJson(
       { ok: false, error: 'Media storage is temporarily unavailable. Please try again.' },
+      503
+    );
+  }
+
+  // VERIFY the object actually landed in the bucket before reporting success.
+  // Without this, a listing can be published pointing at a media key that was
+  // never persisted (broken preview + "status update pending" parity drift).
+  const mediaHead = await headR2Object(env, key).catch(() => ({
+    exists: false,
+    size: 0,
+    customMetadata: {} as Record<string, string>,
+  }));
+  if (!mediaHead.exists) {
+    return respondJson(
+      {
+        ok: false,
+        error: 'Artwork media could not be verified in storage. Please try again.',
+      },
       503
     );
   }

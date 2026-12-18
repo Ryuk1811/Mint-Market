@@ -15,8 +15,11 @@
     "cf:typegen": "npx wrangler types",
     "test": "npx tsx --test src/utils/marketplaceLogic.test.ts src/lib/lazyMintVoucher.test.ts src/lib/compression.test.ts",
     "flush": "bun run scripts/flush-all.ts",
+    "backfill:media": "bun run scripts/backfill-media.ts",
     "verify:firebase": "bun run scripts/verify-firestore.ts",
     "verify:rules": "bun run scripts/verify-rules.ts",
+    "verify:storage": "bun run scripts/verify-storage-route.ts",
+    "read:listing": "bun run scripts/read-firestore-doc.ts",
     "deploy:rules": "bun run scripts/deploy-rules.ts",
     "clean": "rm -rf dist server.js .wrangler",
     "lint": "tsc --noEmit"

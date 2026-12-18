@@ -753,7 +753,14 @@ export function PortfolioView({
                   const typeMeta = getNftTypeMeta(item.nftType);
                   const parity = parityChecks.get(item.id);
                   const isActive = item.status === 'listed' || item.status === 'settling';
-                  const hasSyncIssue = parity?.parityStatus === 'drift';
+                  // Distinguish a missing preview from a genuinely stale listing so
+                  // the creator sees an actionable message instead of the vague
+                  // "Status update pending" (which read as if the listing itself
+                  // was still unconfirmed).
+                  const mediaMissing =
+                    parity?.parityStatus === 'drift' && parity.r2MediaExists === false;
+                  const hasSyncIssue =
+                    parity?.parityStatus === 'drift' && !mediaMissing;
                   const awaitingConfirm = confirmCancelId === item.id;
                   const isCancelling = cancellingId === item.id;
                   const isCopied = copiedWalletId === item.id;
@@ -804,8 +811,20 @@ export function PortfolioView({
                       <td className="py-3.5 pr-4 whitespace-nowrap">
                         <div className="space-y-1">
                           {renderStatusIndicator(item)}
+                          {mediaMissing && (
+                            <div
+                              className="flex items-center gap-1 font-body text-[11px] text-[#D81B80]"
+                              title="The preview image for this listing is missing from cloud storage. Cancel and republish the listing to restore it."
+                            >
+                              <AlertTriangle size={11} />
+                              <span>Preview missing</span>
+                            </div>
+                          )}
                           {hasSyncIssue && (
-                            <div className="flex items-center gap-1 font-body text-[11px] text-[#D81B80]">
+                            <div
+                              className="flex items-center gap-1 font-body text-[11px] text-[#6C5E54]"
+                              title="Storage state is still reconciling. This resolves automatically."
+                            >
                               <AlertTriangle size={11} />
                               <span>Status update pending</span>
                             </div>

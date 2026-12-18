@@ -80,7 +80,7 @@ export function QuickLookDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-[#1F1916]/35 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-[#1F1916]/35 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="quick-look-title"
@@ -88,28 +88,35 @@ export function QuickLookDialog({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="mm-glass-card relative w-full max-w-5xl max-h-[calc(100dvh-2rem)] overflow-hidden rounded-2xl p-[clamp(1.1rem,2.5vw,1.75rem)] flex flex-col sm:flex-row gap-6">
-
-        <div className="sm:w-[42%] flex flex-col items-center justify-center gap-3">
-          <div className="relative w-full max-w-md aspect-[4/5] overflow-hidden rounded-xl border border-[#FFF8EE]/75 shadow-sm bg-[#1F1916]/5 flex items-center justify-center">
+      <div className="mm-glass-card relative w-full max-w-6xl h-[min(46rem,calc(100dvh-1.5rem))] sm:h-[min(52rem,calc(100dvh-3rem))] overflow-hidden rounded-2xl p-[clamp(0.9rem,2vw,1.5rem)] flex flex-col lg:flex-row gap-4 sm:gap-6">
+        {/*
+          CANVAS-LOCKED IMAGE PANEL
+          Mirrors the Mint Machine layout: the image column owns its own height,
+          never scrolls, and never grows past the viewport. The details column
+          beside it is the only scrollable region.
+        */}
+        <div className="lg:w-[46%] lg:shrink-0 lg:h-full lg:min-h-0 flex flex-col items-center justify-center gap-2 sm:gap-3 overflow-hidden">
+          <div className="relative w-full max-w-md flex-1 min-h-0 flex items-center justify-center overflow-hidden rounded-xl border border-[#FFF8EE]/75 shadow-sm bg-[#1F1916]/5">
             <NativeArtworkFrame
               src={edition.imageUrl}
               alt={edition.title}
               initialWidth={edition.imageWidth}
               initialHeight={edition.imageHeight}
-              maxHeightPx={420}
-              maxViewportHeightRatio={0.56}
+              maxHeightPx={520}
+              maxViewportHeightRatio={0.62}
               isVectorSvg={edition.imageMimeType === 'image/svg+xml'}
               fallbackTitle={edition.title}
+              fillContainer
             />
           </div>
-          <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#1F1916]/40 border border-[#FFF8EE]/50 font-heading text-[10px] text-[#4B4039] uppercase tracking-wider">
+          <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#1F1916]/40 border border-[#FFF8EE]/50 font-heading text-[10px] text-[#4B4039] uppercase tracking-wider shrink-0">
             {fileTypeLabel}
           </div>
         </div>
 
-        <div className="flex-1 flex flex-col justify-between gap-5 min-w-0 overflow-y-auto">
-          <div className="space-y-3.5">
+        {/* DETAILS COLUMN — the only internally scrollable region */}
+        <div className="flex-1 min-h-0 min-w-0 flex flex-col lg:overflow-y-auto overscroll-contain">
+          <div className="space-y-3.5 pb-3 lg:pb-0">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2 text-xs font-heading text-[#6C5E54]">
@@ -240,7 +247,7 @@ export function QuickLookDialog({
             )}
           </div>
 
-          <div className="space-y-3.5 pt-3 border-t border-[#1F1916]/10">
+          <div className="space-y-3.5 pt-3 mt-auto border-t border-[#1F1916]/10 lg:sticky lg:bottom-0 lg:bg-[#EFDFC9]/95 lg:backdrop-blur-sm lg:py-3">
             <div className="flex items-baseline justify-between gap-3">
               <span className="font-heading text-xs font-semibold text-[#4B4039]">
                 Price

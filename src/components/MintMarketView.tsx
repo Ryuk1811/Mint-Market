@@ -205,6 +205,8 @@ export function MintMarketView({
       const isTyping =
         target?.tagName === 'INPUT' ||
         target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'BUTTON' ||
+        target?.tagName === 'A' ||
         target?.isContentEditable;
       if (isTyping || e.code !== 'Space' || !activeCardId) return;
 
@@ -641,7 +643,8 @@ export function MintMarketView({
                     ? 'text-[#D81B80]'
                     : 'text-[#6C5E54]';
 
-            const handleCardAction = () => {
+            const handleCardAction = (e: React.MouseEvent) => {
+              e.stopPropagation();
               if (!actionState.canCollect) {
                 if (onNavigateUrl) {
                   onNavigateUrl(listingPath);
@@ -659,7 +662,26 @@ export function MintMarketView({
                 data-testid={`market-card-${edition.id}`}
                 onMouseEnter={() => setActiveCardId(edition.id)}
                 onFocus={() => setActiveCardId(edition.id)}
-                className="mm-glass-card mm-glass-card-interactive rounded-2xl p-4 h-full flex flex-col justify-between gap-4"
+                role="group"
+                tabIndex={0}
+                aria-label={`${edition.title} — open Quick Look`}
+                onClick={(e) => {
+                  // Clicks on the Buy Now / eye buttons have their own
+                  // behaviour and must not also open the popover.
+                  const target = e.target as HTMLElement | null;
+                  if (target?.closest('button')) return;
+                  onInspectEdition(edition);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.code === 'Space') {
+                    e.preventDefault();
+                    // Stop the window-level Space shortcut from also firing,
+                    // so the popover is opened exactly once.
+                    e.stopPropagation();
+                    onInspectEdition(edition);
+                  }
+                }}
+                className="mm-glass-card mm-glass-card-interactive rounded-2xl p-4 h-full flex flex-col justify-between gap-4 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#D81B80]"
               >
                 <div className="space-y-3.5">
                   {/* Top Row: Listing Code + Availability */}
@@ -673,7 +695,10 @@ export function MintMarketView({
                       </span>
                       <button
                         type="button"
-                        onClick={() => onInspectEdition(edition)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onInspectEdition(edition);
+                        }}
                         aria-label={`Quick inspect ${edition.title}`}
                         title="Quick Look (Space)"
                         className="p-1 rounded-md text-[#6C5E54] hover:text-[#D81B80] hover:bg-[#98E2C6]/30 cursor-pointer"
@@ -686,8 +711,17 @@ export function MintMarketView({
                   {/* Crawlable Link to Dedicated Artwork Page (/market/:slug) */}
                   <a
                     href={listingPath}
-                    onClick={(e) => handleLinkClick(e, listingPath)}
-                    aria-label={`View ${edition.title}`}
+                    onClick={(e) => {
+                      // Modified clicks (cmd/ctrl/shift/middle) still open the
+                      // dedicated artwork page in a new tab.
+                      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+                        return;
+                      }
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onInspectEdition(edition);
+                    }}
+                    aria-label={`Quick look at ${edition.title}`}
                     className="block group focus-visible:outline-2 focus-visible:outline-[#D81B80] rounded-xl"
                   >
                     <NativeArtworkFrame
@@ -701,6 +735,7 @@ export function MintMarketView({
                       fallbackTitle={edition.title}
                       frameClassName="group-hover:border-[#D81B80]/55 group-hover:shadow-md"
                     />
+                    <span className="sr-only">View {edition.title}</span>
                   </a>
 
                   {/* Artwork Title & Creator */}
@@ -708,7 +743,14 @@ export function MintMarketView({
                     <h2 className="font-heading text-sm font-bold text-[#1F1916] leading-snug line-clamp-1">
                       <a
                         href={listingPath}
-                        onClick={(e) => handleLinkClick(e, listingPath)}
+                        onClick={(e) => {
+                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+                            return;
+                          }
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onInspectEdition(edition);
+                        }}
                         className="hover:text-[#D81B80] transition-colors"
                       >
                         {edition.title}

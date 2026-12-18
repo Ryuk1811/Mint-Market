@@ -502,7 +502,9 @@ const CosignMintSchema = z.object({
 const EncryptedUploadBodySchema = z.object({
   fileName: z.string().trim().min(1).max(160).optional(),
   mimeType: z.string().max(64).optional(),
-  dataBase64: z.string().min(8).max(8_000_000),
+  // MAX_MEDIA_BYTES is 25 MB of raw media; base64 inflates by ~4/3, plus JSON
+  // envelope overhead. 40 MB gives ample headroom for a 25 MB file.
+  dataBase64: z.string().min(8).max(40_000_000),
   creatorPubkey: z.string().min(32).max(128).optional(),
   challengeToken: z.string().max(512).optional(),
   authMessage: z.string().max(512).optional(),
@@ -965,7 +967,7 @@ export function createApiRouter() {
           if (multerErr.code === 'LIMIT_FILE_SIZE') {
             res.status(413).json({
               ok: false,
-              error: 'Image file exceeds the 5.00 MB maximum upload limit.',
+              error: 'Image file exceeds the 25.00 MB maximum upload limit.',
             });
             return;
           }
@@ -1000,7 +1002,7 @@ export function createApiRouter() {
         return;
       }
       if (buffer.byteLength > MAX_MEDIA_BYTES) {
-        await respondJson({ ok: false, error: 'Image exceeds 5.00 MB limit.' }, 413);
+        await respondJson({ ok: false, error: 'Image exceeds the 25.00 MB limit.' }, 413);
         return;
       }
 
@@ -1197,6 +1199,18 @@ export function createApiRouter() {
           });
           storedInR2 = r2Put.stored;
           storageBucket = r2Put.bucket;
+
+          // VERIFY the object actually landed in the bucket before reporting success.
+          // A listing published against an unpersisted media key renders a broken
+          // preview and reports "Status update pending" (parity drift).
+          if (storedInR2) {
+            const mediaHead = await headR2Object(process.env, objectKey).catch(() => ({
+              exists: false,
+              size: 0,
+              customMetadata: {} as Record<string, string>,
+            }));
+            storedInR2 = mediaHead.exists;
+          }
         } catch {
           storedInR2 = false;
         }
@@ -1429,7 +1443,6 @@ export function createApiRouter() {
         return;
       }
 
-      const acceptEncoding = req.get('accept-encoding') || '';
       const isSvg = obj.contentType.includes('svg') || key.endsWith('.svg');
 
       res.setHeader('Content-Type', isSvg ? 'image/svg+xml; charset=utf-8' : obj.contentType);
@@ -1445,16 +1458,16 @@ export function createApiRouter() {
         );
       }
 
-      if (obj.contentEncoding === 'gzip' && acceptEncoding.includes('gzip')) {
-        res.setHeader('Content-Encoding', 'gzip');
-        res.send(Buffer.from(obj.bytes));
-        return;
-      }
-
+      // Media payloads are stored gzip-compressed INSIDE the R2 object for
+      // storage efficiency. We always decompress here and serve plain bytes.
+      // Re-serving the stored gzip bytes with a `Content-Encoding: gzip`
+      // header risks a DOUBLE-compressed body once a CDN edge applies its
+      // own gzip on top, which browsers cannot decode as an image.
       const outBytes =
         obj.contentEncoding === 'gzip'
           ? await gzipDecompressBytes(obj.bytes)
           : obj.bytes;
+      res.removeHeader('Content-Encoding');
       res.send(Buffer.from(outBytes));
     } catch {
       res.status(502).json({
@@ -3309,9 +3322,9 @@ async function startServer() {
   );
 
   // Targeted 10 MB limits for E2EE base64 image uploads & post-finality self-mint archival
-  app.use('/api/upload', express.json({ limit: '10mb' }));
-  app.use('/api/mint/prepare', express.json({ limit: '10mb' }));
-  app.use('/api/listings', express.json({ limit: '10mb' }));
+  app.use('/api/upload', express.json({ limit: '40mb' }));
+  app.use('/api/mint/prepare', express.json({ limit: '40mb' }));
+  app.use('/api/listings', express.json({ limit: '40mb' }));
   app.use('/api/metadata', express.json({ limit: '2mb' }));
   app.use('/api/mint/cosign', express.json({ limit: '512kb' }));
   // Global 128 KB limit for all other API endpoints

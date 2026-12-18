@@ -356,6 +356,27 @@ export const onRequestPost: PagesFunction<Env> = async ({
 
   const metadataKey = `metadata/${voucher.listingId}.json`;
   const mediaObjectKey = parsed.data.mediaObjectKey || extractR2KeyFromUrl(metadata.image);
+
+  // GUARD: never persist a listing that points at a media object which is not
+  // actually in R2. Such a listing renders a broken preview everywhere and is
+  // reported by the parity check as "Status update pending" (drift).
+  if (mediaObjectKey) {
+    const mediaHead = await headR2Object(env, mediaObjectKey).catch(() => ({
+      exists: false,
+      size: 0,
+      customMetadata: {} as Record<string, string>,
+    }));
+    if (!mediaHead.exists) {
+      return bodyState.respondJson(
+        {
+          ok: false,
+          error:
+            'The uploaded artwork could not be found in storage. Please re-upload the file and try again.',
+        },
+        409
+      );
+    }
+  }
   const compressedMeta = await compressPayloadForStorage(
     new TextEncoder().encode(JSON.stringify(metadata)),
     'application/json'

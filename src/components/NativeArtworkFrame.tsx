@@ -14,6 +14,12 @@ interface NativeArtworkFrameProps {
   frameClassName?: string;
   fallbackTitle?: string;
   fetchPriority?: 'high' | 'low' | 'auto';
+  /**
+   * When true the stage fills the height of its parent container instead of
+   * computing a viewport-derived height. Used by the Quick Look popover where
+   * the image column is canvas-locked to the modal height.
+   */
+  fillContainer?: boolean;
 }
 
 /**
@@ -36,6 +42,7 @@ export function NativeArtworkFrame({
   frameClassName = '',
   fallbackTitle,
   fetchPriority,
+  fillContainer = false,
 }: NativeArtworkFrameProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
@@ -109,6 +116,12 @@ export function NativeArtworkFrame({
 
     const measure = () => {
       const rect = node.getBoundingClientRect();
+      // In fill-container mode the authoritative height is the PARENT's box
+      // (the canvas the artwork must stay locked inside of), not the stage's
+      // own box, which would otherwise be self-referential.
+      const containerRect = fillContainer
+        ? (node.parentElement?.getBoundingClientRect() ?? rect)
+        : rect;
       const effectiveMaxH =
         typeof window !== 'undefined'
           ? computeFluidArtworkHeightPx(
@@ -119,17 +132,21 @@ export function NativeArtworkFrame({
               maxHeightPx
             )
           : maxHeightPx;
+      const boundedH =
+        fillContainer && containerRect.height > 0
+          ? Math.min(effectiveMaxH, Math.floor(containerRect.height))
+          : effectiveMaxH;
       if (rect.width > 0) {
         setStageSize((prev) => {
           if (
             Math.abs(prev.width - rect.width) < 1 &&
-            Math.abs(prev.height - effectiveMaxH) < 1
+            Math.abs(prev.height - boundedH) < 1
           ) {
             return prev;
           }
           return {
             width: rect.width,
-            height: effectiveMaxH,
+            height: boundedH,
           };
         });
       }
@@ -144,11 +161,14 @@ export function NativeArtworkFrame({
 
     const observer = new ResizeObserver(measure);
     observer.observe(node);
+    if (fillContainer && node.parentElement) {
+      observer.observe(node.parentElement);
+    }
     return () => {
       window.removeEventListener('resize', measure);
       observer.disconnect();
     };
-  }, [maxHeightPx, maxViewportHeightRatio]);
+  }, [maxHeightPx, maxViewportHeightRatio, fillContainer]);
 
   const natW = naturalSize?.width ?? 0;
   const natH = naturalSize?.height ?? 0;
@@ -197,8 +217,12 @@ export function NativeArtworkFrame({
   return (
     <div
       ref={stageRef}
-      style={{ height: `${effectiveMaxHeightPx}px` }}
-      className={`w-full flex items-center justify-center ${stageClassName}`}
+      style={
+        fillContainer
+          ? { height: '100%' }
+          : { height: `${effectiveMaxHeightPx}px` }
+      }
+      className={`w-full flex items-center justify-center ${fillContainer ? 'h-full min-h-0' : ''} ${stageClassName}`}
     >
       {loadFailed || !activeSrc ? (
         <div

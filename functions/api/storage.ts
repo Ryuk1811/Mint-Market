@@ -71,7 +71,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ env, request }) => {
     return Response.json({ ok: false, error: 'File removed or not found.' }, { status: 404 });
   }
 
-  const acceptEncoding = request.headers.get('Accept-Encoding') || '';
   const isSvg = obj.contentType.includes('svg') || key.endsWith('.svg');
 
   const headers = new Headers();
@@ -85,16 +84,21 @@ export const onRequestGet: PagesFunction<Env> = async ({ env, request }) => {
     headers.set('Content-Security-Policy', STRICT_SVG_CSP);
   }
 
-  if (obj.contentEncoding === 'gzip' && acceptEncoding.includes('gzip')) {
-    headers.set('Content-Encoding', 'gzip');
-    const copy = new Uint8Array(obj.bytes.byteLength);
-    copy.set(obj.bytes);
-    return new Response(copy.buffer, { headers });
-  }
-
+  // Media payloads are stored gzip-compressed INSIDE the R2 object for
+  // storage efficiency. We always decompress here and serve plain bytes.
+  //
+  // We must NOT re-serve the stored gzip bytes with a `Content-Encoding: gzip`
+  // header: the Cloudflare edge applies its own gzip on top of that, producing
+  // a DOUBLE-compressed body that browsers cannot decode as an image. The
+  // result was a permanently broken preview image (HTTP 200 + invalid PNG).
+  //
+  // Serving identity bytes is always safe: the edge may compress them once,
+  // which the browser decodes correctly.
   const outBytes =
     obj.contentEncoding === 'gzip' ? await gzipDecompressBytes(obj.bytes) : obj.bytes;
   const copy = new Uint8Array(outBytes.byteLength);
   copy.set(outBytes);
+  headers.delete('Content-Encoding');
+  headers.set('Content-Length', String(copy.byteLength));
   return new Response(copy.buffer, { headers });
 };

@@ -209,7 +209,7 @@ export function HomeView({
           </h2>
           <p className="font-body text-sm sm:text-[15px] text-[#4B4039] max-w-2xl mx-auto leading-relaxed">
             Mint Market keeps every piece truly one of a kind. Explore the gallery by style, or
-            jump straight into available works across ten creative categories.
+            jump straight into available works across sixteen creative categories.
           </p>
         </div>
 
