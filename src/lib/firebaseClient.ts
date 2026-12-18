@@ -21,16 +21,17 @@ import {
 import { doc, getFirestore, initializeFirestore, serverTimestamp, setDoc } from 'firebase/firestore';
 import { encryptVaultJson } from './e2eeCrypto';
 import { registerClientAppCheck } from './secureApiClient';
+import { FIREBASE } from './credentials';
 
-// Public Firebase Web App configuration for mintmarket1
+// Firebase Web App configuration — single source of truth from credentials.ts
 const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyD3vkXS2jgYL6PaxJ3iFJXBP3o5uvNFrRU',
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'mintmarket1.firebaseapp.com',
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'mintmarket1',
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'mintmarket1.firebasestorage.app',
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '235083914014',
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || '1:235083914014:web:5d934ae6adeee432e0070f',
-  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || 'G-653PEMW99Y',
+  apiKey: FIREBASE.apiKey,
+  authDomain: FIREBASE.authDomain,
+  projectId: FIREBASE.projectId,
+  storageBucket: FIREBASE.storageBucket,
+  messagingSenderId: FIREBASE.messagingSenderId,
+  appId: FIREBASE.appId,
+  measurementId: FIREBASE.measurementId,
 };
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);

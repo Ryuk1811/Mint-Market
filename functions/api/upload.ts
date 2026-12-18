@@ -165,6 +165,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   const creatorUid = actor.uid ?? `wallet:${actor.pubkey ?? 'verified'}`;
 
+  let mimeType: 'image/png' | 'image/jpeg' | 'image/svg+xml' | 'image/webp' | 'image/gif' | 'model/gltf-binary';
+  let ext: 'png' | 'jpg' | 'svg' | 'webp' | 'gif' | 'glb';
+  let width: number;
+  let height: number;
+  let storedBytesInput: Uint8Array;
+
   const isPng =
     buffer.length >= 8 &&
     buffer[0] === 0x89 &&
@@ -172,12 +178,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     buffer[2] === 0x4e &&
     buffer[3] === 0x47;
   const isJpg = buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
-
-  let mimeType: 'image/png' | 'image/jpeg' | 'image/svg+xml';
-  let ext: 'png' | 'jpg' | 'svg';
-  let width: number;
-  let height: number;
-  let storedBytesInput: Uint8Array;
+  const isWebp = buffer.length >= 12 && buffer[0] === 0x52 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x46 && buffer[8] === 0x57 && buffer[9] === 0x45 && buffer[10] === 0x42 && buffer[11] === 0x50;
+  const isGif = buffer.length >= 6 && buffer[0] === 0x47 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x38 && (buffer[4] === 0x37 || buffer[4] === 0x39) && buffer[5] === 0x61;
+  const isGlb = buffer.length >= 4 && buffer[0] === 0x67 && buffer[1] === 0x6c && buffer[2] === 0x54 && buffer[3] === 0x46;
 
   if (isPng || isJpg) {
     mimeType = isPng ? 'image/png' : 'image/jpeg';
@@ -192,6 +195,18 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     width = dims.width;
     height = dims.height;
     storedBytesInput = buffer;
+  } else if (isWebp || isGif) {
+    mimeType = isWebp ? 'image/webp' : 'image/gif';
+    ext = isWebp ? 'webp' : 'gif';
+    width = 0;
+    height = 0;
+    storedBytesInput = buffer;
+  } else if (isGlb) {
+    mimeType = 'model/gltf-binary';
+    ext = 'glb';
+    width = 0;
+    height = 0;
+    storedBytesInput = buffer;
   } else {
     const rawSvg = new TextDecoder().decode(buffer);
     const danger = detectDangerousSvgPatterns(rawSvg);
@@ -201,7 +216,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     const cleanSvgRes = sanitizeAndValidateSvg(rawSvg);
     if (!cleanSvgRes.valid) {
       return respondJson(
-        { ok: false, error: 'Only PNG, JPG, or SVG artwork files are accepted.' },
+        { ok: false, error: 'Only PNG, JPG, WEBP, GIF, SVG, or GLB artwork files are accepted.' },
         415
       );
     }

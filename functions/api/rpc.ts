@@ -93,7 +93,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   let endpoints: ServerRpcEndpoint[];
   try {
-    endpoints = resolveServerRpcEndpoints(env);
+    // The browser's global devnet/mainnet toggle sends `X-MM-Network` so the
+    // server proxy routes to the matching endpoints for every provider tier.
+    const requestedNetwork = request.headers.get('X-MM-Network');
+    const rpcEnv =
+      requestedNetwork === 'devnet' || requestedNetwork === 'mainnet-beta'
+        ? { ...env, SOLANA_NETWORK: requestedNetwork }
+        : env;
+    endpoints = resolveServerRpcEndpoints(rpcEnv);
   } catch {
     return Response.json(
       {

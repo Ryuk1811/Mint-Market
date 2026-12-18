@@ -10,6 +10,9 @@ import {
   formatBytesCompact,
   parseBinaryRasterDimensions,
   type BinaryDimensionResult,
+  isGlbMagicBytes,
+  isWebpMagicBytes,
+  isGifMagicBytes,
 } from './mediaBinary';
 
 export {
@@ -23,6 +26,9 @@ export {
   formatBytesCompact,
   parseBinaryRasterDimensions,
   type BinaryDimensionResult,
+  isGlbMagicBytes,
+  isWebpMagicBytes,
+  isGifMagicBytes,
 };
 
 export interface BrowserMediaValidationResult {
@@ -39,12 +45,18 @@ function normalizeMimeType(file: File): AllowedMediaMime | null {
   const type = file.type.toLowerCase().trim();
   if (type === 'image/png') return 'image/png';
   if (type === 'image/jpeg' || type === 'image/jpg') return 'image/jpeg';
+  if (type === 'image/webp') return 'image/webp';
+  if (type === 'image/gif') return 'image/gif';
   if (type === 'image/svg+xml') return 'image/svg+xml';
+  if (type === 'model/gltf-binary') return 'model/gltf-binary';
 
   const name = file.name.toLowerCase();
   if (name.endsWith('.png')) return 'image/png';
   if (name.endsWith('.jpg') || name.endsWith('.jpeg')) return 'image/jpeg';
+  if (name.endsWith('.webp')) return 'image/webp';
+  if (name.endsWith('.gif')) return 'image/gif';
   if (name.endsWith('.svg')) return 'image/svg+xml';
+  if (name.endsWith('.glb')) return 'model/gltf-binary';
   return null;
 }
 
@@ -69,7 +81,7 @@ async function readImageNaturalDimensions(
       bitmap.close();
       return result;
     } catch {
-      // Fall back to HTMLImageElement
+      // Fall back to HTMLImageElement below
     }
   }
 
@@ -106,8 +118,80 @@ export async function validateMediaFileInBrowser(
   if (!mimeType || !ALLOWED_MEDIA_MIME_SET.has(mimeType)) {
     return {
       valid: false,
-      reason: 'Only PNG, JPG, or SVG image files are accepted.',
+      reason: 'Only PNG, JPG, WEBP, GIF, SVG, or GLB artwork files are accepted.',
     };
+  }
+
+  if (mimeType === 'model/gltf-binary') {
+    const buffer = await file.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    if (!isGlbMagicBytes(bytes)) {
+      return { valid: false, reason: 'Invalid GLB file: missing glTF binary magic header.' };
+    }
+    return {
+      valid: true,
+      mimeType,
+      width: 0,
+      height: 0,
+      aspectRatioLabel: '1:1',
+      aspectHint: '1:1',
+    };
+  }
+
+  if (mimeType === 'image/gif') {
+    const buffer = await file.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    if (!isGifMagicBytes(bytes)) {
+      return { valid: false, reason: 'Invalid GIF file: missing GIF magic header.' };
+    }
+    try {
+      const dims = await readImageNaturalDimensions(file, mimeType);
+      const shortestSide = Math.min(dims.width, dims.height);
+      if (shortestSide < MIN_MEDIA_DIMENSION_PX) {
+        return {
+          valid: false,
+          reason: `GIF resolution (${dims.width}×${dims.height}) is too small. Shortest side must be at least ${MIN_MEDIA_DIMENSION_PX}px.`,
+        };
+      }
+      return {
+        valid: true,
+        mimeType,
+        width: dims.width,
+        height: dims.height,
+        aspectRatioLabel: formatAspectRatioLabel(dims.width, dims.height),
+        aspectHint: deriveAspectHint(dims.width, dims.height),
+      };
+    } catch {
+      return { valid: true, mimeType, width: 0, height: 0, aspectRatioLabel: '1:1', aspectHint: '1:1' };
+    }
+  }
+
+  if (mimeType === 'image/webp') {
+    const buffer = await file.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    if (!isWebpMagicBytes(bytes)) {
+      return { valid: false, reason: 'Invalid WEBP file: missing WEBP magic header.' };
+    }
+    try {
+      const dims = await readImageNaturalDimensions(file, mimeType);
+      const shortestSide = Math.min(dims.width, dims.height);
+      if (shortestSide < MIN_MEDIA_DIMENSION_PX) {
+        return {
+          valid: false,
+          reason: `WEBP resolution (${dims.width}×${dims.height}) is too small. Shortest side must be at least ${MIN_MEDIA_DIMENSION_PX}px.`,
+        };
+      }
+      return {
+        valid: true,
+        mimeType,
+        width: dims.width,
+        height: dims.height,
+        aspectRatioLabel: formatAspectRatioLabel(dims.width, dims.height),
+        aspectHint: deriveAspectHint(dims.width, dims.height),
+      };
+    } catch {
+      return { valid: true, mimeType, width: 0, height: 0, aspectRatioLabel: '1:1', aspectHint: '1:1' };
+    }
   }
 
   if (mimeType === 'image/svg+xml') {

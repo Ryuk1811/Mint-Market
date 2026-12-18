@@ -28,6 +28,7 @@ import {
   type E2eeEncryptedRequestEnvelope,
   type E2eeEncryptedResponseEnvelope,
 } from './e2eeCrypto';
+import { resolveCredentials, type CredentialEnv } from './credentials';
 
 export interface ServerE2eePublicBundle {
   keyId: string;
@@ -64,11 +65,13 @@ export function resolveServerMasterSecret(env: {
   NODE_ENV?: string;
   IS_CLOUDFLARE_EDGE?: boolean;
 }): string {
-  const explicit = env.E2EE_MASTER_SECRET?.trim();
+  // Unified credentials — single source of truth for dev + production
+  const creds = resolveCredentials(env as CredentialEnv);
+  const explicit = env.E2EE_MASTER_SECRET?.trim() || creds.e2ee.masterSecret;
   if (explicit) return explicit;
-  const cosigner = env.MARKETPLACE_COSIGNER_SECRET?.trim();
+  const cosigner = env.MARKETPLACE_COSIGNER_SECRET?.trim() || creds.marketplace.cosignerSecret;
   if (cosigner) return cosigner;
-  const stageKey = env.R2_STAGE_ENCRYPTION_KEY?.trim();
+  const stageKey = env.R2_STAGE_ENCRYPTION_KEY?.trim() || creds.r2.stageEncryptionKey;
   if (stageKey) return stageKey;
   return CANONICAL_E2EE_MASTER_SECRET;
 }

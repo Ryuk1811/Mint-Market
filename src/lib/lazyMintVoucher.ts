@@ -8,6 +8,7 @@ import bs58 from 'bs58';
 import { z } from 'zod';
 import {
   MIN_LISTING_LAMPORTS,
+  MIN_LISTING_PRICE_SOL,
   SOLANA_CLUSTER_ID,
   isValidSolanaAddress,
 } from './solanaConfig';
@@ -23,6 +24,12 @@ export const NFT_TYPE_VALUES = [
   '3D',
   'Pixel',
   'Collectible',
+  'Animated',
+  'Illustration',
+  'Glitch',
+  'Text',
+  'Pop Culture',
+  'Steampunk',
 ] as const;
 
 export const MetadataAttributeSchema = z.object({
@@ -106,7 +113,7 @@ export const LazyMintVoucherSchema = z.object({
   priceLamports: z
     .number()
     .int()
-    .min(MIN_LISTING_LAMPORTS, 'Minimum listing price is strictly 1.00 SOL'),
+    .min(MIN_LISTING_LAMPORTS, `Minimum listing price is ${MIN_LISTING_PRICE_SOL.toFixed(2)} SOL`),
   royaltyBps: z.literal(0),
   supplyCap: z.literal(1),
   nonce: z.string().trim().min(12).max(64),

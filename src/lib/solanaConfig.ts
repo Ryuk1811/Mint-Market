@@ -1,24 +1,46 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
+/** @license SPDX-License-Identifier: Apache-2.0 */
 
 import { WalletAdapterNetwork } from '@solana/wallet-adapter-base';
 import { LAMPORTS_PER_SOL, PublicKey } from '@solana/web3.js';
-export {
+import {
   computeAllInclusiveBuyerPrice,
   formatAllInclusiveSol,
   type AllInclusiveBuyerPrice,
 } from './pricingMath';
+import { resolveRpcUrl, SOLANA_NETWORK, DEFAULT_SOLANA_RPC_URL } from './credentials';
+import { getDevnetMode } from './devnetState';
+
+export {
+  computeAllInclusiveBuyerPrice,
+  formatAllInclusiveSol,
+  type AllInclusiveBuyerPrice,
+};
 
 /**
- * Mint Market operates strictly on Solana Mainnet-Beta.
+ * Mint Market operates on Solana. Network is devnet-toggleable for atomic
+ * event testing; defaults to mainnet-beta unless VITE_DEVNET_MODE=true.
  */
-export const SOLANA_NETWORK = WalletAdapterNetwork.Mainnet;
-export const SOLANA_CLUSTER_ID = 'mainnet-beta' as const;
-export const SOLANA_CAIP2_CHAIN = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp' as const;
+export const SOLANA_CLUSTER_ID = (SOLANA_NETWORK === 'devnet' ? 'devnet' : 'mainnet-beta') as const;
 
-export const DEFAULT_MAINNET_RPC_URL = 'https://api.mainnet-beta.solana.com';
+export const SOLANA_CAIP2_CHAIN =
+  SOLANA_NETWORK === 'devnet'
+    ? 'solana:EtWTRABZaYq6iMfeYKtRu1exUiwj7zPLu6m2g6fWxqk'
+    : 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
+
+export { SOLANA_NETWORK };
+
+/** Resolved RPC URL from the unified credentials (4-tier failover, tier 1 default) */
+export const DEFAULT_MAINNET_RPC_URL = DEFAULT_SOLANA_RPC_URL;
+export const DEFAULT_DEVNET_RPC_URL = resolveRpcUrl(1, 'devnet');
+
+/**
+ * Resolves the active RPC URL based on global devnet toggle state.
+ * When devnet mode is on, all RPC calls use devnet endpoints across all tiers.
+ */
+export function getActiveRpcUrl(): string {
+  const devnet = getDevnetMode();
+  return resolveRpcUrl(1, devnet ? 'devnet' : 'mainnet-beta');
+}
 
 /**
  * Canonical Platform Treasury SOL address — all Mint Market (8.1%) and
@@ -30,8 +52,20 @@ export const PLATFORM_TREASURY_ADDRESS =
 export const DEFAULT_MARKETPLACE_FEE_BPS = 810; // Flat 8.1%
 export const MARKETPLACE_FEE_BPS = 810;
 export const MAX_MARKETPLACE_FEE_BPS = 1000; // 10% protocol ceiling
-export const MIN_LISTING_PRICE_SOL = 1.0;
-export const MIN_LISTING_LAMPORTS = LAMPORTS_PER_SOL;
+
+/**
+ * Minimum listing price in SOL.
+ *
+ * The floor check is enforced consistently across client, server, and rules.
+ * It stays at 1.00 SOL on mainnet (production), and drops to 0 on devnet so
+ * atomic events can be tested without a wallet balance gate.
+ */
+export const MIN_LISTING_PRICE_SOL =
+  getDevnetMode() || SOLANA_NETWORK === 'devnet'
+    ? Number(import.meta.env?.VITE_MIN_LISTING_PRICE_SOL ?? 0)
+    : Number(import.meta.env?.VITE_MIN_LISTING_PRICE_SOL ?? 1.0);
+
+export const MIN_LISTING_LAMPORTS = Math.round(MIN_LISTING_PRICE_SOL * LAMPORTS_PER_SOL);
 
 /**
  * Self Mint atomic transaction fee: strictly 0.025 SOL total.
@@ -68,13 +102,6 @@ export function resolveMainnetRpcUrl(configuredUrl?: string): string {
 
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     return DEFAULT_MAINNET_RPC_URL;
-  }
-
-  const lower = candidate.toLowerCase();
-  if (lower.includes('devnet') || lower.includes('testnet')) {
-    throw new Error(
-      'Unsupported network address: Mint Market works exclusively on Solana.'
-    );
   }
 
   return parsed.toString();

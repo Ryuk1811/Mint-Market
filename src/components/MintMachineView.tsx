@@ -3,6 +3,7 @@ import { useConnection, useWallet } from '@solana/wallet-adapter-react';
 import { TextArea, TextField } from '@adobe/react-spectrum';
 import {
   AlertCircle,
+  AlertTriangle,
   Check,
   ChevronDown,
   ChevronUp,
@@ -835,8 +836,14 @@ export function MintMachineView({
             4
           )}).`,
         });
-        // Trigger page refresh to immediately render and display the live listing
+        // Purge all local storage data and states, then reload to render the live listing
         if (typeof window !== 'undefined') {
+          try {
+            localStorage.clear();
+            sessionStorage.clear();
+          } catch {
+            // Ignore storage access errors
+          }
           window.location.assign(listingPath);
         }
       } else {
@@ -996,7 +1003,7 @@ export function MintMachineView({
             Mint Machine
           </h1>
           <p className="font-body text-xs sm:text-sm text-[#4B4039]">
-            Publish a 1-of-1 edition or mint directly to your wallet. PNG, JPG, or SVG up to 5 MB (minimum 720px).
+            Publish a 1-of-1 edition or mint directly to your wallet. PNG, JPG, WEBP, GIF, SVG or GLB up to 25 MB (minimum 720px).
           </p>
         </div>
       </div>
@@ -1055,7 +1062,7 @@ export function MintMachineView({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".png,.jpg,.jpeg,.svg,image/png,image/jpeg,image/svg+xml"
+                accept=".png,.jpg,.jpeg,.webp,.gif,.svg,.glb,image/png,image/jpeg,image/webp,image/gif,image/svg+xml,model/gltf-binary"
                 className="sr-only"
                 aria-label="Upload NFT Artwork"
                 onChange={(e) => {
@@ -1115,7 +1122,7 @@ export function MintMachineView({
                       ? 'Preparing Upload...'
                       : config.uploadedMedia
                         ? 'Replace Artwork'
-                        : 'Choose PNG / JPG / SVG'}
+                        : 'Choose PNG / JPG / WEBP / GIF / SVG / GLB'}
                   </span>
                 </button>
                 {config.uploadedMedia && (
@@ -1131,7 +1138,7 @@ export function MintMachineView({
                   </button>
                 )}
                 <span className="font-heading text-[11px] text-[#4B4039]">
-                  Max 5 MB &middot; &ge; 720px
+                  Max 25 MB &middot; &ge; 720px
                 </span>
               </div>
 

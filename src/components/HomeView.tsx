@@ -199,7 +199,7 @@ export function HomeView({
       >
         <div className="max-w-4xl mx-auto text-center space-y-3.5">
           <p className="font-heading text-[11px] font-bold tracking-[0.18em] uppercase text-[#D81B80]">
-            Explore Ten Art Categories
+            Explore All Art Categories
           </p>
           <h2
             id="centered-ethos-heading"
@@ -213,9 +213,9 @@ export function HomeView({
           </p>
         </div>
 
-        {/* Breathing Room Category Grid */}
+          {/* Breathing Room Category Grid */}
         <div
-          className="flex flex-wrap items-center justify-center gap-3.5 sm:gap-4 max-w-5xl mx-auto px-2"
+          className="max-w-6xl mx-auto grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 sm:gap-2.5 px-2"
           role="group"
           aria-label="Browse Marketplace by Category"
         >

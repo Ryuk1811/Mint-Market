@@ -23,6 +23,7 @@ import {
   purgeUnmintedIpfsObjectsForListing,
 } from '../../src/lib/ipfsR2Archive';
 import { getListingSlug } from '../../src/lib/slugs';
+import { resolveCredentials, type CredentialEnv } from '../../src/lib/credentials';
 import {
   LazyMintMetadataSchema,
   LazyMintVoucherSchema,
@@ -82,7 +83,7 @@ const AuthOnlyListingSubmitSchema = z.object({
   priceSol: z
     .number()
     .finite()
-    .min(MIN_LISTING_PRICE_SOL, 'Minimum listing price is 1.00 SOL.'),
+    .min(0, 'Minimum listing price is 1.00 SOL on mainnet (0 SOL allowed in devnet test mode).'),
   metadataUri: z.string().url().refine((u) => u.startsWith('https://')),
   metadata: LazyMintMetadataSchema,
   mediaObjectKey: z.string().max(180).optional(),
@@ -264,8 +265,14 @@ export const onRequestPost: PagesFunction<Env> = async ({
       );
     }
 
+    // Minimum floor is resolved from the runtime env so devnet mode can
+    // accept 0 SOL listings for atomic-event testing (mainnet stays at 1 SOL).
+    const minListingLamports = resolveCredentials(env as CredentialEnv).marketplace.minListingPriceSol > 0
+      ? Math.round(resolveCredentials(env as CredentialEnv).marketplace.minListingPriceSol * 1_000_000_000)
+      : 0;
+
     const priceLamports = Math.max(
-      MIN_LISTING_LAMPORTS,
+      minListingLamports,
       Math.round(parsed.data.priceSol * 1_000_000_000)
     );
     const signed = await signPlatformLazyMintVoucher(cosignerSecret, {

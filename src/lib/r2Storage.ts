@@ -10,6 +10,7 @@
 import { AwsClient } from 'aws4fetch';
 import type { CompressionCodec } from './compression';
 import { decryptR2StagingBytes, encryptR2StagingBytes } from './e2eeServer';
+import { resolveCredentials, type CredentialEnv } from './credentials';
 
 export const R2_FREE_TIER_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB
 
@@ -77,10 +78,11 @@ export interface ResolvedR2Target {
 }
 
 function resolveStagingEncryptionSecret(env: R2RuntimeEnv): string | null {
+  const creds = resolveCredentials(env as CredentialEnv);
   const s =
-    env.R2_STAGE_ENCRYPTION_KEY?.trim() ||
-    env.E2EE_MASTER_SECRET?.trim() ||
-    env.MARKETPLACE_COSIGNER_SECRET?.trim();
+    creds.r2.stageEncryptionKey ||
+    creds.e2ee.masterSecret ||
+    creds.marketplace.cosignerSecret;
   return s || null;
 }
 
@@ -104,8 +106,10 @@ export function normalizeR2Endpoint(rawEndpoint: string | undefined, accountId: 
 }
 
 export function resolveR2Target(env: R2RuntimeEnv): ResolvedR2Target {
-  const bucketName = (env.R2_BUCKET_NAME || 'mintmarket').trim();
-  const publicBaseUrl = env.R2_PUBLIC_BASE_URL?.trim().replace(/\/+$/, '') || undefined;
+  // Unified credentials — single source of truth for dev + production
+  const creds = resolveCredentials(env as CredentialEnv);
+  const bucketName = creds.r2.bucketName || 'mintmarket';
+  const publicBaseUrl = creds.r2.publicBaseUrl || undefined;
 
   if (env.MINT_MARKET_R2) {
     return {
@@ -116,9 +120,13 @@ export function resolveR2Target(env: R2RuntimeEnv): ResolvedR2Target {
     };
   }
 
-  const accessKeyId = env.R2_ACCESS_KEY_ID?.trim();
-  const secretAccessKey = env.R2_SECRET_ACCESS_KEY?.trim();
-  const endpointBase = normalizeR2Endpoint(env.R2_S3_ENDPOINT, env.CLOUDFLARE_ACCOUNT_ID, bucketName);
+  const accessKeyId = creds.r2.accessKeyId;
+  const secretAccessKey = creds.r2.secretAccessKey;
+  const endpointBase = normalizeR2Endpoint(
+    creds.r2.s3Endpoint,
+    creds.r2.accountId,
+    bucketName
+  );
 
   if (accessKeyId && secretAccessKey && endpointBase) {
     return {

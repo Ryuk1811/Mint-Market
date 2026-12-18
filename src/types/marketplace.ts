@@ -18,11 +18,17 @@ export type NftType =
   | 'Generative'
   | '3D'
   | 'Pixel'
-  | 'Collectible';
+  | 'Collectible'
+  | 'Animated'
+  | 'Illustration'
+  | 'Glitch'
+  | 'Text'
+  | 'Pop Culture'
+  | 'Steampunk';
 
 export type ProtocolNetwork = 'solana';
 
-export type AllowedMediaMime = 'image/png' | 'image/jpeg' | 'image/svg+xml';
+export type AllowedMediaMime = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif' | 'image/svg+xml' | 'model/gltf-binary';
 
 export type AspectHint = '4:3' | '3:4' | '1:1';
 

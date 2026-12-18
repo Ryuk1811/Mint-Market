@@ -131,7 +131,10 @@ const VALID_PORTFOLIO_STATUS_SET = new Set<PortfolioStatusFilter>([
 const VALID_MIME_SET = new Set<AllowedMediaMime>([
   'image/png',
   'image/jpeg',
+  'image/webp',
+  'image/gif',
   'image/svg+xml',
+  'model/gltf-binary',
 ]);
 const VALID_ASPECT_SET = new Set<AspectHint>(['4:3', '3:4', '1:1']);
 

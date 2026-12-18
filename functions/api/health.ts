@@ -12,13 +12,24 @@ export interface Env {
   APP_NAME?: string;
   SITE_ORIGIN?: string;
   SOLANA_NETWORK?: string;
-  HELIUS_API_KEY?: string;
+  SOLANA_RPC_TIER?: string;
   SOLANA_RPC_URL?: string;
   SOLANA_RPC_FALLBACK_URL?: string;
+  ALCHEMY_API_KEY?: string;
+  FIREBASE_API_KEY?: string;
+  FIREBASE_WEB_API_KEY?: string;
+  FIREBASE_SERVICE_ACCOUNT_KEY?: string;
+  FIREBASE_AUTH_DOMAIN?: string;
+  FIREBASE_STORAGE_BUCKET?: string;
+  FIREBASE_MESSAGING_SENDER_ID?: string;
+  FIREBASE_APP_ID?: string;
+  FIREBASE_MEASUREMENT_ID?: string;
+  FIREBASE_APPCHECK_SITE_KEY?: string;
   MARKETPLACE_FEE_BPS?: string;
   MARKETPLACE_TREASURY_ADDRESS?: string;
   MARKETPLACE_TREASURY_AD?: string;
   MARKETPLACE_COSIGNER_SECRET?: string;
+  MIN_LISTING_PRICE_SOL?: string;
   E2EE_MASTER_SECRET?: string;
   R2_STAGE_ENCRYPTION_KEY?: string;
   ALLOWED_CORS_ORIGINS?: string;
@@ -35,6 +46,7 @@ export interface Env {
   MINT_MARKET_R2?: R2Bucket;
   MINT_MARKET_DB?: D1Database;
   INDEXNOW_KEY?: string;
+  HELIUS_API_KEY?: string;
   HELIUS_WEBHOOK_ID?: string;
   HELIUS_WEBHOOK_SECRET?: string;
 }

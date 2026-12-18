@@ -9,7 +9,7 @@ function isSafeObjectKey(key: string): boolean {
   return (
     key.length > 0 &&
     key.length <= 200 &&
-    /^(media|metadata)\/[a-zA-Z0-9_-]+\.(png|jpg|svg|json)$/.test(key) &&
+    /^(media|metadata)\/[a-zA-Z0-9_-]+\.(png|jpg|jpeg|webp|gif|svg|glb|json)$/.test(key) &&
     !key.includes('..')
   );
 }

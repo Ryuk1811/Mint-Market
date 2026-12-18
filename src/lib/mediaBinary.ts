@@ -1,12 +1,15 @@
 import type { AllowedMediaMime, AspectHint } from '../types/marketplace';
 
-export const MAX_MEDIA_BYTES = 5 * 1024 * 1024; // 5 MB strict ceiling
+export const MAX_MEDIA_BYTES = 25 * 1024 * 1024; // 25 MB strict ceiling (raised for 3D/webp/gif)
 export const MIN_MEDIA_DIMENSION_PX = 720; // 720p shortest-side baseline across all aspect ratios
 
 export const ALLOWED_MEDIA_MIME_SET = new Set<AllowedMediaMime>([
   'image/png',
   'image/jpeg',
+  'image/webp',
+  'image/gif',
   'image/svg+xml',
+  'model/gltf-binary',
 ]);
 
 export function formatBytesCompact(bytes: number): string {
@@ -49,10 +52,6 @@ export interface BinaryDimensionResult {
   height: number;
 }
 
-/**
- * Parses PNG IHDR and JPEG SOF headers directly from raw binary bytes so Express & Cloudflare
- * verify raster resolution >= 720p server-side without trusting client headers.
- */
 export function parseBinaryRasterDimensions(
   bytes: Uint8Array,
   mimeType: 'image/png' | 'image/jpeg'
@@ -165,4 +164,16 @@ export function detectDangerousSvgPatterns(svgText: string): string | null {
     return 'SVG files cannot contain interactive scripts or external links.';
   }
   return null;
+}
+
+export function isGlbMagicBytes(bytes: Uint8Array): boolean {
+  return bytes.length >= 4 && bytes[0] === 0x67 && bytes[1] === 0x6c && bytes[2] === 0x54 && bytes[3] === 0x46;
+}
+
+export function isWebpMagicBytes(bytes: Uint8Array): boolean {
+  return bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50;
+}
+
+export function isGifMagicBytes(bytes: Uint8Array): boolean {
+  return bytes.length >= 6 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38 && (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61;
 }

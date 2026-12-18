@@ -6,6 +6,7 @@
 import { Connection, LAMPORTS_PER_SOL, PublicKey } from '@solana/web3.js';
 import type { WalletCoreAsset } from '../types/marketplace';
 import { DEFAULT_MAINNET_RPC_URL, resolveMainnetRpcUrl } from './solanaConfig';
+import { getDevnetMode } from './devnetState';
 
 export type RpcProviderMode = 'helius-proxy' | 'helius-direct' | 'custom-mainnet' | 'mainnet-fallback';
 
@@ -95,9 +96,16 @@ async function rpcJsonCall<T>(
   method: string,
   params: unknown
 ): Promise<T> {
+  // Forward the active network so the server proxy routes to matching
+  // mainnet/devnet endpoints across every provider tier.
+  const networkHeader = getDevnetMode() ? 'devnet' : 'mainnet-beta';
+
   const response = await fetch(endpoint, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'X-MM-Network': networkHeader,
+    },
     body: JSON.stringify({
       jsonrpc: '2.0',
       id: `mm-${Date.now()}`,

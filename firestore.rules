@@ -22,7 +22,7 @@ service cloud.firestore {
         data.craftedBy is string && data.craftedBy.size() > 0 && data.craftedBy.size() <= 64 &&
         data.sidenote is string && data.sidenote.size() > 0 && data.sidenote.size() <= 1000 &&
         data.beneficiaryAddress is string && data.beneficiaryAddress.size() >= 32 && data.beneficiaryAddress.size() <= 44 &&
-        data.priceSol is number && data.priceSol >= 1.0 &&
+        data.priceSol is number && data.priceSol >= 0 &&
         data.supplyCap == 1 &&
         data.royaltyBps == 0 &&
         (data.status == 'listed' || data.status == 'settling') &&

@@ -148,30 +148,44 @@ import {
   resolveRouteSeoAndHtml,
 } from './src/lib/seoEngine';
 import { getListingSlug, matchesListingSlug } from './src/lib/slugs';
+import { resolveCredentials } from './src/lib/credentials';
 import type { CreatorProfile, MarketplaceEdition, NftType } from './src/types/marketplace';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UPLOAD_STORAGE_DIR = path.join(os.tmpdir(), 'mintmarket-uploads');
 
 function getServerRuntimeEnv() {
+  // Unified credentials — single source of truth shared with Cloudflare Pages Functions.
+  // process.env values (from .env) override the hardcoded defaults when present.
+  const creds = resolveCredentials();
   return {
-    SITE_ORIGIN: process.env.SITE_ORIGIN,
-    FIREBASE_PROJECT_ID: process.env.FIREBASE_PROJECT_ID,
-    FIREBASE_WEB_API_KEY: process.env.FIREBASE_WEB_API_KEY,
-    HELIUS_API_KEY: process.env.HELIUS_API_KEY,
-    HELIUS_WEBHOOK_ID: process.env.HELIUS_WEBHOOK_ID,
-    HELIUS_WEBHOOK_SECRET: process.env.HELIUS_WEBHOOK_SECRET,
-    SOLANA_RPC_URL: process.env.SOLANA_RPC_URL,
-    SOLANA_RPC_FALLBACK_URL: process.env.SOLANA_RPC_FALLBACK_URL,
-    CLOUDFLARE_ACCOUNT_ID: process.env.CLOUDFLARE_ACCOUNT_ID,
-    R2_ACCESS_KEY_ID: process.env.R2_ACCESS_KEY_ID,
-    R2_SECRET_ACCESS_KEY: process.env.R2_SECRET_ACCESS_KEY,
-    R2_S3_ENDPOINT: process.env.R2_S3_ENDPOINT,
-    R2_BUCKET_NAME: process.env.R2_BUCKET_NAME,
-    R2_PUBLIC_BASE_URL: process.env.R2_PUBLIC_BASE_URL,
-    R2_STAGE_ENCRYPTION_KEY: process.env.R2_STAGE_ENCRYPTION_KEY,
-    E2EE_MASTER_SECRET: process.env.E2EE_MASTER_SECRET,
-    MARKETPLACE_COSIGNER_SECRET: process.env.MARKETPLACE_COSIGNER_SECRET,
+    SITE_ORIGIN: creds.site.origin,
+    FIREBASE_PROJECT_ID: creds.firebase.projectId,
+    FIREBASE_WEB_API_KEY: creds.firebase.webApiKey,
+    FIREBASE_API_KEY: creds.firebase.apiKey,
+    FIREBASE_SERVICE_ACCOUNT_KEY: creds.firebase.serviceAccountKey,
+    HELIUS_API_KEY: creds.helius.apiKey,
+    HELIUS_WEBHOOK_ID: creds.helius.webhookId,
+    HELIUS_WEBHOOK_SECRET: creds.helius.webhookSecret,
+    SOLANA_NETWORK: creds.solana.network,
+    SOLANA_RPC_TIER: String(creds.solana.tier),
+    SOLANA_RPC_URL: creds.solana.rpcUrl,
+    SOLANA_RPC_FALLBACK_URL: creds.solana.rpcFallbackUrl,
+    ALCHEMY_API_KEY: creds.solana.alchemyApiKey,
+    CLOUDFLARE_ACCOUNT_ID: creds.r2.accountId,
+    R2_ACCESS_KEY_ID: creds.r2.accessKeyId,
+    R2_SECRET_ACCESS_KEY: creds.r2.secretAccessKey,
+    R2_S3_ENDPOINT: creds.r2.s3Endpoint,
+    R2_BUCKET_NAME: creds.r2.bucketName,
+    R2_PUBLIC_BASE_URL: creds.r2.publicBaseUrl,
+    R2_STAGE_ENCRYPTION_KEY: creds.r2.stageEncryptionKey,
+    E2EE_MASTER_SECRET: creds.e2ee.masterSecret,
+    MARKETPLACE_COSIGNER_SECRET: creds.marketplace.cosignerSecret,
+    MARKETPLACE_FEE_BPS: String(creds.marketplace.feeBps),
+    MARKETPLACE_TREASURY_ADDRESS: creds.marketplace.treasuryAddress,
+    MIN_LISTING_PRICE_SOL: String(creds.marketplace.minListingPriceSol),
+    ALLOWED_CORS_ORIGINS: creds.site.allowedCorsOrigins,
+    INDEXNOW_KEY: creds.site.indexNowKey,
   };
 }
 
@@ -859,7 +873,15 @@ export function createApiRouter() {
     }
 
     try {
-      const endpoints = resolveServerRpcEndpoints(getServerRuntimeEnv());
+      // The browser's global devnet/mainnet toggle sends `X-MM-Network` so the
+      // server proxy routes to the matching endpoints for every provider tier.
+      const requestedNetwork = req.headers['x-mm-network'];
+      const runtimeEnv = getServerRuntimeEnv();
+      const rpcEnv =
+        requestedNetwork === 'devnet' || requestedNetwork === 'mainnet-beta'
+          ? { ...runtimeEnv, SOLANA_NETWORK: requestedNetwork }
+          : runtimeEnv;
+      const endpoints = resolveServerRpcEndpoints(rpcEnv);
       const rpcRes = await fetchJsonRpcWithFailover(endpoints, payload);
       res.setHeader('X-MintMarket-RPC-Provider', rpcRes.provider);
       res.setHeader('X-MintMarket-RPC-Failover', String(rpcRes.failoverCount));

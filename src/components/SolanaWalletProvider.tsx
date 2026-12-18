@@ -26,6 +26,8 @@ import {
 } from '../lib/heliusClient';
 import { buildSiwsStatement, verifyWalletMessageSignature } from '../lib/lazyMintVoucher';
 import { DEFAULT_MAINNET_RPC_URL } from '../lib/solanaConfig';
+import { resolveRpcUrl } from '../lib/credentials';
+import { subscribeDevnet } from '../lib/devnetState';
 import { loadPersistedAppState, savePersistedAppState } from '../lib/statePersistence';
 import type { AtomicEventEntry, WalletCoreAsset } from '../types/marketplace';
 import {
@@ -394,6 +396,31 @@ export function SolanaWalletProvider({ children }: SolanaWalletProviderProps) {
       heliusActive: false,
     };
   });
+
+  // Reconfigure the RPC endpoint whenever the global devnet/mainnet toggle changes.
+  // Devnet mode routes every provider tier to its devnet endpoint.
+  useEffect(() => {
+    return subscribeDevnet((isDevnet) => {
+      const savedCustomRpc = loadPersistedAppState().uiPrefs.customRpcUrl;
+      if (savedCustomRpc) return; // explicit user override wins
+
+      if (isDevnet) {
+        setRpcStatus({
+          endpoint: resolveRpcUrl(1, 'devnet'),
+          mode: 'custom-mainnet',
+          label: 'Solana Devnet',
+          heliusActive: false,
+        });
+      } else {
+        setRpcStatus({
+          endpoint: `${window.location.origin}/api/rpc`,
+          mode: 'helius-proxy',
+          label: 'Solana Fast Node',
+          heliusActive: true,
+        });
+      }
+    });
+  }, []);
 
   useEffect(() => {
     if (loadPersistedAppState().uiPrefs.customRpcUrl) return;

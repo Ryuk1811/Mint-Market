@@ -32,6 +32,12 @@ import {
   type LazyMintVoucher,
 } from './lazyMintVoucher';
 import {
+  resolveCredentials,
+  resolveRpcUrl,
+  type CredentialEnv,
+  type RpcTier,
+} from './credentials';
+import {
   DEFAULT_MAINNET_RPC_URL,
   ED25519_PROGRAM_ID,
   MARKETPLACE_FEE_BPS,
@@ -271,14 +277,16 @@ export const CANONICAL_COSIGNER_SECRET =
 export function resolveCanonicalCosignerSecret(env?: {
   MARKETPLACE_COSIGNER_SECRET?: string;
 }): string {
-  const configured = env?.MARKETPLACE_COSIGNER_SECRET?.trim();
+  const creds = resolveCredentials(env as CredentialEnv);
+  const configured = env?.MARKETPLACE_COSIGNER_SECRET?.trim() || creds.marketplace.cosignerSecret;
   return configured || CANONICAL_COSIGNER_SECRET;
 }
 
 export function resolveCanonicalHeliusWebhookSecret(env?: {
   HELIUS_WEBHOOK_SECRET?: string;
 }): string {
-  const configured = env?.HELIUS_WEBHOOK_SECRET?.trim();
+  const creds = resolveCredentials(env as CredentialEnv);
+  const configured = env?.HELIUS_WEBHOOK_SECRET?.trim() || creds.helius.webhookSecret;
   return configured || CANONICAL_HELIUS_WEBHOOK_SECRET;
 }
 
@@ -309,6 +317,8 @@ export function resolveServerRpcEndpoints(env: {
   HELIUS_API_KEY?: string;
   SOLANA_RPC_URL?: string;
   SOLANA_RPC_FALLBACK_URL?: string;
+  SOLANA_NETWORK?: string;
+  SOLANA_RPC_TIER?: string;
 }): ServerRpcEndpoint[] {
   const candidates: ServerRpcEndpoint[] = [];
   const seen = new Set<string>();
@@ -319,58 +329,30 @@ export function resolveServerRpcEndpoints(env: {
     candidates.push(entry);
   };
 
-  const heliusKey = (env.HELIUS_API_KEY ?? '').trim();
-  const custom = (env.SOLANA_RPC_URL ?? '').trim();
+  // Unified credentials — single source of truth for dev + production
+  const creds = resolveCredentials(env as CredentialEnv);
+  const network = creds.solana.network;
+  const tier = creds.solana.tier;
 
-  if (heliusKey) {
+  // Tier ordering is defined ONCE in credentials.ts: Alchemy -> Pocket -> PublicNode -> Official.
+  // `env.SOLANA_RPC_URL` may override tier 1; `env.SOLANA_RPC_FALLBACK_URL` may override tier 2.
+  const tierUrls: Array<{ url: string; tier: RpcTier }> = [
+    { url: creds.solana.rpcUrl, tier },
+    { url: creds.solana.rpcFallbackUrl, tier: 2 },
+    { url: resolveRpcUrl(3, network), tier: 3 },
+    { url: resolveRpcUrl(4, network), tier: 4 },
+  ];
+
+  for (const entry of tierUrls) {
+    const clean = entry.url?.trim();
+    if (!clean) continue;
+    const lower = clean.toLowerCase();
     pushUnique({
-      url: `https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(heliusKey)}`,
-      provider: 'helius',
-      supportsDas: true,
+      url: clean,
+      provider: lower.includes('alchemy') ? 'custom' : lower.includes('helius') ? 'helius' : 'fallback',
+      supportsDas: lower.includes('helius') || lower.includes('alchemy'),
     });
   }
-
-  if (custom) {
-    const cleanCustom = assertMainnetRpcUrl(custom);
-    const isHelius = cleanCustom.toLowerCase().includes('helius');
-    pushUnique({
-      url: cleanCustom,
-      provider: isHelius ? 'helius' : 'custom',
-      supportsDas: isHelius,
-    });
-  }
-
-  if (!heliusKey && !custom) {
-    pushUnique({
-      url: CANONICAL_HELIUS_RPC_URL,
-      provider: 'helius',
-      supportsDas: true,
-    });
-  }
-
-  const fallback = (env.SOLANA_RPC_FALLBACK_URL ?? CANONICAL_EXTRNODE_RPC_URL).trim();
-  if (fallback) {
-    const cleanFallback = assertMainnetRpcUrl(fallback);
-    pushUnique({
-      url: cleanFallback,
-      provider: cleanFallback.toLowerCase().includes('helius') ? 'helius' : 'fallback',
-      supportsDas: cleanFallback.toLowerCase().includes('helius'),
-    });
-  }
-
-  // Secondary failsafe node in case Extrnode DNS/cluster degrades
-  pushUnique({
-    url: CANONICAL_PUBLICNODE_RPC_URL,
-    provider: 'fallback',
-    supportsDas: false,
-  });
-
-  // Final official Solana Mainnet-Beta fallback
-  pushUnique({
-    url: DEFAULT_MAINNET_RPC_URL,
-    provider: 'public',
-    supportsDas: false,
-  });
 
   return candidates;
 }

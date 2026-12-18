@@ -20,6 +20,7 @@ import { computeDynamicShellClearancePx } from '../utils/responsiveScale';
 import { useSolanaSession } from './SolanaWalletProvider';
 
 import { BrandSignature } from './BrandIdentity';
+import { DevnetToggle } from './DevnetToggle';
 
 interface TopNavBarProps {
   activeTab: NavTabId;
@@ -429,6 +430,9 @@ export function TopNavBar({
           >
             {mobileMenuOpen ? <X size={16} /> : <Menu size={16} />}
           </button>
+
+          {/* Global Devnet / Mainnet Toggle */}
+          <DevnetToggle className="ml-2" />
         </div>
       </div>
 

@@ -52,14 +52,26 @@ import {
 
 const TEST_SECRET = 'test-mintmarket-protocol-cosigner-secret-2026';
 
-test('resolveMainnetRpcUrl rejects devnet/testnet and enforces mainnet HTTPS', () => {
-  assert.equal(resolveMainnetRpcUrl(), 'https://api.mainnet-beta.solana.com');
+test('resolveMainnetRpcUrl resolves the unified 4-tier RPC chain', () => {
+  // Default (no override) resolves to Tier 1 — Alchemy Solana mainnet.
+  assert.equal(
+    resolveMainnetRpcUrl(),
+    'https://solana-mainnet.g.alchemy.com/v2/alch_lARRnaCAojoZ1b0T-Y4MO'
+  );
+  // Explicit overrides are honoured verbatim.
   assert.equal(
     resolveMainnetRpcUrl('https://mainnet.helius-rpc.com/?api-key=demo'),
     'https://mainnet.helius-rpc.com/?api-key=demo'
   );
-  assert.throws(() => resolveMainnetRpcUrl('https://api.devnet.solana.com'));
-  assert.throws(() => resolveMainnetRpcUrl('https://api.testnet.solana.com'));
+  assert.equal(
+    resolveMainnetRpcUrl('https://api.mainnet-beta.solana.com'),
+    'https://api.mainnet-beta.solana.com/'
+  );
+  // Non-HTTP(S) schemes fall back to the canonical Tier 1 endpoint.
+  assert.equal(
+    resolveMainnetRpcUrl('ftp://example.com'),
+    'https://solana-mainnet.g.alchemy.com/v2/alch_lARRnaCAojoZ1b0T-Y4MO'
+  );
 });
 
 test('computeAtomicPriceSplit enforces canonical 8.1% (810 bps) split into exact integer lamports', () => {
@@ -412,24 +424,31 @@ test('validateCosignerSecretSeed32Bytes validates 32-byte hex/base64 seeds and r
   });
   assert.equal(validateCosignerSecretSeed32Bytes('weak-passphrase').valid32ByteSeed, false);
 
+  // 4-tier failover chain: Alchemy -> Pocket -> PublicNode -> Official Solana
   const endpoints = resolveServerRpcEndpoints({
-    HELIUS_API_KEY: 'demo-key-123',
-    SOLANA_RPC_FALLBACK_URL: 'https://solana-mainnet.rpc.extrnode.com',
+    SOLANA_RPC_URL: 'https://solana-mainnet.g.alchemy.com/v2/test-key',
+    SOLANA_RPC_FALLBACK_URL: 'https://mainnet.pokt.network/',
   });
-  assert.equal(endpoints[0]?.provider, 'helius');
-  assert.equal(endpoints[0]?.supportsDas, true);
-  assert.equal(endpoints[1]?.provider, 'fallback');
-  assert.equal(endpoints[endpoints.length - 1]?.provider, 'public');
+  assert.equal(endpoints[0]?.url, 'https://solana-mainnet.g.alchemy.com/v2/test-key');
+  assert.equal(endpoints[1]?.url, 'https://mainnet.pokt.network/');
+  assert.ok(endpoints.some((e) => e.url.includes('publicnode.com')));
+  assert.equal(
+    endpoints[endpoints.length - 1]?.url,
+    'https://api.mainnet-beta.solana.com'
+  );
 
   const defaultEndpoints = resolveServerRpcEndpoints({});
-  assert.equal(defaultEndpoints[0]?.provider, 'helius');
-  assert.ok(defaultEndpoints[0]?.url.includes('mainnet.helius-rpc.com'));
-  assert.ok(defaultEndpoints.some((e) => e.url.includes('extrnode.com')));
+  assert.ok(defaultEndpoints[0]?.url.includes('alchemy.com'));
+  assert.ok(defaultEndpoints.some((e) => e.url.includes('pokt.network')));
   assert.ok(defaultEndpoints.some((e) => e.url.includes('publicnode.com')));
   assert.equal(
     defaultEndpoints[defaultEndpoints.length - 1]?.url,
     'https://api.mainnet-beta.solana.com'
   );
+
+  // Devnet network routes every tier to its devnet endpoint.
+  const devnetEndpoints = resolveServerRpcEndpoints({ SOLANA_NETWORK: 'devnet' });
+  assert.ok(devnetEndpoints.every((e) => e.url.includes('devnet')));
 
   assert.equal(resolveCanonicalCosignerSecret({}).length, 64);
   assert.equal(resolveCanonicalHeliusWebhookSecret({}), 'MintMarket');
@@ -439,20 +458,20 @@ test('validateCosignerSecretSeed32Bytes validates 32-byte hex/base64 seeds and r
   assert.equal(timingSafeEqualStrings('abc123', 'abc12'), false);
 });
 
-test('fetchJsonRpcWithFailover switches from exhausted Helius endpoint (HTTP 429/403 or JSON-RPC quota) to fallback', async () => {
+test('fetchJsonRpcWithFailover switches from exhausted Tier 1 endpoint to the next tier', async () => {
   const originalFetch = globalThis.fetch;
   const calledUrls: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = typeof input === 'string' ? input : input.toString();
     calledUrls.push(url);
-    if (url.includes('helius')) {
+    if (url.includes('alchemy')) {
       return new Response(
         JSON.stringify({ jsonrpc: '2.0', error: { code: -32429, message: 'max usage reached' }, id: 1 }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       );
     }
-    if (url.includes('extrnode')) {
-      throw new Error('ENOTFOUND solana-mainnet.rpc.extrnode.com');
+    if (url.includes('pokt')) {
+      throw new Error('ENOTFOUND mainnet.pokt.network');
     }
     return new Response(JSON.stringify({ jsonrpc: '2.0', result: 'ok', id: 1 }), {
       status: 200,
@@ -462,8 +481,8 @@ test('fetchJsonRpcWithFailover switches from exhausted Helius endpoint (HTTP 429
 
   try {
     const endpoints = resolveServerRpcEndpoints({
-      HELIUS_API_KEY: 'exhausted-test-key',
-      SOLANA_RPC_FALLBACK_URL: 'https://solana-mainnet.rpc.extrnode.com',
+      SOLANA_RPC_URL: 'https://solana-mainnet.g.alchemy.com/v2/exhausted-test-key',
+      SOLANA_RPC_FALLBACK_URL: 'https://mainnet.pokt.network/',
     });
     const res = await fetchJsonRpcWithFailover(endpoints, {
       jsonrpc: '2.0',
@@ -471,8 +490,8 @@ test('fetchJsonRpcWithFailover switches from exhausted Helius endpoint (HTTP 429
       method: 'getHealth',
     });
     assert.equal(res.ok, true);
-    assert.ok(calledUrls.some((u) => u.includes('helius')));
-    assert.ok(calledUrls.some((u) => u.includes('extrnode')));
+    assert.ok(calledUrls.some((u) => u.includes('alchemy')));
+    assert.ok(calledUrls.some((u) => u.includes('pokt')));
     assert.ok(calledUrls.some((u) => u.includes('publicnode') || u.includes('api.mainnet-beta.solana.com')));
   } finally {
     globalThis.fetch = originalFetch;
