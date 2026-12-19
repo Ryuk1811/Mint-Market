@@ -34,6 +34,7 @@ import {
 } from './BrandIdentity';
 import type { AtomicEventEntry } from '../types/marketplace';
 import { formatSol, truncateAddress } from '../utils/marketplaceLogic';
+import { LAMPORTS_PER_SOL } from '@solana/web3.js';
 import { getDevnetMode } from '../lib/devnetState';
 
 interface AtomicEventBlockProps {
@@ -84,6 +85,7 @@ export function AtomicEventBlock({ event }: AtomicEventBlockProps) {
   const platformFee = event.platformFeeLamports ?? 0;
   const gasFee = event.gasFeeLamports ?? 0;
   const totalLamports = event.totalLamports ?? event.lamports;
+  const showFeeSplit = event.kind === 'ATOMIC_BUY_MINT';
 
   return (
     <div
@@ -144,12 +146,23 @@ export function AtomicEventBlock({ event }: AtomicEventBlockProps) {
 
       {/* ── Right: Transaction data, explorer, amount, timestamp ── */}
       <div className="flex flex-col items-end gap-2 shrink-0 min-w-[150px]">
-        {/* Amount + fee split */}
+        {/* Amount + fee split (purchase events only; self-mint shows whole 0.025 SOL) */}
         <div className="flex flex-col items-end gap-0.5">
-          <span className="font-heading text-xs font-bold text-[#1F1916] tabular-nums">
-            {formatSol(event.amountSol, event.amountSol < 0.1 ? 3 : 2)}
+          <span
+            className={`font-heading text-xs font-bold tabular-nums ${
+              event.kind === 'SELF_MINT'
+                ? 'text-[#16794F]' // incoming NFT mint — green +
+                : event.kind === 'ATOMIC_BUY_MINT'
+                  ? 'text-[#D81B80]' // outgoing purchase — red -
+                  : 'text-[#1F1916]'
+            }`}
+          >
+            {event.kind === 'SELF_MINT' ? '+' : event.kind === 'ATOMIC_BUY_MINT' ? '-' : ''}{formatSol(
+              event.amountSol,
+              event.amountSol < 0.1 ? 3 : 2
+            )}
           </span>
-          {totalLamports > 0 && (
+          {showFeeSplit && totalLamports > 0 && (
             <div className="flex items-center gap-1 text-[9px]">
               <ShieldCheck size={9} className="text-[#6C5E54] shrink-0" />
               <span className="text-[#6C5E54]">

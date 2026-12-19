@@ -27,7 +27,7 @@ import {
 import { buildSiwsStatement, verifyWalletMessageSignature } from '../lib/lazyMintVoucher';
 import { DEFAULT_MAINNET_RPC_URL } from '../lib/solanaConfig';
 import { resolveRpcUrl } from '../lib/credentials';
-import { subscribeDevnet } from '../lib/devnetState';
+import { subscribeDevnet, getNetwork } from '../lib/devnetState';
 import { loadPersistedAppState, savePersistedAppState } from '../lib/statePersistence';
 import type { AtomicEventEntry, WalletCoreAsset } from '../types/marketplace';
 import {
@@ -56,6 +56,10 @@ interface SolanaSessionContextValue {
   verifyWalletOwnership: (
     onAtomicEvent?: (event: AtomicEventEntry) => void
   ) => Promise<boolean>;
+  /** Smart connection state */
+  connectionStatus: 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
+  isManualDisconnect: boolean;
+  attemptReconnect: () => Promise<void>;
 }
 
 const SolanaSessionContext = createContext<SolanaSessionContextValue | null>(null);
@@ -82,7 +86,8 @@ function SolanaSessionBridge({
   children,
 }: SessionBridgeProps) {
   const { connection } = useConnection();
-  const { publicKey, connected, wallet, signMessage } = useWallet();
+  const { publicKey, connected, wallet, signMessage, connect, disconnect } =
+    useWallet();
 
   const [solBalance, setSolBalance] = useState<number | null>(null);
   const [balanceLoading, setBalanceLoading] = useState(false);
@@ -95,6 +100,80 @@ function SolanaSessionBridge({
   const [walletPromptContext, setWalletPromptContext] = useState<{
     title?: string;
   } | null>(null);
+
+  /** Smart connection state: auto-reconnect on non-manual disconnect, never stall indefinitely */
+  const [connectionStatus, setConnectionStatus] = useState<
+    'disconnected' | 'connecting' | 'connected' | 'reconnecting'
+  >('disconnected');
+  const [isManualDisconnect, setIsManualDisconnect] = useState(false);
+  const reconnectAttemptsRef = useRef(0);
+  const MAX_RECONNECT_ATTEMPTS = 5;
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastWalletRef = useRef<string | null>(null);
+
+  const clearReconnectTimer = useCallback(() => {
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+  }, []);
+
+  const attemptReconnect = useCallback(async () => {
+    if (!wallet || !publicKey) {
+      // No wallet adapter or no public key — nothing to auto-reconnect
+      setConnectionStatus('disconnected');
+      return;
+    }
+    if (reconnectAttemptsRef.current >= MAX_RECONNECT_ATTEMPTS) {
+      setConnectionStatus('disconnected');
+      setIsManualDisconnect(true); // surface reconnect prompt
+      clearReconnectTimer();
+      return;
+    }
+
+    reconnectAttemptsRef.current += 1;
+    const isReconnect = reconnectAttemptsRef.current > 1;
+    setConnectionStatus(isReconnect ? 'reconnecting' : 'connecting');
+    clearReconnectTimer();
+
+    try {
+      await connect();
+      setConnectionStatus('connected');
+      setIsManualDisconnect(false);
+      reconnectAttemptsRef.current = 0;
+    } catch {
+      // Back off and retry, up to MAX_RECONNECT_ATTEMPTS
+      const backoffMs = Math.min(1000 * 2 ** reconnectAttemptsRef.current, 15000);
+      reconnectTimerRef.current = setTimeout(() => {
+        void attemptReconnect();
+      }, backoffMs);
+      if (reconnectAttemptsRef.current >= MAX_RECONNECT_ATTEMPTS) {
+        setConnectionStatus('disconnected');
+        setIsManualDisconnect(true);
+      } else {
+        setConnectionStatus('disconnected');
+        setIsManualDisconnect(true);
+      }
+    }
+  }, [wallet, publicKey, connect, clearReconnectTimer]);
+
+  const handleManualDisconnect = useCallback(() => {
+    setIsManualDisconnect(true);
+    setConnectionStatus('disconnected');
+    reconnectAttemptsRef.current = 0;
+    clearReconnectTimer();
+    void disconnect();
+  }, [disconnect]);
+
+  const handleAutoDisconnect = useCallback(() => {
+    // Non-manual disconnect (extension closed, page reload, network blip):
+    // attempt intelligent auto-reconnect without surfacing a prompt immediately.
+    if (isManualDisconnect) return;
+    setConnectionStatus('reconnecting');
+    reconnectAttemptsRef.current = 0;
+    clearReconnectTimer();
+    void attemptReconnect();
+  }, [isManualDisconnect, attemptReconnect]);
 
   const openWalletModal = useCallback((context?: { title?: string }) => {
     setWalletPromptContext(context || null);
@@ -207,13 +286,28 @@ function SolanaSessionBridge({
       setCoreAssets([]);
       setDasSupported(false);
       setSiwsVerifiedAddress(null);
+      setConnectionStatus('disconnected');
+      if (!isManualDisconnect) {
+        void handleAutoDisconnect();
+      }
     };
 
     adapter.on('disconnect', handleDisconnect);
     return () => {
       adapter.off('disconnect', handleDisconnect);
     };
-  }, [wallet]);
+  }, [wallet, isManualDisconnect, handleAutoDisconnect]);
+
+  // Auto-reconnect on page load / mount when a wallet was previously connected
+  // but not manually disconnected. Never stalls: capped at MAX_RECONNECT_ATTEMPTS.
+  useEffect(() => {
+    if (!connected && !isManualDisconnect && wallet?.adapter) {
+      void attemptReconnect();
+    }
+    return () => {
+      clearReconnectTimer();
+    };
+  }, [connected, isManualDisconnect, wallet?.adapter, attemptReconnect, clearReconnectTimer]);
 
   const verifyWalletOwnership = useCallback(
     async (onAtomicEvent?: (event: AtomicEventEntry) => void): Promise<boolean> => {
@@ -333,6 +427,9 @@ function SolanaSessionBridge({
       resetHeliusRpc: onResetRpc,
       refreshWalletData,
       verifyWalletOwnership,
+      connectionStatus,
+      isManualDisconnect,
+      attemptReconnect,
     }),
     [
       rpcStatus,
@@ -351,6 +448,9 @@ function SolanaSessionBridge({
       onResetRpc,
       refreshWalletData,
       verifyWalletOwnership,
+      connectionStatus,
+      isManualDisconnect,
+      attemptReconnect,
     ]
   );
 

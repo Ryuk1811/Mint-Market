@@ -954,6 +954,10 @@ export function MintMachineView({
             walletAddress: actorAddress,
             txSignature: minted.txSignature,
             assetAddress: minted.assetAddress,
+            creatorPayoutLamports: minted.selfMintOverheadLamports ?? SELF_MINT_TOTAL_LAMPORTS,
+            platformFeeLamports: minted.netPlatformFeeLamports ?? 0,
+            gasFeeLamports: minted.selfMintOverheadLamports ?? SELF_MINT_TOTAL_LAMPORTS,
+            totalLamports: SELF_MINT_TOTAL_LAMPORTS,
           }
         );
 
