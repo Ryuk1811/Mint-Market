@@ -42,6 +42,7 @@ import {
 import { fetchServerSecurityChallenge, secureApiJson } from '../lib/secureApiClient';
 import { sanitizeAndValidateSvg } from '../lib/securityEdge';
 import { ExplorerButtonGroup } from './ExplorerButtonGroup';
+import { AtomicEventBlock } from './AtomicEventBlock';
 import {
   formatBytesCompact,
   validateMediaFileInBrowser,
@@ -83,6 +84,7 @@ import {
 } from './BrandIdentity';
 import { useSolanaSession } from './SolanaWalletProvider';
 import { NativeArtworkFrame } from './NativeArtworkFrame';
+import { getDevnetMode } from '../lib/devnetState';
 
 interface MintMachineViewProps {
   config: MintStudioConfig;
@@ -460,23 +462,35 @@ export function MintMachineView({
         walletAddress?: string;
         txSignature?: string;
         assetAddress?: string;
+        creatorPayoutLamports?: number;
+        platformFeeLamports?: number;
+        gasFeeLamports?: number;
+        totalLamports?: number;
       }
     ): AtomicEventEntry => ({
       id: eventId,
       kind,
+      nftMint: true,
       stage,
       platformName: MINT_MARKET_PLATFORM_NAME,
       platformLogoUrl: MINT_MARKET_PUBLIC_LOGO_URL,
       editionTitle: cleanName || 'Untitled Artwork',
       editionCode: code,
       amountSol: isListingMode ? listingPriceSol : SELF_MINT_TOTAL_SOL,
-      lamports: isListingMode ? Math.round(listingPriceSol * 1_000_000_000) : 25_000_000,
+      lamports:
+        isListingMode ? Math.round(listingPriceSol * 1_000_000_000) : SELF_MINT_TOTAL_LAMPORTS,
       walletAddress: extra?.walletAddress ?? initialWalletAddress,
       detail,
       txSignature: extra?.txSignature,
       assetAddress: extra?.assetAddress,
+      creatorPayoutLamports: extra?.creatorPayoutLamports,
+      platformFeeLamports: extra?.platformFeeLamports,
+      gasFeeLamports: extra?.gasFeeLamports,
+      totalLamports: extra?.totalLamports,
       timestampIso: publishedAtIso,
       timestampLabel: 'Just now',
+      network: getDevnetMode() ? 'devnet' : 'mainnet-beta',
+      rpcTier: 1,
     });
 
     const pushStageEvent = (
@@ -486,6 +500,10 @@ export function MintMachineView({
         walletAddress?: string;
         txSignature?: string;
         assetAddress?: string;
+        creatorPayoutLamports?: number;
+        platformFeeLamports?: number;
+        gasFeeLamports?: number;
+        totalLamports?: number;
       }
     ): AtomicEventEntry => {
       setLiveStageMsg(stage === 'committed' || stage === 'rolled_back' ? '' : detail);
@@ -1825,45 +1843,7 @@ export function MintMachineView({
                   </div>
                   <div className="space-y-1.5">
                     {recentStudioEvents.map((ev) => (
-                      <div
-                        key={ev.id}
-                        className="rounded-xl bg-[#FFF8EE]/70 border border-[#1F1916]/12 px-3 py-2 flex items-start justify-between gap-2"
-                      >
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex items-center gap-1.5 font-heading text-[11px] font-bold text-[#1F1916]">
-                            <span
-                              className={
-                                ev.stage === 'committed'
-                                  ? 'text-[#16794F]'
-                                  : ev.stage === 'rolled_back'
-                                    ? 'text-[#D81B80]'
-                                    : 'text-[#1F1916]'
-                              }
-                            >
-                              {ev.stage === 'committed'
-                                ? 'Confirmed'
-                                : ev.stage === 'rolled_back'
-                                  ? 'Cancelled'
-                                  : ev.stage.toUpperCase()}
-                            </span>
-                            <span className="text-[#6C5E54]">&middot;</span>
-                            <span className="truncate">
-                              {ev.editionCode} {ev.editionTitle}
-                            </span>
-                          </div>
-                          <p className="font-body text-[11px] text-[#4B4039] leading-snug">
-                            {ev.detail}
-                          </p>
-                        </div>
-                        {ev.txSignature && (
-                          <ExplorerButtonGroup
-                            type="tx"
-                            target={ev.txSignature}
-                            variant="compact"
-                            titlePrefix="View receipt on"
-                          />
-                        )}
-                      </div>
+                      <AtomicEventBlock key={ev.id} event={ev} />
                     ))}
                   </div>
                 </div>

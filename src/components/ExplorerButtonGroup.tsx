@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { ExternalLink } from 'lucide-react';
-import { getMultiExplorerLinks, type MultiExplorerItem } from '../lib/heliusClient';
+import { getMultiExplorerLinks, type MultiExplorerItem } from '../lib/rpcClient';
 
 export interface ExplorerButtonGroupProps {
   type: 'tx' | 'address';

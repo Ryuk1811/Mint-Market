@@ -18,12 +18,12 @@ import { CoinbaseWalletAdapter } from '@solana/wallet-adapter-wallets';
 import bs58 from 'bs58';
 import { linkVerifiedWalletToUser } from '../lib/firestoreLedger';
 import {
-  buildRpcStatusFromCustomUrl,
   fetchWalletCoreAssets,
   fetchWalletSolBalance,
-  probeHeliusProxy,
+  getActiveRpcEndpoint,
+  probeAllRpcTiers,
   type RpcStatusInfo,
-} from '../lib/heliusClient';
+} from '../lib/rpcClient';
 import { buildSiwsStatement, verifyWalletMessageSignature } from '../lib/lazyMintVoucher';
 import { DEFAULT_MAINNET_RPC_URL } from '../lib/solanaConfig';
 import { resolveRpcUrl } from '../lib/credentials';
@@ -379,21 +379,35 @@ export function SolanaWalletProvider({ children }: SolanaWalletProviderProps) {
   const [rpcStatus, setRpcStatus] = useState<RpcStatusInfo>(() => {
     const savedCustomRpc = loadPersistedAppState().uiPrefs.customRpcUrl;
     if (savedCustomRpc) {
-      return buildRpcStatusFromCustomUrl(savedCustomRpc);
+      return {
+        endpoint: savedCustomRpc,
+        mode: 'custom-rpc',
+        label: 'Custom RPC',
+        tiers: [],
+        activeTier: null,
+        network: getNetwork(),
+        rpcLabel: 'Custom RPC',
+      };
     }
     if (typeof window !== 'undefined' && window.location?.origin) {
       return {
-        endpoint: `${window.location.origin}/api/rpc`,
-        mode: 'helius-proxy',
-        label: 'Solana Fast Node',
-        heliusActive: true,
+        endpoint: getActiveRpcEndpoint(),
+        mode: 'rpc-failover',
+        label: 'Solana Network',
+        tiers: [],
+        activeTier: 1,
+        network: getNetwork(),
+        rpcLabel: 'Solana Network',
       };
     }
     return {
       endpoint: DEFAULT_MAINNET_RPC_URL,
-      mode: 'mainnet-fallback',
+      mode: 'rpc-failover',
       label: 'Solana Network',
-      heliusActive: false,
+      tiers: [],
+      activeTier: 1,
+      network: 'mainnet-beta',
+      rpcLabel: 'Solana Network',
     };
   });
 
@@ -404,28 +418,22 @@ export function SolanaWalletProvider({ children }: SolanaWalletProviderProps) {
       const savedCustomRpc = loadPersistedAppState().uiPrefs.customRpcUrl;
       if (savedCustomRpc) return; // explicit user override wins
 
-      if (isDevnet) {
-        setRpcStatus({
-          endpoint: resolveRpcUrl(1, 'devnet'),
-          mode: 'custom-mainnet',
-          label: 'Solana Devnet',
-          heliusActive: false,
-        });
-      } else {
-        setRpcStatus({
-          endpoint: `${window.location.origin}/api/rpc`,
-          mode: 'helius-proxy',
-          label: 'Solana Fast Node',
-          heliusActive: true,
-        });
-      }
+      setRpcStatus({
+        endpoint: resolveRpcUrl(1, isDevnet ? 'devnet' : 'mainnet-beta'),
+        mode: 'rpc-failover',
+        label: isDevnet ? 'Solana Devnet' : 'Solana Network',
+        tiers: [],
+        activeTier: 1,
+        network: isDevnet ? 'devnet' : 'mainnet-beta',
+        rpcLabel: isDevnet ? 'Solana Devnet' : 'Solana Network',
+      });
     });
   }, []);
 
   useEffect(() => {
     if (loadPersistedAppState().uiPrefs.customRpcUrl) return;
     let active = true;
-    void probeHeliusProxy().then((detected) => {
+    void probeAllRpcTiers().then((detected) => {
       if (active) setRpcStatus(detected);
     });
     return () => {
@@ -434,14 +442,30 @@ export function SolanaWalletProvider({ children }: SolanaWalletProviderProps) {
   }, []);
 
   const handleSetCustomRpc = useCallback((url: string) => {
-    const next = buildRpcStatusFromCustomUrl(url);
-    savePersistedAppState({ uiPrefs: { customRpcUrl: next.endpoint } });
-    setRpcStatus(next);
+    savePersistedAppState({ uiPrefs: { customRpcUrl: url } });
+    setRpcStatus({
+      endpoint: url,
+      mode: 'custom-rpc',
+      label: 'Custom RPC',
+      tiers: [],
+      activeTier: null,
+      network: getNetwork(),
+      rpcLabel: 'Custom RPC',
+    });
   }, []);
 
   const handleResetRpc = useCallback(async () => {
     savePersistedAppState({ uiPrefs: { customRpcUrl: null } });
-    const detected = await probeHeliusProxy();
+    setRpcStatus({
+      endpoint: getActiveRpcEndpoint(),
+      mode: 'rpc-failover',
+      label: 'Solana Network',
+      tiers: [],
+      activeTier: 1,
+      network: getNetwork(),
+      rpcLabel: 'Solana Network',
+    });
+    const detected = await probeAllRpcTiers();
     setRpcStatus(detected);
   }, []);
 

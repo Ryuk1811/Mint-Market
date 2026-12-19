@@ -157,11 +157,21 @@ export type AtomicEventStage =
 export interface AtomicEventEntry {
   id: string;
   kind: AtomicEventKind;
+  /** Classifies this event as an NFT mint (Metaplex Core 1-of-1) vs token transfer */
+  nftMint: boolean;
   stage: AtomicEventStage;
   editionTitle: string;
   editionCode: string;
   amountSol: number;
   lamports: number;
+  /** Creator payout after platform fee (91.9% of listing price) */
+  creatorPayoutLamports?: number;
+  /** Platform treasury fee (8.1% of listing price) */
+  platformFeeLamports?: number;
+  /** Network gas + priority fees paid */
+  gasFeeLamports?: number;
+  /** Total lamports involved in the atomic transaction */
+  totalLamports?: number;
   walletAddress: string;
   detail: string;
   txSignature?: string;
@@ -170,6 +180,8 @@ export interface AtomicEventEntry {
   platformLogoUrl?: string;
   timestampIso: string;
   timestampLabel: string;
+  network?: 'mainnet-beta' | 'devnet';
+  rpcTier?: number;
 }
 
 export interface ActivityEntry {

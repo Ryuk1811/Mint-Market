@@ -20,8 +20,10 @@ import { ExplorerButtonGroup } from './ExplorerButtonGroup';
 import { getNftTypeMeta } from '../lib/nftTypes';
 import {
   computeAllInclusiveBuyerPrice,
+  computeAtomicPriceSplit,
   getClientMarketplaceFeeBps,
 } from '../lib/solanaConfig';
+import { getDevnetMode } from '../lib/devnetState';
 import type {
   AtomicEventEntry,
   AtomicEventStage,
@@ -145,16 +147,18 @@ export function AtomicCheckoutDialog({
 
     const buyerAddress = activeWalletAddress;
     const eventId = `ev-buy-${Date.now()}`;
+    const feeSplit = computeAtomicPriceSplit(edition.priceSol, getClientMarketplaceFeeBps());
     const emitEvent = (
       stage: AtomicEventStage,
       detail: string,
-      extra?: { txSignature?: string; assetAddress?: string }
+      extra?: { txSignature?: string; assetAddress?: string; gasFeeLamports?: number }
     ) => {
       setActiveStage(stage);
       setStageMessage(detail);
       onAtomicEvent({
         id: eventId,
         kind: 'ATOMIC_BUY_MINT',
+        nftMint: true,
         stage,
         platformName: MINT_MARKET_PLATFORM_NAME,
         platformLogoUrl: MINT_MARKET_PUBLIC_LOGO_URL,
@@ -162,12 +166,18 @@ export function AtomicCheckoutDialog({
         editionCode: edition.code,
         amountSol: edition.priceSol,
         lamports: edition.voucher!.priceLamports,
+        creatorPayoutLamports: feeSplit.creatorPayoutLamports,
+        platformFeeLamports: feeSplit.marketplaceFeeLamports,
+        gasFeeLamports: extra?.gasFeeLamports,
+        totalLamports: feeSplit.totalLamports + (extra?.gasFeeLamports ?? 0),
         walletAddress: buyerAddress,
         detail,
         txSignature: extra?.txSignature,
         assetAddress: extra?.assetAddress,
         timestampIso: new Date().toISOString(),
         timestampLabel: 'Just now',
+        network: getDevnetMode() ? 'devnet' : 'mainnet-beta',
+        rpcTier: 1,
       });
     };
 

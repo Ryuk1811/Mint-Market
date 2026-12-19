@@ -24,7 +24,7 @@ import {
   VersionedTransaction,
 } from '@solana/web3.js';
 import bs58 from 'bs58';
-import { estimateHeliusPriorityFee } from './heliusClient';
+import { estimatePriorityFee } from './rpcClient';
 import {
   buildOriginPointerMemoText,
   serializeLazyMintVoucher,
@@ -864,7 +864,7 @@ export async function buildAtomicBuyAndMintTransaction(
 
   const unitsConsumed = simulation.value.unitsConsumed ?? 190_000;
   const computeUnitLimit = Math.min(1_400_000, Math.ceil(unitsConsumed * 1.15));
-  const priorityFeeMicroLamports = await estimateHeliusPriorityFee(connection, [
+  const priorityFeeMicroLamports = await estimatePriorityFee(connection, [
     buyerPubkey,
     beneficiaryPubkey,
     treasuryPubkey,
@@ -1281,7 +1281,7 @@ export async function executeCreatorSelfMint(
 
   const unitsConsumed = simulation.value.unitsConsumed ?? 140_000;
   const computeUnitLimit = Math.min(1_400_000, Math.ceil(unitsConsumed * 1.15));
-  const priorityFeeMicroLamports = await estimateHeliusPriorityFee(connection, [
+  const priorityFeeMicroLamports = await estimatePriorityFee(connection, [
     creatorPubkey,
     treasuryPubkey,
     assetKeypair.publicKey,

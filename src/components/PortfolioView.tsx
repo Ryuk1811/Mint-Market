@@ -30,6 +30,7 @@ import {
   type ListingParityItemCheck,
 } from '../lib/firestoreLedger';
 import { ExplorerButtonGroup } from './ExplorerButtonGroup';
+import { AtomicEventBlock } from './AtomicEventBlock';
 import { getNftTypeMeta } from '../lib/nftTypes';
 import { getCreatorPath, getMarketListingPath } from '../lib/routes';
 import { normalizeCreatorSlug } from '../lib/slugs';
@@ -1152,64 +1153,9 @@ export function PortfolioView({
           </p>
         ) : (
           <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
-            {atomicEvents.slice(0, 20).map((ev) => {
-              const stageLabel =
-                ev.stage === 'committed'
-                  ? 'Confirmed'
-                  : ev.stage === 'rolled_back'
-                    ? 'Cancelled'
-                    : ev.stage.charAt(0).toUpperCase() + ev.stage.slice(1);
-              const stageColor =
-                ev.stage === 'committed'
-                  ? 'text-[#16794F] bg-[#98E2C6]/45 border-[#16794F]/25'
-                  : ev.stage === 'rolled_back'
-                    ? 'text-[#D81B80] bg-[#D81B80]/10 border-[#D81B80]/30'
-                    : 'text-[#1F1916] bg-[#E8D8C3]/65 border-[#1F1916]/15';
-
-              return (
-                <div
-                  key={ev.id}
-                  data-testid={`atomic-event-row-${ev.id}`}
-                  className="rounded-xl bg-[#F1E5D5]/55 border border-[#FFF8EE]/75 p-3.5 flex flex-wrap items-center justify-between gap-3"
-                >
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`px-2 py-0.5 rounded-md border font-heading text-[10px] font-bold uppercase ${stageColor}`}
-                      >
-                        {stageLabel}
-                      </span>
-                      <span className="font-heading text-xs font-bold text-[#1F1916] truncate">
-                        {ev.editionCode} &middot; {ev.editionTitle}
-                      </span>
-                      <span className="font-heading text-[11px] text-[#6C5E54]">
-                        {ev.kind.replace(/_/g, ' ')}
-                      </span>
-                    </div>
-                    <p className="font-body text-xs text-[#4B4039]">{ev.detail}</p>
-                  </div>
-
-                  <div className="flex items-center gap-3 shrink-0">
-                    {ev.amountSol > 0 && (
-                      <span className="font-heading text-xs font-bold text-[#1F1916] tabular-nums">
-                        {formatSol(ev.amountSol, ev.amountSol < 0.1 ? 3 : 2)}
-                      </span>
-                    )}
-                    {ev.txSignature && (
-                      <ExplorerButtonGroup
-                        type="tx"
-                        target={ev.txSignature}
-                        variant="compact"
-                        titlePrefix="View receipt on"
-                      />
-                    )}
-                    <span className="font-heading text-[11px] text-[#6C5E54] whitespace-nowrap">
-                      {ev.timestampLabel || new Date(ev.timestampIso).toLocaleTimeString()}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
+            {atomicEvents.slice(0, 20).map((ev) => (
+              <AtomicEventBlock key={ev.id} event={ev} />
+            ))}
           </div>
         )}
       </section>
