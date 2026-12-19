@@ -73,15 +73,17 @@ const STAGE_COLORS: Record<AtomicEventEntry['stage'], string> = {
 
 export function AtomicEventBlock({ event }: AtomicEventBlockProps) {
   const devnet = getDevnetMode();
-  const kindMeta = KIND_LABELS[event.kind] ?? {
-    label: event.kind.replace(/_/g, ' '),
+  const kindKey = event.kind ?? 'SELF_MINT';
+  const stageKey = event.stage ?? 'committed';
+  const kindMeta = KIND_LABELS[kindKey] ?? {
+    label: String(kindKey).replace(/_/g, ' '),
     color: 'bg-[#E8D8C3]/55 text-[#6C5E54] border-[#1F1916]/15',
   };
   const stageLabel =
-    STAGE_LABELS[event.stage] ??
-    event.stage.charAt(0).toUpperCase() + event.stage.slice(1);
+    STAGE_LABELS[stageKey] ??
+    String(stageKey).charAt(0).toUpperCase() + String(stageKey).slice(1);
   const stageColor =
-    STAGE_COLORS[event.stage] ??
+    STAGE_COLORS[stageKey] ??
     'text-[#1F1916] bg-[#E8D8C3]/65 border-[#1F1916]/15';
 
   const isNftMint =
@@ -230,7 +232,10 @@ export function AtomicEventBlock({ event }: AtomicEventBlockProps) {
 
         {/* Timestamp */}
         <span className="font-heading text-[10px] text-[#6C5E54] whitespace-nowrap">
-          {event.timestampLabel || new Date(event.timestampIso).toLocaleTimeString()}
+          {event.timestampLabel ||
+            (event.timestampIso
+              ? new Date(event.timestampIso).toLocaleTimeString()
+              : '—')}
         </span>
 
         {/* Wallet payout address + copy (for purchase/self-mint) */}
