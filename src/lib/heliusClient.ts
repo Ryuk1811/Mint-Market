@@ -280,18 +280,19 @@ export function getMultiExplorerLinks(
   target: string
 ): MultiExplorerLinks {
   const clean = encodeURIComponent(target.trim());
+  const cluster = getDevnetMode() ? '?cluster=devnet' : '';
   const solanaExplorer =
     type === 'tx'
-      ? `https://explorer.solana.com/tx/${clean}`
-      : `https://explorer.solana.com/address/${clean}`;
+      ? `https://explorer.solana.com/tx/${clean}${cluster}`
+      : `https://explorer.solana.com/address/${clean}${cluster}`;
   const solscan =
     type === 'tx'
-      ? `https://solscan.io/tx/${clean}`
-      : `https://solscan.io/account/${clean}`;
+      ? `https://solscan.io/tx/${clean}${cluster}`
+      : `https://solscan.io/account/${clean}${cluster}`;
   const solanaFm =
     type === 'tx'
-      ? `https://solana.fm/tx/${clean}`
-      : `https://solana.fm/address/${clean}`;
+      ? `https://solana.fm/tx/${clean}${cluster}`
+      : `https://solana.fm/address/${clean}${cluster}`;
 
   return {
     solanaExplorer,
