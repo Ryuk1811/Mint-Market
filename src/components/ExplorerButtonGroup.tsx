@@ -56,7 +56,11 @@ export function ExplorerButtonGroup({
 }: ExplorerButtonGroupProps) {
   const links = useMemo(() => {
     if (!target) return [];
-    return getMultiExplorerLinks(type, target).all;
+    const res = getMultiExplorerLinks(type, target);
+    // Defensive: accept both the object shape (.all) and a bare array so a
+    // contract change can never blank out or crash every explorer UI.
+    const items = Array.isArray(res) ? res : res?.all;
+    return Array.isArray(items) ? items.filter((i) => i && typeof i.url === 'string') : [];
   }, [type, target]);
 
   if (!target || links.length === 0) return null;

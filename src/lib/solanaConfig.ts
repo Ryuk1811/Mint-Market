@@ -18,9 +18,24 @@ export {
 
 /**
  * Mint Market operates on Solana. Network is devnet-toggleable for atomic
- * event testing; defaults to mainnet-beta unless VITE_DEVNET_MODE=true.
+ * event testing; defaults to mainnet-beta unless the global devnet toggle is on.
+ *
+ * These are functions (not frozen constants) because the devnet toggle can flip
+ * at runtime — a frozen mainnet cluster ID would sign mainnet transactions
+ * while the UI claims devnet, silently failing every mint/purchase.
  */
+export function getSolanaClusterId(): 'devnet' | 'mainnet-beta' {
+  return getDevnetMode() ? 'devnet' : 'mainnet-beta';
+}
+
+/** Static alias retained for build-time/SSR consumers that resolve at import. */
 export const SOLANA_CLUSTER_ID = (SOLANA_NETWORK === 'devnet' ? 'devnet' : 'mainnet-beta') as const;
+
+export function getSolanaCaip2Chain(): string {
+  return getDevnetMode()
+    ? 'solana:EtWTRABZaYq6iMfeYKtRu1exUiwj7zPLu6m2g6fWxqk'
+    : 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
+}
 
 export const SOLANA_CAIP2_CHAIN =
   SOLANA_NETWORK === 'devnet'
@@ -32,6 +47,14 @@ export { SOLANA_NETWORK };
 /** Resolved RPC URL from the unified credentials (4-tier failover, tier 1 default) */
 export const DEFAULT_MAINNET_RPC_URL = DEFAULT_SOLANA_RPC_URL;
 export const DEFAULT_DEVNET_RPC_URL = resolveRpcUrl(1, 'devnet');
+
+/**
+ * Resolves the RPC URL for the currently active network, so every signer and
+ * balance check targets the same cluster the UI reports.
+ */
+export function getActiveClusterRpcUrl(): string {
+  return resolveRpcUrl(1, getDevnetMode() ? 'devnet' : 'mainnet-beta');
+}
 
 /**
  * Resolves the active RPC URL based on global devnet toggle state.
@@ -114,6 +137,22 @@ function getViteEnvValue(key: string): string | undefined {
 
 export function getClientMainnetRpcUrl(): string {
   return resolveMainnetRpcUrl(getViteEnvValue('VITE_SOLANA_RPC_URL'));
+}
+
+/**
+ * Resolves the RPC URL a signer/connection should use for the ACTIVE network.
+ * An explicit VITE_SOLANA_RPC_URL override is only honoured when it matches the
+ * active cluster, preventing a mainnet URL from silently signing while in devnet.
+ */
+export function getSignerRpcUrl(): string {
+  if (getDevnetMode()) {
+    return getActiveClusterRpcUrl();
+  }
+  const configured = getViteEnvValue('VITE_SOLANA_RPC_URL');
+  if (configured && configured.trim()) {
+    return resolveMainnetRpcUrl(configured);
+  }
+  return getActiveClusterRpcUrl();
 }
 
 export function getClientMarketplaceFeeBps(): number {
@@ -218,7 +257,7 @@ export function estimateMarketBuyerOverhead(
 export interface SelfMintFeeBreakdown {
   totalSelfMintLamports: number;
   solanaBaseFeeLamports: number;
-  heliusPriorityFeeLamports: number;
+  networkPriorityFeeLamports: number;
   coreMintAndRentLamports: number;
   markerRentLamports: number;
   totalOverheadLamports: number;
@@ -230,14 +269,14 @@ export interface SelfMintFeeBreakdown {
  */
 export function computeSelfMintFeeSplit(params?: {
   solanaBaseFeeLamports?: number;
-  heliusPriorityFeeLamports?: number;
+  networkPriorityFeeLamports?: number;
   coreMintAndRentLamports?: number;
   markerRentLamports?: number;
 }): SelfMintFeeBreakdown {
   const solanaBaseFeeLamports = Math.max(5_000, Math.round(params?.solanaBaseFeeLamports ?? 15_000));
-  const heliusPriorityFeeLamports = Math.max(
+  const networkPriorityFeeLamports = Math.max(
     0,
-    Math.round(params?.heliusPriorityFeeLamports ?? 10_000)
+    Math.round(params?.networkPriorityFeeLamports ?? 10_000)
   );
   const coreMintAndRentLamports = Math.max(
     METAPLEX_CORE_PROTOCOL_FEE_LAMPORTS,
@@ -250,7 +289,7 @@ export function computeSelfMintFeeSplit(params?: {
 
   const totalOverheadLamports =
     solanaBaseFeeLamports +
-    heliusPriorityFeeLamports +
+    networkPriorityFeeLamports +
     coreMintAndRentLamports +
     markerRentLamports;
 
@@ -265,7 +304,7 @@ export function computeSelfMintFeeSplit(params?: {
   return {
     totalSelfMintLamports: SELF_MINT_TOTAL_LAMPORTS,
     solanaBaseFeeLamports,
-    heliusPriorityFeeLamports,
+    networkPriorityFeeLamports,
     coreMintAndRentLamports,
     markerRentLamports,
     totalOverheadLamports,

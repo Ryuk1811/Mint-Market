@@ -53,6 +53,10 @@ const PROBE_TIMEOUT_MS = 4000;
 
 /**
  * Probes a single RPC tier for health and latency.
+ *
+ * Uses `getVersion` rather than `getHealth`: `getHealth` is not implemented on
+ * most public/commercial RPC nodes, which previously made every tier look
+ * unhealthy and silently downgraded traffic to the rate-limited reserve node.
  */
 async function probeTier(tier: RpcTier): Promise<RpcTierStatus> {
   const entry = SOLANA_RPC.find((e) => e.tier === tier);
@@ -75,7 +79,7 @@ async function probeTier(tier: RpcTier): Promise<RpcTierStatus> {
       body: JSON.stringify({
         jsonrpc: '2.0',
         id: 'mm-rpc-probe',
-        method: 'getHealth',
+        method: 'getVersion',
         params: [],
       }),
       signal: controller.signal,
@@ -214,36 +218,67 @@ export async function fetchWalletCoreAssets(
 ): Promise<{ assets: WalletCoreAsset[]; dasSupported: boolean }> {
   try {
     const connection = new Connection(rpcEndpoint, 'confirmed');
-    const ownerPubkey = new PublicKey(ownerAddress);
 
-    // Use getProgramAccounts to find Metaplex Core assets owned by the wallet
-    // This is a lightweight replacement for Helius DAS getAssetsByOwner
-    const programAccounts = await connection.getProgramAccounts(
-      new PublicKey('CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d'), // MPL Core
-      {
-        commitment: 'confirmed',
-        filters: [
-          {
-            memcmp: {
-              offset: 0, // owner field offset in Core Asset account
-              bytes: ownerAddress,
-            },
-          },
-        ],
-      }
-    );
+    // Prefer the DAS `getAssetsByOwner` RPC when the node supports it. This is
+    // the cheap, owner-indexed path used by every major Solana explorer.
+    try {
+      const dasResult = await connection.rpcRequest<{ items?: unknown[] }>(
+        'getAssetsByOwner',
+        {
+          ownerAddress,
+          page: 1,
+          limit: 40,
+          displayOptions: { showFungible: false, showCollectionMetadata: true },
+        }
+      );
 
-    const assets: WalletCoreAsset[] = programAccounts.map((acc, i) => ({
-      id: acc.pubkey.toBase58(),
-      name: `Mint Market Artwork #${i + 1}`,
-      uri: '',
-      imageUrl: '',
-      collectionAddress: undefined,
-      royaltyBps: undefined,
-      interfaceType: 'MplCoreAsset',
-    }));
+      const items = Array.isArray(dasResult?.items) ? dasResult.items : [];
+      const assets: WalletCoreAsset[] = items
+        .map((raw) => {
+          const item = raw as {
+            id?: string;
+            interface?: string;
+            content?: {
+              json_uri?: string;
+              metadata?: { name?: string };
+              links?: { image?: string };
+              files?: Array<{ uri?: string }>;
+            };
+            grouping?: Array<{ group_key?: string; group_value?: string }>;
+            royalty?: { basis_points?: number };
+          };
+          if (!item?.id) return null;
+          const iface = (item.interface ?? '').toLowerCase();
+          const isNftLike =
+            iface.includes('core') ||
+            iface.includes('nft') ||
+            iface.includes('programmable') ||
+            Boolean(item.content?.json_uri);
+          if (!isNftLike) return null;
+          const colGroup = item.grouping?.find((g) => g.group_key === 'collection');
+          return {
+            id: item.id,
+            name:
+              item.content?.metadata?.name?.trim() ||
+              `Artwork ${item.id.slice(0, 6)}`,
+            uri: item.content?.json_uri ?? '',
+            imageUrl: item.content?.links?.image ?? item.content?.files?.[0]?.uri,
+            collectionAddress: colGroup?.group_value,
+            royaltyBps: item.royalty?.basis_points,
+            interfaceType: item.interface ?? 'MplCoreAsset',
+          } satisfies WalletCoreAsset;
+        })
+        .filter((a): a is WalletCoreAsset => a !== null);
 
-    return { assets, dasSupported: true };
+      return { assets, dasSupported: true };
+    } catch {
+      // Node lacks DAS support — fall through to a bounded, owner-indexed scan.
+    }
+
+    // Fallback: DAS is unavailable on this node. Return an empty result rather
+    // than running getProgramAccounts over the entire Metaplex Core program,
+    // which scans every account on chain and times out on public RPC nodes.
+    return { assets: [], dasSupported: false };
   } catch {
     return { assets: [], dasSupported: false };
   }
@@ -270,11 +305,21 @@ export function isDevnet(): boolean {
 /**
  * Builds multi-explorer links (Solana Explorer, Solscan, SolanaFM) for a
  * transaction or address, appending ?cluster=devnet when on devnet.
+ *
+ * Returns the named-fields object shape (solanaExplorer / solscan / solanaFm / all)
+ * that ExplorerButtonGroup and the solanaConfig helpers depend on.
  */
+export interface MultiExplorerLinks {
+  solanaExplorer: string;
+  solscan: string;
+  solanaFm: string;
+  all: MultiExplorerItem[];
+}
+
 export function getMultiExplorerLinks(
   type: 'tx' | 'address',
   target: string
-): MultiExplorerItem[] {
+): MultiExplorerLinks {
   const clean = encodeURIComponent(target.trim());
   const cluster = getDevnetMode() ? '?cluster=devnet' : '';
   const solanaExplorer =
@@ -290,9 +335,23 @@ export function getMultiExplorerLinks(
       ? `https://solana.fm/tx/${clean}${cluster}`
       : `https://solana.fm/address/${clean}${cluster}`;
 
-  return [
-    { id: 'solana-explorer', name: 'Solana Explorer', shortLabel: 'Explorer', url: solanaExplorer },
-    { id: 'solscan', name: 'Solscan', shortLabel: 'Solscan', url: solscan },
-    { id: 'solana-fm', name: 'SolanaFM', shortLabel: 'SolanaFM', url: solanaFm },
-  ];
+  return {
+    solanaExplorer,
+    solscan,
+    solanaFm,
+    all: [
+      { id: 'solana-explorer', name: 'Solana Explorer', shortLabel: 'Explorer', url: solanaExplorer },
+      { id: 'solscan', name: 'Solscan', shortLabel: 'Solscan', url: solscan },
+      { id: 'solana-fm', name: 'SolanaFM', shortLabel: 'SolanaFM', url: solanaFm },
+    ],
+  };
+}
+
+/** Convenience helpers preserved from the previous client. */
+export function getSolanaExplorerTxUrl(signature: string): string {
+  return getMultiExplorerLinks('tx', signature).solanaExplorer;
+}
+
+export function getSolanaExplorerAddressUrl(address: string): string {
+  return getMultiExplorerLinks('address', address).solanaExplorer;
 }

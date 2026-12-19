@@ -44,7 +44,8 @@ import {
   computeAtomicPriceSplit,
   computeSelfMintFeeSplit,
   estimateMarketBuyerOverhead,
-  getClientMainnetRpcUrl,
+  getSignerRpcUrl,
+  getSolanaClusterId,
   getClientMarketplaceFeeBps,
   getClientTreasuryAddress,
   isValidSolanaAddress,
@@ -269,7 +270,7 @@ async function signAndBroadcastPartiallySignedTx(
 }
 
 export function createMainnetUmi(rpcUrl?: string, wallet?: WalletContextState) {
-  const umi = createUmi(rpcUrl ?? getClientMainnetRpcUrl()).use(mplCore());
+  const umi = createUmi(rpcUrl ?? getSignerRpcUrl()).use(mplCore());
   if (wallet?.publicKey) {
     umi.use(walletAdapterIdentity(wallet));
   }
@@ -616,7 +617,7 @@ export async function signLazyListingVoucher(input: SignLazyListingInput): Promi
 
   const voucher: LazyMintVoucher = {
     version: 1,
-    network: SOLANA_CLUSTER_ID,
+    network: getSolanaClusterId(),
     protocol: 'solana',
     listingId: input.listingId,
     issuerRole: 'creator',
@@ -1286,7 +1287,7 @@ export async function executeCreatorSelfMint(
     treasuryPubkey,
     assetKeypair.publicKey,
   ]);
-  const heliusPriorityFeeLamports = Math.ceil(
+  const networkPriorityFeeLamports = Math.ceil(
     (computeUnitLimit * priorityFeeMicroLamports) / 1_000_000
   );
 
@@ -1312,7 +1313,7 @@ export async function executeCreatorSelfMint(
 
   const feeSplit = computeSelfMintFeeSplit({
     solanaBaseFeeLamports,
-    heliusPriorityFeeLamports,
+    networkPriorityFeeLamports,
     coreMintAndRentLamports,
     markerRentLamports: totalMarkerRentLamports,
   });

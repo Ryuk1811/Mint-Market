@@ -67,7 +67,7 @@ import {
   reconcileStaleAtomicEvents,
   reconstructMediaBlobUrl,
 } from '../lib/statePersistence';
-import { getMultiExplorerLinks } from '../lib/heliusClient';
+import { getMultiExplorerLinks } from '../lib/rpcClient';
 import { archivePreMintIpfsBundleToR2 } from '../lib/ipfsR2Archive';
 import { filterConfirmedWebhookTransactions } from '../lib/protocolSettlement';
 import type { LazyMintMetadata } from '../lib/lazyMintVoucher';

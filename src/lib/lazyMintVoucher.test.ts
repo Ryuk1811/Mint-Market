@@ -88,7 +88,7 @@ test('computeAtomicPriceSplit enforces canonical 8.1% (810 bps) split into exact
 test('computeSelfMintFeeSplit obeys exact 0.025 SOL atomic budget sum & rejects excessive overhead', () => {
   const split = computeSelfMintFeeSplit({
     solanaBaseFeeLamports: 15_000,
-    heliusPriorityFeeLamports: 22_500,
+    networkPriorityFeeLamports: 22_500,
     coreMintAndRentLamports: 4_350_000,
     markerRentLamports: NATIVE_MARKER_RENT_LAMPORTS,
   });
@@ -103,7 +103,7 @@ test('computeSelfMintFeeSplit obeys exact 0.025 SOL atomic budget sum & rejects 
   assert.throws(() =>
     computeSelfMintFeeSplit({
       solanaBaseFeeLamports: 50_000,
-      heliusPriorityFeeLamports: 5_000_000,
+      networkPriorityFeeLamports: 5_000_000,
       coreMintAndRentLamports: 21_000_000,
       markerRentLamports: NATIVE_MARKER_RENT_LAMPORTS,
     })

@@ -265,10 +265,15 @@ export async function signPlatformLazyMintVoucher(
 }
 
 export const CANONICAL_HELIUS_API_KEY = 'a20048a9-7d12-414e-9c58-5670f3fe81e0';
+/**
+ * @deprecated Helius is no longer used for RPC. Retained only as a legacy
+ * constant reference; all RPC traffic routes through the 4-tier failover in
+ * credentials.ts (Alchemy → Pocket Network → PublicNode → Official Solana RPC).
+ */
 export const CANONICAL_HELIUS_RPC_URL =
-  'https://mainnet.helius-rpc.com/?api-key=a20048a9-7d12-414e-9c58-5670f3fe81e0';
+  'https://solana-mainnet.publicnode.com';
 export const CANONICAL_EXTRNODE_RPC_URL = 'https://solana-mainnet.rpc.extrnode.com';
-export const CANONICAL_PUBLICNODE_RPC_URL = 'https://solana-rpc.publicnode.com';
+export const CANONICAL_PUBLICNODE_RPC_URL = 'https://solana-mainnet.publicnode.com';
 export const CANONICAL_HELIUS_WEBHOOK_ID = '0a5b1bb0-6a78-41a4-9a36-f0346d819801';
 export const CANONICAL_HELIUS_WEBHOOK_SECRET = 'MintMarket';
 export const CANONICAL_COSIGNER_SECRET =
