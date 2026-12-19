@@ -20,6 +20,8 @@ interface NativeArtworkFrameProps {
    * the image column is canvas-locked to the modal height.
    */
   fillContainer?: boolean;
+  /** When true the image wrapper renders without any border, shadow, or background — the artwork sits directly on the parent surface (glass) with zero nested boxes. */
+  borderless?: boolean;
 }
 
 /**
@@ -43,6 +45,7 @@ export function NativeArtworkFrame({
   fallbackTitle,
   fetchPriority,
   fillContainer = false,
+  borderless = false,
 }: NativeArtworkFrameProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
@@ -239,7 +242,11 @@ export function NativeArtworkFrame({
       ) : (
         <div
           style={computedFrameStyle}
-          className={`relative rounded-xl overflow-hidden border border-[#FFF8EE]/75 shadow-sm bg-[#1F1916]/5 transition-[border-color,box-shadow] duration-200 ${frameClassName}`}
+          className={`relative rounded-xl overflow-hidden transition-[border-color] duration-200 ${
+            borderless
+              ? frameClassName
+              : `border border-[#FFF8EE]/75 shadow-sm bg-[#1F1916]/5 ${frameClassName}`
+          }`}
         >
           <img
             ref={imgRef}
