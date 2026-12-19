@@ -73,9 +73,16 @@ const STAGE_COLORS: Record<AtomicEventEntry['stage'], string> = {
 
 export function AtomicEventBlock({ event }: AtomicEventBlockProps) {
   const devnet = getDevnetMode();
-  const kindMeta = KIND_LABELS[event.kind];
-  const stageLabel = STAGE_LABELS[event.stage];
-  const stageColor = STAGE_COLORS[event.stage];
+  const kindMeta = KIND_LABELS[event.kind] ?? {
+    label: event.kind.replace(/_/g, ' '),
+    color: 'bg-[#E8D8C3]/55 text-[#6C5E54] border-[#1F1916]/15',
+  };
+  const stageLabel =
+    STAGE_LABELS[event.stage] ??
+    event.stage.charAt(0).toUpperCase() + event.stage.slice(1);
+  const stageColor =
+    STAGE_COLORS[event.stage] ??
+    'text-[#1F1916] bg-[#E8D8C3]/65 border-[#1F1916]/15';
 
   const isNftMint =
     (event.nftMint ?? false) ||
