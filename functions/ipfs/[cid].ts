@@ -45,7 +45,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ params, request, env })
       );
     }
 
-    const acceptEncoding = request.headers.get('accept-encoding') || '';
     const safeContentType = resolveSafeIpfsContentType(obj.contentType || '');
     const isSvg = safeContentType.startsWith('image/svg+xml');
 
@@ -64,17 +63,17 @@ export const onRequestGet: PagesFunction<Env> = async ({ params, request, env })
       headers['Content-Security-Policy'] = STRICT_SVG_CSP;
     }
 
-    if (obj.contentEncoding === 'gzip' && acceptEncoding.includes('gzip')) {
-      headers['Content-Encoding'] = 'gzip';
-      const copy = new Uint8Array(obj.bytes.byteLength);
-      copy.set(obj.bytes);
-      return new Response(copy.buffer, { status: 200, headers });
-    }
-
+    // Archive payloads are stored gzip-compressed INSIDE the R2 object for
+    // storage efficiency. We always decompress here and serve plain bytes.
+    // Re-serving the stored gzip bytes with a `Content-Encoding: gzip` header
+    // lets a CDN edge gzip them AGAIN, producing a double-compressed body that
+    // wallets and browsers cannot decode — which would make a sold artwork's
+    // permanent metadata unreachable.
     const outBytes =
       obj.contentEncoding === 'gzip' ? await gzipDecompressBytes(obj.bytes) : obj.bytes;
     const copy = new Uint8Array(outBytes.byteLength);
     copy.set(outBytes);
+    headers['Content-Length'] = String(copy.byteLength);
     return new Response(copy.buffer, { status: 200, headers });
   } catch {
     return Response.json(

@@ -548,6 +548,148 @@ export async function commitListingSettlement(
   return { purgedAtIso, permanentMetadataUri, permanentImageUri, verifiedGone };
 }
 
+/**
+ * Records a completed on-chain mint in the Firestore ledger WITHOUT requiring
+ * the storage-settlement round trip to succeed.
+ *
+ * Why this exists: the mint transaction is irreversible once it lands on
+ * Solana. If the follow-up settlement request fails (network blip, rate
+ * limit, storage outage), the asset exists on-chain but the ledger would still
+ * say `listed`/`settling` — the buyer would own the artwork while the
+ * marketplace still advertised it for sale. This function writes the
+ * on-chain truth (asset address, tx signature, permanent URIs) directly so a
+ * later retry can reconcile storage without re-minting.
+ *
+ * It is intentionally idempotent and never overwrites a `minted` record with
+ * different values.
+ */
+export async function recordOnChainSettlementReceipt(
+  listingId: string,
+  payload: {
+    buyerPubkey: string;
+    mintedAssetAddress: string;
+    mintTxSignature: string;
+    originSite?: string;
+    permanentMetadataUri?: string;
+    permanentImageUri?: string;
+    originPointerMemo?: string;
+    sha256?: string;
+    kind?: 'ATOMIC_BUY_MINT' | 'SELF_MINT';
+  }
+): Promise<boolean> {
+  const ref = doc(db, LISTINGS_COLLECTION, listingId);
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) return;
+      const data = snap.data() as Record<string, unknown>;
+      if (data.status === 'cancelled') {
+        // The listing was cancelled while the mint was in flight. The asset
+        // still exists on-chain, so record it rather than silently dropping it.
+        tx.update(ref, {
+          status: 'minted',
+          storageState: 'purged_sold',
+          settlementReceiptPending: true,
+          buyerPubkey: payload.buyerPubkey,
+          mintedAssetAddress: payload.mintedAssetAddress,
+          mintTxSignature: payload.mintTxSignature,
+          ...(payload.permanentMetadataUri ? { permanentMetadataUri: payload.permanentMetadataUri } : {}),
+          ...(payload.permanentImageUri ? { permanentImageUri: payload.permanentImageUri } : {}),
+          ...(payload.originPointerMemo ? { originPointerMemo: payload.originPointerMemo } : {}),
+          minted_at: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      }
+      if (data.status === 'minted') return;
+      tx.update(ref, {
+        status: 'minted',
+        storageState: data.storageState === 'purged_sold' ? 'purged_sold' : 'active_r2',
+        settlementReceiptPending: true,
+        ...(payload.permanentMetadataUri ? { permanentMetadataUri: payload.permanentMetadataUri } : {}),
+        ...(payload.permanentImageUri ? { permanentImageUri: payload.permanentImageUri } : {}),
+        ...(payload.originPointerMemo ? { originPointerMemo: payload.originPointerMemo } : {}),
+        buyerPubkey: payload.buyerPubkey,
+        mintedAssetAddress: payload.mintedAssetAddress,
+        mintTxSignature: payload.mintTxSignature,
+        settlingBy: null,
+        settlingAtMs: null,
+        minted_at: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Retries the storage-side settlement (archive promotion + staging purge) for
+ * a listing whose on-chain mint already succeeded but whose storage
+ * settlement did not complete. Safe to call repeatedly.
+ */
+export async function reconcileSettlementStorage(
+  listingId: string,
+  payload: {
+    buyerPubkey: string;
+    mintedAssetAddress: string;
+    mintTxSignature: string;
+    originSite?: string;
+    mediaObjectKey?: string;
+    imageDataBase64?: string;
+    imageMimeType?: 'image/png' | 'image/jpeg' | 'image/svg+xml';
+    metadata?: MarketplaceEdition['metadataPayload'];
+    originPointerMemo?: string;
+    permanentMetadataUri?: string;
+    permanentImageUri?: string;
+    sha256?: string;
+  }
+): Promise<{
+  purgedAtIso?: string;
+  permanentMetadataUri?: string;
+  permanentImageUri?: string;
+  verifiedGone?: boolean;
+}> {
+  const idToken = await getFirebaseIdToken();
+  const resp = await secureApiJson<{
+    ok?: boolean;
+    error?: string;
+    purgedAtIso?: string;
+    permanentMetadataUri?: string;
+    permanentImageUri?: string;
+    verifiedGone?: boolean;
+  }>('/api/listings', {
+    method: 'PATCH',
+    headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
+    body: {
+      listingId,
+      status: 'minted',
+      buyerPubkey: payload.buyerPubkey,
+      mintedAssetAddress: payload.mintedAssetAddress,
+      mintTxSignature: payload.mintTxSignature,
+      originSite: payload.originSite,
+      mediaObjectKey: payload.mediaObjectKey,
+      ...(payload.imageDataBase64 ? { imageDataBase64: payload.imageDataBase64 } : {}),
+      ...(payload.imageMimeType ? { imageMimeType: payload.imageMimeType } : {}),
+      ...(payload.metadata ? { metadata: payload.metadata } : {}),
+      permanentMetadataUri: payload.permanentMetadataUri,
+      permanentImageUri: payload.permanentImageUri,
+      sha256: payload.sha256,
+    },
+  });
+  if (!resp.ok) {
+    throw new Error(resp.data?.error || 'Could not reconcile listing settlement.');
+  }
+  const data = resp.data;
+  return {
+    purgedAtIso: data.purgedAtIso,
+    permanentMetadataUri: data.permanentMetadataUri ?? payload.permanentMetadataUri,
+    permanentImageUri: data.permanentImageUri ?? payload.permanentImageUri,
+    verifiedGone: Boolean(data.verifiedGone),
+  };
+}
+
 export async function cancelAndPurgeListing(
   edition: MarketplaceEdition,
   walletProof?: { message: string; signatureBase58: string }
@@ -615,6 +757,24 @@ export async function cancelAndPurgeListing(
         updatedAt: serverTimestamp(),
       });
     });
+
+    // Purge the listing's atomic-event trail so a cancelled listing leaves no
+    // orphaned in-flight purchase/mint events behind.
+    try {
+      const eventsSnap = await getDocs(
+        query(
+          collection(db, EVENTS_COLLECTION),
+          where('listingId', '==', edition.id)
+        )
+      );
+      if (!eventsSnap.empty) {
+        const batch = writeBatch(db);
+        eventsSnap.forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+      }
+    } catch {
+      // Non-fatal: the listing itself is already cancelled + purged.
+    }
   }
 
   return {
@@ -623,6 +783,67 @@ export async function cancelAndPurgeListing(
     purgedKeys: data.purgedKeys ?? [],
     verifiedGone: Boolean(data.verifiedGone),
   };
+}
+
+/**
+ * Finds listings whose on-chain mint succeeded but whose storage settlement
+ * never completed (settlementReceiptPending) and retries the storage side.
+ *
+ * This is the offline safety net for the window between "transaction landed
+ * on Solana" and "permanent archive written + staging purged". It is safe to
+ * call repeatedly and never re-mints.
+ */
+export async function reconcilePendingSettlements(
+  limit = 25
+): Promise<{ reconciled: number; failed: number }> {
+  let reconciled = 0;
+  let failed = 0;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, LISTINGS_COLLECTION),
+        where('settlementReceiptPending', '==', true),
+        limit(limit)
+      )
+    );
+    for (const docSnap of snap.docs) {
+      const data = docSnap.data() as Record<string, unknown>;
+      const listingId = docSnap.id;
+      const mintTxSignature =
+        typeof data.mintTxSignature === 'string' ? data.mintTxSignature : '';
+      const mintedAssetAddress =
+        typeof data.mintedAssetAddress === 'string' ? data.mintedAssetAddress : '';
+      if (!mintTxSignature || !mintedAssetAddress) continue;
+      try {
+        await reconcileSettlementStorage(listingId, {
+          buyerPubkey:
+            typeof data.buyerPubkey === 'string' ? data.buyerPubkey : '',
+          mintedAssetAddress,
+          mintTxSignature,
+          permanentMetadataUri:
+            typeof data.permanentMetadataUri === 'string'
+              ? data.permanentMetadataUri
+              : undefined,
+          permanentImageUri:
+            typeof data.permanentImageUri === 'string'
+              ? data.permanentImageUri
+              : undefined,
+          sha256: typeof data.sha256 === 'string' ? data.sha256 : undefined,
+        });
+        await setDoc(
+          doc(db, LISTINGS_COLLECTION, listingId),
+          { settlementReceiptPending: false, updatedAt: serverTimestamp() },
+          { merge: true }
+        );
+        reconciled += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+  } catch {
+    // Non-fatal: reconciliation is best-effort.
+  }
+  return { reconciled, failed };
 }
 
 export async function verifyListingsParity(

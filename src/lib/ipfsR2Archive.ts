@@ -288,6 +288,74 @@ export async function archivePreMintIpfsBundleToR2(params: {
 }
 
 /**
+ * Verifies that both permanent IPFS CID objects (image + metadata) for a
+ * settled listing are actually present and retrievable from storage.
+ *
+ * A sale must never be recorded as complete while its permanent archive is
+ * missing — the artwork would be sold, marked “Sold”, and have neither a
+ * readable image nor readable metadata. The on-chain transaction is
+ * irreversible, so we verify the off-chain half before purging staging.
+ */
+export async function verifyPermanentIpfsArchive(
+  env: R2RuntimeEnv,
+  params: {
+    permanentImageUri?: string;
+    permanentMetadataUri?: string;
+  }
+): Promise<{
+  ok: boolean;
+  imageOk: boolean;
+  metadataOk: boolean;
+  imageCid?: string;
+  metadataCid?: string;
+  reason?: string;
+}> {
+  const imageCid = extractCidFromIpfsUri(params.permanentImageUri);
+  const metaCid = extractCidFromIpfsUri(params.permanentMetadataUri);
+
+  if (!imageCid || !metaCid) {
+    return {
+      ok: false,
+      imageOk: false,
+      metadataOk: false,
+      reason:
+        'Permanent IPFS addresses could not be resolved. The on-chain mint is confirmed but the archive is still being written.',
+    };
+  }
+
+  const [imageHead, metaHead] = await Promise.all([
+    headR2Object(env, `ipfs/${imageCid}`).catch(() => ({
+      exists: false,
+      size: 0,
+      customMetadata: {} as Record<string, string>,
+    })),
+    headR2Object(env, `ipfs/${metaCid}`).catch(() => ({
+      exists: false,
+      size: 0,
+      customMetadata: {} as Record<string, string>,
+    })),
+  ]);
+
+  const imageOk = imageHead.exists;
+  const metadataOk = metaHead.exists;
+
+  return {
+    ok: imageOk && metadataOk,
+    imageOk,
+    metadataOk,
+    imageCid,
+    metadataCid,
+    ...(imageOk && metadataOk
+      ? {}
+      : {
+          reason: `Permanent archive is incomplete (image ${imageOk ? 'ok' : 'missing'}, metadata ${
+            metadataOk ? 'ok' : 'missing'
+          }). The on-chain mint is confirmed but storage is still reconciling.`,
+        }),
+  };
+}
+
+/**
  * Promotes `ipfs/{imageCid}` & `ipfs/{metadataCid}` to permanent `status: 'minted'`
  * when settlement completes (and creates them from staging if only staging existed),
  * so temporary `media/...` and `metadata/{listingId}.json` keys can be safely purged.

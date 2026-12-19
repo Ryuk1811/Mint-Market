@@ -816,6 +816,31 @@ export const onRequestPatch: PagesFunction<Env> = async ({
       fallbackMetadata: parsedMeta,
       originSite: pinnedSite,
     });
+
+    // VERIFY the permanent archive is actually retrievable before we record the
+    // sale as complete and purge the staging copies. If the CID objects are
+    // missing or unreadable, the sold artwork would have no permanent metadata
+    // and no image — the exact failure we must never hide behind a "sold"
+    // badge. Staging keys are deliberately NOT purged in that case.
+    const archiveVerification = await verifyPermanentIpfsArchive(env, {
+      permanentImageUri: archived.permanentImageUri,
+      permanentMetadataUri: archived.permanentMetadataUri,
+    });
+    if (!archiveVerification.ok) {
+      return bodyState.respondJson(
+        {
+          ok: false,
+          error:
+            archiveVerification.reason ??
+            'The permanent archive could not be verified. The purchase is confirmed on-chain but storage is still reconciling; it will be retried automatically.',
+          archiveVerification: {
+            imageOk: archiveVerification.imageOk,
+            metadataOk: archiveVerification.metadataOk,
+          },
+        },
+        409
+      );
+    }
   } else {
     const stagedImgCid = stagedMetaHead.customMetadata['staged-image-cid'];
     const stagedMetaCid = stagedMetaHead.customMetadata['staged-metadata-cid'];

@@ -36,6 +36,8 @@ import {
   persistAtomicEvent,
   persistCreatorSelfMint,
   publishAuthOnlyListingToBackend,
+  reconcileSettlementStorage,
+  recordOnChainSettlementReceipt,
 } from '../lib/firestoreLedger';
 import { fetchServerSecurityChallenge, secureApiJson } from '../lib/secureApiClient';
 import { sanitizeAndValidateSvg } from '../lib/securityEdge';
@@ -893,6 +895,38 @@ export function MintMachineView({
           permanentMetadataUri: minted.permanentMetadataUri,
           permanentImageUri: minted.permanentImageUri,
           sha256: activeMedia.sha256,
+        }).catch(async (settleErr) => {
+          // The mint ALREADY LANDED on Solana — it cannot be undone. Record the
+          // on-chain receipt directly so the ledger never shows this artwork as
+          // still mintable, then retry the storage settlement in the background.
+          await recordOnChainSettlementReceipt(listingId, {
+            buyerPubkey: actorAddress,
+            mintedAssetAddress: minted.assetAddress,
+            mintTxSignature: minted.txSignature,
+            originSite: origin,
+            permanentMetadataUri: minted.permanentMetadataUri,
+            permanentImageUri: minted.permanentImageUri,
+            originPointerMemo: minted.originPointerMemo,
+            sha256: activeMedia.sha256,
+            kind: 'SELF_MINT',
+          }).catch(() => false);
+
+          void reconcileSettlementStorage(listingId, {
+            buyerPubkey: actorAddress,
+            mintedAssetAddress: minted.assetAddress,
+            mintTxSignature: minted.txSignature,
+            originSite: origin,
+            mediaObjectKey: activeMedia.objectKey,
+            imageDataBase64: activeMedia.dataBase64,
+            imageMimeType: activeMedia.mimeType,
+            metadata: minted.metadata,
+            originPointerMemo: minted.originPointerMemo,
+            permanentMetadataUri: minted.permanentMetadataUri,
+            permanentImageUri: minted.permanentImageUri,
+            sha256: activeMedia.sha256,
+          }).catch(() => undefined);
+
+          throw settleErr;
         });
 
         pushStageEvent(

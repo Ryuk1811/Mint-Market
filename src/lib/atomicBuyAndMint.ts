@@ -1040,12 +1040,28 @@ export async function executeAtomicBuyAndMint(
   );
   onStage?.('confirming', 'Confirming on Solana...');
 
-  await confirmTransactionWithWsFallback(
-    connection,
-    txSignature,
-    built.blockhash,
-    built.lastValidBlockHeight
-  );
+  try {
+    await confirmTransactionWithWsFallback(
+      connection,
+      txSignature,
+      built.blockhash,
+      built.lastValidBlockHeight
+    );
+  } catch (confirmErr) {
+    // The transaction was ALREADY BROADCAST and may well land on-chain even
+    // though the confirmation RPC failed. Flag it so the caller never
+    // re-opens the listing for sale after a purchase that may have settled.
+    const landed = new Error(
+      confirmErr instanceof Error
+        ? confirmErr.message
+        : 'Transaction confirmation failed after broadcast.'
+    );
+    (landed as Error & { purchaseLandedOnChain?: boolean; txSignature?: string }).purchaseLandedOnChain =
+      true;
+    (landed as Error & { purchaseLandedOnChain?: boolean; txSignature?: string }).txSignature =
+      txSignature;
+    throw landed;
+  }
 
   onStage?.('committed', 'Purchase confirmed on Solana.');
   return {

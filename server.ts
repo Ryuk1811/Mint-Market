@@ -43,6 +43,7 @@ import {
   isValidIpfsCid,
   normalizeCanonicalSiteOrigin,
   purgeUnmintedIpfsObjectsForListing,
+  verifyPermanentIpfsArchive,
 } from './src/lib/ipfsR2Archive';
 import {
   buildProvenanceSealSvg,
@@ -2723,6 +2724,27 @@ export function createApiRouter() {
         fallbackMetadata: submittedMetadata ?? existing?.metadata ?? remoteExisting?.metadataPayload,
         originSite: resolvedSite,
       });
+
+      // VERIFY the permanent archive is retrievable before recording the sale
+      // as complete and purging staging copies. A sold artwork must never be
+      // left without a readable permanent image + metadata pair.
+      const archiveVerification = await verifyPermanentIpfsArchive(process.env, {
+        permanentImageUri: archived.permanentImageUri,
+        permanentMetadataUri: archived.permanentMetadataUri,
+      });
+      if (!archiveVerification.ok) {
+        res.status(409).json({
+          ok: false,
+          error:
+            archiveVerification.reason ??
+            'The permanent archive could not be verified. The purchase is confirmed on-chain but storage is still reconciling; it will be retried automatically.',
+          archiveVerification: {
+            imageOk: archiveVerification.imageOk,
+            metadataOk: archiveVerification.metadataOk,
+          },
+        });
+        return;
+      }
     } else {
       const stagedImgCid = stagedMetaHead.customMetadata['staged-image-cid'];
       const stagedMetaCid = stagedMetaHead.customMetadata['staged-metadata-cid'];
@@ -3159,7 +3181,6 @@ async function handleIpfsGatewayGet(req: Request, res: Response) {
   }
 
   const r2Key = `ipfs/${cid}`;
-  const acceptEncoding = req.get('accept-encoding') || '';
 
   const sendPayload = async (
     bytes: Uint8Array,
@@ -3194,13 +3215,13 @@ async function handleIpfsGatewayGet(req: Request, res: Response) {
       );
     }
 
-    if (contentEncoding === 'gzip' && acceptEncoding.includes('gzip')) {
-      res.setHeader('Content-Encoding', 'gzip');
-      res.send(Buffer.from(bytes));
-      return;
-    }
-
+    // Archive payloads are stored gzip-compressed INSIDE the R2 object for
+    // storage efficiency. We always decompress here and serve plain bytes.
+    // Re-serving the stored gzip bytes with a `Content-Encoding: gzip` header
+    // lets a CDN edge gzip them AGAIN, producing a double-compressed body that
+    // wallets and browsers cannot decode.
     const decoded = contentEncoding === 'gzip' ? await gzipDecompressBytes(bytes) : bytes;
+    res.removeHeader('Content-Encoding');
     res.send(Buffer.from(decoded));
   };
 

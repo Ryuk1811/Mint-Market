@@ -12,6 +12,8 @@ import { formatAppError } from '../lib/errorCodes';
 import {
   acquireListingSettlementLock,
   commitListingSettlement,
+  reconcileSettlementStorage,
+  recordOnChainSettlementReceipt,
   rollbackListingSettlementLock,
 } from '../lib/firestoreLedger';
 import { ExplorerButtonGroup } from './ExplorerButtonGroup';
@@ -205,6 +207,36 @@ export function AtomicCheckoutDialog({
         permanentMetadataUri: execRes.permanentMetadataUri,
         permanentImageUri: execRes.permanentImageUri,
         sha256: edition.sha256,
+      }).catch(async (settleErr) => {
+        // The purchase ALREADY LANDED on Solana — the buyer owns the artwork
+        // and it cannot be un-minted. Record the on-chain receipt so the
+        // listing is never left advertised as available, then retry the
+        // storage settlement (archive promotion + staging purge) in the
+        // background.
+        await recordOnChainSettlementReceipt(edition.id, {
+          buyerPubkey: buyerAddress,
+          mintedAssetAddress: execRes.assetAddress,
+          mintTxSignature: execRes.txSignature,
+          originSite,
+          permanentMetadataUri: execRes.permanentMetadataUri,
+          permanentImageUri: execRes.permanentImageUri,
+          originPointerMemo: execRes.originPointerMemo,
+          sha256: edition.sha256,
+          kind: 'ATOMIC_BUY_MINT',
+        }).catch(() => false);
+
+        void reconcileSettlementStorage(edition.id, {
+          buyerPubkey: buyerAddress,
+          mintedAssetAddress: execRes.assetAddress,
+          mintTxSignature: execRes.txSignature,
+          originSite,
+          mediaObjectKey: edition.mediaObjectKey,
+          permanentMetadataUri: execRes.permanentMetadataUri,
+          permanentImageUri: execRes.permanentImageUri,
+          sha256: edition.sha256,
+        }).catch(() => undefined);
+
+        throw settleErr;
       });
 
       emitEvent(
@@ -227,7 +259,13 @@ export function AtomicCheckoutDialog({
       });
       void refreshWalletData();
     } catch (err) {
-      if (locked) {
+      // Only roll the settlement lock back when the transaction never landed.
+      // If the purchase succeeded on-chain we must NOT re-open the listing for
+      // sale — the receipt path above has already marked it minted.
+      const purchaseLanded = Boolean(
+        (err as { purchaseLandedOnChain?: boolean } | null)?.purchaseLandedOnChain
+      );
+      if (locked && !purchaseLanded) {
         await rollbackListingSettlementLock(edition.id);
       }
       const formatted = formatAppError(err, 'MM-CHK-500', 'Checkout failed or was cancelled.');
