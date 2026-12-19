@@ -424,13 +424,15 @@ test('validateCosignerSecretSeed32Bytes validates 32-byte hex/base64 seeds and r
   });
   assert.equal(validateCosignerSecretSeed32Bytes('weak-passphrase').valid32ByteSeed, false);
 
-  // 4-tier failover chain: Alchemy -> Pocket -> PublicNode -> Official Solana
+  // 3-tier failover chain: Alchemy -> PublicNode -> Official Solana
+  // (Pocket Network removed: mainnet.pokt.network has no DNS record and never
+  // resolves, so it could never serve as a working failover tier.)
   const endpoints = resolveServerRpcEndpoints({
     SOLANA_RPC_URL: 'https://solana-mainnet.g.alchemy.com/v2/test-key',
-    SOLANA_RPC_FALLBACK_URL: 'https://mainnet.pokt.network/',
+    SOLANA_RPC_FALLBACK_URL: 'https://solana-rpc.publicnode.com',
   });
   assert.equal(endpoints[0]?.url, 'https://solana-mainnet.g.alchemy.com/v2/test-key');
-  assert.equal(endpoints[1]?.url, 'https://mainnet.pokt.network/');
+  assert.equal(endpoints[1]?.url, 'https://solana-rpc.publicnode.com');
   assert.ok(endpoints.some((e) => e.url.includes('publicnode.com')));
   assert.equal(
     endpoints[endpoints.length - 1]?.url,
@@ -439,12 +441,15 @@ test('validateCosignerSecretSeed32Bytes validates 32-byte hex/base64 seeds and r
 
   const defaultEndpoints = resolveServerRpcEndpoints({});
   assert.ok(defaultEndpoints[0]?.url.includes('alchemy.com'));
-  assert.ok(defaultEndpoints.some((e) => e.url.includes('pokt.network')));
   assert.ok(defaultEndpoints.some((e) => e.url.includes('publicnode.com')));
   assert.equal(
     defaultEndpoints[defaultEndpoints.length - 1]?.url,
     'https://api.mainnet-beta.solana.com'
   );
+
+  // Every configured tier must resolve to a real, non-dead endpoint: the
+  // removed Pocket hosts did not resolve in DNS at all.
+  assert.ok(!defaultEndpoints.some((e) => e.url.includes('pokt.network')));
 
   // Devnet network routes every tier to its devnet endpoint.
   const devnetEndpoints = resolveServerRpcEndpoints({ SOLANA_NETWORK: 'devnet' });

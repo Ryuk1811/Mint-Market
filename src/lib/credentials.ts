@@ -99,7 +99,7 @@ export const R2 = {
 // SOLANA RPC — 4-tier failover (mainnet + devnet for every tier)
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-export type RpcTier = 1 | 2 | 3 | 4;
+export type RpcTier = 1 | 2 | 3;
 
 export interface RpcEndpoint {
   tier: RpcTier;
@@ -120,21 +120,17 @@ export const SOLANA_RPC: RpcEndpoint[] = [
     key: "alch_lARRnaCAojoZ1b0T-Y4MO",
   },
   {
+    // Replaced Pocket Network: mainnet.pokt.network has no DNS A/AAAA record and
+    // never resolves, so this tier could never fail over. PublicNode's mainnet
+    // host is `solana-rpc.publicnode.com` — `solana-mainnet.publicnode.com` 404s.
     tier: 2,
-    label: "Pocket Network",
-    mainnet: "https://mainnet.pokt.network/",
-    devnet: "https://devnet.pokt.network/",
+    label: "PublicNode",
+    mainnet: "https://solana-rpc.publicnode.com",
+    devnet: "https://api.devnet.solana.com",
     requiresKey: false,
   },
   {
     tier: 3,
-    label: "PublicNode",
-    mainnet: "https://solana-mainnet.publicnode.com",
-    devnet: "https://solana-devnet.publicnode.com",
-    requiresKey: false,
-  },
-  {
-    tier: 4,
     label: "Official Solana RPC (Reserve)",
     mainnet: "https://api.mainnet-beta.solana.com",
     devnet: "https://api.devnet.solana.com",
@@ -144,8 +140,12 @@ export const SOLANA_RPC: RpcEndpoint[] = [
 
 export function resolveRpcUrl(tier: RpcTier, network: "mainnet-beta" | "devnet"): string {
   const entry = SOLANA_RPC.find((e) => e.tier === tier);
-  if (!entry) return SOLANA_RPC[3][network === "devnet" ? "devnet" : "mainnet"];
-  return entry[network === "devnet" ? "devnet" : "mainnet"];
+  const key = network === "devnet" ? "devnet" : "mainnet";
+  if (entry) return entry[key];
+  // Fall back to the last configured tier rather than a fixed index, so the
+  // resolver cannot read out of bounds if the tier list ever shrinks.
+  const last = SOLANA_RPC[SOLANA_RPC.length - 1];
+  return last[key];
 }
 
 export const DEFAULT_SOLANA_RPC_URL = resolveRpcUrl(1, "mainnet-beta");
@@ -230,7 +230,7 @@ export function resolveCredentials(env?: CredentialEnv) {
 
   const rpcTier = (raw: string): RpcTier => {
     const n = Number(raw);
-    return n >= 1 && n <= 4 ? (n as RpcTier) : 1;
+    return n >= 1 && n <= 3 ? (n as RpcTier) : 1;
   };
 
   const tier = rpcTier(read('SOLANA_RPC_TIER') || '1');

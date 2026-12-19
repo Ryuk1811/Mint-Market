@@ -24,7 +24,7 @@ export function buildEdgeHtmlCspHeader(upgradeInsecure: boolean): string {
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.ui.porsche.com",
     "font-src 'self' https://fonts.gstatic.com data: https://cdn.ui.porsche.com",
     "img-src 'self' data: blob: https:",
-    "connect-src 'self' https://*.google.com https://*.googleapis.com https://www.googletagmanager.com https://*.google-analytics.com https://*.clarity.ms https://c.bing.com https://*.firebaseio.com https://*.identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.solana.com https://*.helius-rpc.com https://*.helius.xyz https://*.extrnode.com https://*.r2.cloudflarestorage.com https://*.cloudflare.com wss://*.solana.com wss://*.helius-rpc.com",
+    "connect-src 'self' https://*.google.com https://*.googleapis.com https://www.googletagmanager.com https://*.google-analytics.com https://*.clarity.ms https://c.bing.com https://*.firebaseio.com https://*.identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.solana.com https://*.alchemy.com https://*.pokt.network https://*.publicnode.com https://*.extrnode.com https://*.helius-rpc.com https://*.helius.xyz https://*.r2.cloudflarestorage.com https://*.cloudflare.com https://api.devnet.solana.com https://*.ipfs.io https://*.infura-ipfs.io wss://*.solana.com wss://*.alchemy.com wss://*.pokt.network wss://*.publicnode.com",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

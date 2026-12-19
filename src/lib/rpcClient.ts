@@ -63,7 +63,7 @@ async function probeTier(tier: RpcTier): Promise<RpcTierStatus> {
   const network = getNetwork();
   const endpoint = entry
     ? resolveRpcUrl(tier, network)
-    : resolveRpcUrl(4, network);
+    : resolveRpcUrl(3, network);
 
   const start = Date.now();
   try {
@@ -122,13 +122,13 @@ async function probeTier(tier: RpcTier): Promise<RpcTierStatus> {
 export async function probeAllRpcTiers(): Promise<RpcStatusInfo> {
   const network = getNetwork();
   const tierProbes = await Promise.all(
-    [1, 2, 3, 4].map((t) => probeTier(t as RpcTier))
+    [1, 2, 3].map((t) => probeTier(t as RpcTier))
   );
 
   const activeTier = tierProbes.find((t) => t.healthy)?.tier ?? null;
   const activeEndpoint = activeTier
     ? resolveRpcUrl(activeTier, network)
-    : resolveRpcUrl(4, network);
+    : resolveRpcUrl(3, network);
   const activeTierEntry = SOLANA_RPC.find((e) => e.tier === activeTier);
 
   return {

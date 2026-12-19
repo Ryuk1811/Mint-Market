@@ -62,6 +62,7 @@ import {
 import {
   MIN_LISTING_PRICE_SOL,
   SELF_MINT_TOTAL_SOL,
+  SELF_MINT_TOTAL_LAMPORTS,
   computeAllInclusiveBuyerPrice,
   isValidSolanaAddress,
 } from '../lib/solanaConfig';
