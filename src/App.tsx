@@ -261,30 +261,6 @@ function MarketplaceShell() {
     });
   }, [navigateUrl]);
 
-  // Reconcile settlements whose on-chain mint succeeded but whose storage
-  // settlement never completed. This is the offline safety net that closes
-  // the gap between "transaction landed on Solana" and "permanent archive
-  // written + staging purged".
-  useEffect(() => {
-    if (!isSignedIn) return;
-    let cancelled = false;
-    const run = () => {
-      if (cancelled) return;
-      void reconcilePendingSettlements(25)
-        .then((res) => {
-          if (cancelled || res.reconciled === 0) return;
-          void reconcileRemoteLedger(true);
-        })
-        .catch(() => undefined);
-    };
-    run();
-    const timer = window.setInterval(run, 120_000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [isSignedIn, reconcileRemoteLedger]);
-
   // Sync browser back/forward history & canonicalize legacy ?page= / ?doc= links
   useEffect(() => {
     const initialParams = new URLSearchParams(window.location.search);

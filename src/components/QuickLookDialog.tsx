@@ -34,9 +34,9 @@ interface QuickLookDialogProps {
   onNavigateUrl?: (url: string) => void;
 }
 
-/** Popover sizing — wider than before (~27% wider), still a popover not a view. */
+/** Popover sizing — compact 50–60% smaller than the old full view, reads as a popover. */
 const DIALOG_SIZE_CLASS =
-  'w-[min(38rem,calc(100vw-2rem))] max-h-[min(34rem,calc(100dvh-2rem))]';
+  'w-[min(30rem,calc(100vw-2rem))] max-h-[min(26rem,calc(100dvh-2rem))]';
 
 export function QuickLookDialog({
   edition,
@@ -102,20 +102,20 @@ export function QuickLookDialog({
       <div
         className={`mm-glass-card relative ${DIALOG_SIZE_CLASS} overflow-hidden rounded-2xl shadow-lg`}
       >
-        {/* ── Single glass surface (image fills it) ─────────────────────── */}
-        <div className="relative min-h-0 bg-[#1F1916]/[0.05] sm:border-r border-[#1F1916]/10 flex items-center justify-center overflow-hidden h-full w-full max-h-[24rem] sm:max-h-[26rem]">
+        {/* ── Single glass surface (image directly on glass, no nested boxes) ── */}
+        <div className="relative min-h-0 bg-transparent flex items-center justify-center overflow-hidden h-full w-full max-h-[18rem] sm:max-h-[20rem]">
           <NativeArtworkFrame
             src={edition.imageUrl}
             alt={edition.title}
             initialWidth={edition.imageWidth}
             initialHeight={edition.imageHeight}
-            maxHeightPx={260}
-            maxViewportHeightRatio={0.32}
+            maxHeightPx={200}
+            maxViewportHeightRatio={0.28}
             isVectorSvg={edition.imageMimeType === 'image/svg+xml'}
             fallbackTitle={edition.title}
             fillContainer
             borderless
-            frameClassName="shadow-none bg-transparent"
+            frameClassName="shadow-none bg-transparent rounded-none"
           />
           <span className="absolute bottom-2 left-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#1F1916]/70 text-[#FFF8EE] font-heading text-[9px] uppercase tracking-wider">
             <ImageIcon size={9} aria-hidden="true" />
