@@ -42,7 +42,8 @@ import {
 import { fetchServerSecurityChallenge, secureApiJson } from '../lib/secureApiClient';
 import { sanitizeAndValidateSvg } from '../lib/securityEdge';
 import { ExplorerButtonGroup } from './ExplorerButtonGroup';
-import { AtomicEventBlock } from './AtomicEventBlock';
+import { TransactionReceipt } from './TransactionReceipt';
+import { buildSecurityChallengeStatement } from '../lib/walletMessage';
 import {
   formatBytesCompact,
   validateMediaFileInBrowser,
@@ -675,7 +676,11 @@ export function MintMachineView({
               const ch = await fetchServerSecurityChallenge('upload');
               if (ch) {
                 challengeToken = ch.challengeToken;
-                authMessage = `Mint Market security challenge authorization\nPurpose: upload\nNonce: ${ch.nonce}\nPubkey: ${publicKey.toBase58()}\nTimestamp: ${Date.now()}`;
+                authMessage = buildSecurityChallengeStatement({
+                  purpose: 'upload',
+                  pubkey: publicKey.toBase58(),
+                  nonce: ch.nonce,
+                });
                 const sig = await signMessage(new TextEncoder().encode(authMessage));
                 authSignatureBase58 = bs58.encode(sig);
               }
@@ -955,9 +960,9 @@ export function MintMachineView({
             walletAddress: actorAddress,
             txSignature: minted.txSignature,
             assetAddress: minted.assetAddress,
-            creatorPayoutLamports: minted.selfMintOverheadLamports ?? SELF_MINT_TOTAL_LAMPORTS,
-            platformFeeLamports: minted.netPlatformFeeLamports ?? 0,
-            gasFeeLamports: minted.selfMintOverheadLamports ?? SELF_MINT_TOTAL_LAMPORTS,
+            creatorPayoutLamports: SELF_MINT_TOTAL_LAMPORTS,
+            platformFeeLamports: 0,
+            gasFeeLamports: minted.selfMintOverheadLamports ?? 0,
             totalLamports: SELF_MINT_TOTAL_LAMPORTS,
           }
         );
@@ -1826,7 +1831,7 @@ export function MintMachineView({
                 </div>
               )}
 
-              {/* Live Atomic Events Feed inside Details Scroll View */}
+              {/* Recent Activity inside Details Scroll View */}
               {recentStudioEvents.length > 0 && (
                 <div
                   data-testid="mint-machine-atomic-events"
@@ -1834,7 +1839,7 @@ export function MintMachineView({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-heading text-xs font-bold text-[#1F1916]">
-                      Atomic Events
+                      Recent Activity
                     </span>
                     <button
                       type="button"
@@ -1843,22 +1848,26 @@ export function MintMachineView({
                       }
                       className="font-heading text-[11px] font-semibold text-[#D81B80] hover:underline cursor-pointer"
                     >
-                      View All in Portfolio
+                      View All
                     </button>
                   </div>
                   <div className="space-y-1.5">
                     {recentStudioEvents.map((ev) => (
-                      <AtomicEventBlock key={ev.id} event={ev} />
+                      <TransactionReceipt key={ev.id} event={ev} />
                     ))}
                   </div>
                 </div>
               )}
             </div>
 
-            {/* Bottom Pinned Bar: Live Status + Single Dynamic Action Button */}
+            {/* Bottom Pinned Bar: Progress + Single Dynamic Action Button */}
             <div className="shrink-0 p-4 sm:p-5 border-t border-[#1F1916]/12 bg-[#FFF8EE]/75 backdrop-blur-md space-y-2.5">
               {liveStageMsg && submitting && (
-                <div className="flex items-center justify-between gap-2 rounded-xl bg-[#FFF8EE]/85 border border-[#1F1916]/12 px-3 py-2">
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="flex items-center justify-between gap-2 rounded-xl bg-[#FFF8EE]/85 border border-[#1F1916]/12 px-3 py-2"
+                >
                   <p className="font-body text-xs text-[#1F1916]">{liveStageMsg}</p>
                   <BrandSignature logoSizeClassName="w-5 h-5" wordmarkSizeClassName="text-[11px]" />
                 </div>

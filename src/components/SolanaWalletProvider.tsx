@@ -24,7 +24,8 @@ import {
   probeAllRpcTiers,
   type RpcStatusInfo,
 } from '../lib/rpcClient';
-import { buildSiwsStatement, verifyWalletMessageSignature } from '../lib/lazyMintVoucher';
+import { verifyWalletMessageSignature } from '../lib/lazyMintVoucher';
+import { buildSiwsWalletStatement } from '../lib/walletMessage';
 import { DEFAULT_MAINNET_RPC_URL } from '../lib/solanaConfig';
 import { resolveRpcUrl } from '../lib/credentials';
 import { subscribeDevnet, getNetwork } from '../lib/devnetState';
@@ -378,7 +379,12 @@ function SolanaSessionBridge({
           const msgText = new TextDecoder().decode(out.signedMessage);
           verified = await verifyWalletMessageSignature(address, msgText, sigBase58);
         } else if (signMessage) {
-          const statement = buildSiwsStatement({ domain, address, nonce });
+          const statement = buildSiwsWalletStatement({
+            address,
+            nonce,
+            statement: 'Signing in verifies that you control this Solana wallet on Mint Market.',
+          });
+          void domain;
           const rawSig = await signMessage(new TextEncoder().encode(statement));
           sigBase58 = bs58.encode(rawSig);
           verified = await verifyWalletMessageSignature(address, statement, sigBase58);

@@ -339,13 +339,12 @@ export function resolveServerRpcEndpoints(env: {
   const network = creds.solana.network;
   const tier = creds.solana.tier;
 
-  // Tier ordering is defined ONCE in credentials.ts: Alchemy -> Pocket -> PublicNode -> Official.
+  // Tier ordering is defined ONCE in credentials.ts: Alchemy -> PublicNode -> Official Solana.
   // `env.SOLANA_RPC_URL` may override tier 1; `env.SOLANA_RPC_FALLBACK_URL` may override tier 2.
   const tierUrls: Array<{ url: string; tier: RpcTier }> = [
     { url: creds.solana.rpcUrl, tier },
     { url: creds.solana.rpcFallbackUrl, tier: 2 },
     { url: resolveRpcUrl(3, network), tier: 3 },
-    { url: resolveRpcUrl(4, network), tier: 4 },
   ];
 
   for (const entry of tierUrls) {

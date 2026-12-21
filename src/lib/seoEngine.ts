@@ -319,7 +319,133 @@ export const MEDIUM_SEO_COPY: Record<NftType, MediumSeoMetadata> = {
       {
         question: 'Are Mint Market collectibles restricted by marketplace blocklists?',
         answer:
-          'No. Every collectible ships unfrozen with 0% enforced royalties so owners retain full transfer freedom across Solana wallets and external marketplaces.',
+        'No. Every collectible ships unfrozen with 0% enforced royalties so owners retain full transfer freedom across Solana wallets and external marketplaces.',
+      },
+    ],
+  },
+  Animated: {
+    seoTitle: '1-of-1 Animated Digital Art & Motion NFTs on Solana | Mint Market',
+    headline: '1-of-1 Animated Digital Art on Solana',
+    summary:
+      'Discover singular animated compositions, motion graphics, and time-based digital works minted as unfrozen Metaplex Core collectibles with permanent archiving.',
+    collectorNotes:
+      'Animated editions on Mint Market are strictly 1-of-1 with SHA-256 binary uniqueness locks, supporting animated GIF and WebP media stored permanently on IPFS.',
+    relatedInsightSlug: 'animated-digital-art-solana-collecting-guide',
+    faqs: [
+      {
+        question: 'What animated formats are supported on Mint Market?',
+        answer:
+          'Mint Market supports animated GIF and WebP motion media for 1-of-1 animated editions, each archived with a permanent IPFS CIDv1.',
+      },
+      {
+        question: 'Are animated NFTs on Mint Market single edition?',
+        answer:
+          'Yes. Every animated work is strictly 1-of-1 with on-chain SHA-256 content locking to prevent duplicate mints.',
+      },
+    ],
+  },
+  Glitch: {
+    seoTitle: '1-of-1 Glitch Art & Digital Decay on Solana | Mint Market',
+    headline: '1-of-1 Glitch Art & Digital Decay Collectibles',
+    summary:
+      'Explore singular glitch art, data moshing, and digital decay experiments authenticated as unfrozen Metaplex Core collectibles on Solana Mainnet-Beta.',
+    collectorNotes:
+      'Glitch editions on Mint Market are strictly 1-of-1 with SHA-256 content normalization and on-chain uniqueness locks, preserving the integrity of each corrupted artifact.',
+    relatedInsightSlug: 'glitch-art-and-digital-decay-solana-guide',
+    faqs: [
+      {
+        question: 'What media formats support glitch art on Mint Market?',
+        answer:
+          'Mint Market supports GIF, WebP, PNG, and JPG glitch media for permanent IPFS archiving with SHA-256 uniqueness verification.',
+      },
+      {
+        question: 'Are glitch art editions limited to one copy?',
+        answer:
+          'Yes. Every glitch work is strictly 1-of-1 with SHA-256 deduplication locking on-chain.',
+      },
+    ],
+  },
+  Illustration: {
+    seoTitle: '1-of-1 Digital Illustration & Hand-Drawn Art on Solana | Mint Market',
+    headline: '1-of-1 Digital Illustration on Solana',
+    summary:
+      'Collect singular hand-drawn and vector illustrations verified as unique Metaplex Core assets with zero upfront cost and permanent IPFS archiving.',
+    collectorNotes:
+      'Every illustration edition on Mint Market is strictly 1-of-1 with SHA-256 fingerprint locking, rendered in native proportions without forced cropping across all surfaces.',
+    relatedInsightSlug: 'digital-illustration-collecting-solana-guide',
+    faqs: [
+      {
+        question: 'What illustration formats does Mint Market accept?',
+        answer:
+          'Mint Market accepts PNG, JPG, WebP, and safe static SVG illustrations for 1-of-1 editions with permanent IPFS CID archiving.',
+      },
+      {
+        question: 'Are illustration editions on Mint Market single copy?',
+        answer:
+          'Yes. Every illustration is strictly 1-of-1 with on-chain SHA-256 uniqueness locking.',
+      },
+    ],
+  },
+  Text: {
+    seoTitle: '1-of-1 Text-Based & Typographic Art on Solana | Mint Market',
+    headline: '1-of-1 Text & Typographic Art on Solana',
+    summary:
+      'Discover singular text-based compositions, concrete poetry, and typographic experiments authenticated as unfrozen Metaplex Core collectibles on Solana.',
+    collectorNotes:
+      'Text editions on Mint Market are strictly 1-of-1 with SHA-256 content locking, supporting static SVG and PNG typographic works archived permanently on IPFS.',
+    relatedInsightSlug: 'text-based-art-and-typography-solana-collecting',
+    faqs: [
+      {
+        question: 'What text art formats are supported on Mint Market?',
+        answer:
+          'Mint Market supports static SVG and PNG text-based works for permanent IPFS archiving with SHA-256 uniqueness verification.',
+      },
+      {
+        question: 'Are text art editions limited to one copy?',
+        answer:
+          'Yes. Every text-based work is strictly 1-of-1 with on-chain SHA-256 deduplication locking.',
+      },
+    ],
+  },
+  'Pop Culture': {
+    seoTitle: '1-of-1 Pop Culture & Internet Art on Solana | Mint Market',
+    headline: '1-of-1 Pop Culture Collectibles on Solana',
+    summary:
+      'Explore singular pop culture artifacts, internet memes, and cultural commentary authenticated as unfrozen Metaplex Core collectibles with permanent archiving.',
+    collectorNotes:
+      'Pop Culture editions on Mint Market are strictly 1-of-1 with SHA-256 binary deduplication locks, preserving provenance for each verified original internet artifact.',
+    relatedInsightSlug: 'pop-culture-and-internet-art-1-of-1-guide',
+    faqs: [
+      {
+        question: 'Can duplicate pop culture uploads be listed on Mint Market?',
+        answer:
+          'No. Every artwork undergoes SHA-256 content normalization and on-chain uniqueness lock checks so each digital image can only be minted once.',
+      },
+      {
+        question: 'Are pop culture collectibles unfrozen after purchase?',
+        answer:
+          'Yes. Every edition mints as an unfrozen Metaplex Core asset with 0% enforced resale royalties.',
+      },
+    ],
+  },
+  Steampunk: {
+    seoTitle: '1-of-1 Steampunk & Retro-Futurist Art on Solana | Mint Market',
+    headline: '1-of-1 Steampunk Art on Solana',
+    summary:
+      'Discover singular steampunk aesthetics, retro-futurist compositions, and Victorian-inspired digital works minted as unfrozen Metaplex Core collectibles.',
+    collectorNotes:
+      'Steampunk editions on Mint Market are strictly 1-of-1 with SHA-256 content locking, rendered in native proportions without forced cropping and archived permanently on IPFS.',
+    relatedInsightSlug: 'steampunk-retro-futurist-art-solana-collecting',
+    faqs: [
+      {
+        question: 'What media formats support steampunk art on Mint Market?',
+        answer:
+          'Mint Market supports PNG, JPG, WebP, and safe static SVG steampunk media for permanent IPFS archiving with SHA-256 uniqueness verification.',
+      },
+      {
+        question: 'Are steampunk art editions limited to one copy?',
+        answer:
+          'Yes. Every steampunk work is strictly 1-of-1 with on-chain SHA-256 deduplication locking.',
       },
     ],
   },

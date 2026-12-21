@@ -42,7 +42,7 @@ test('getLandingPricingConstants reflects canonical marketplace charges cleanly'
   assert.equal(pricing.platformFeePercent, 8.1);
   assert.equal(pricing.creatorKeepPercent, 91.9);
   assert.equal(pricing.selfMintTotalSol, 0.025);
-  assert.equal(pricing.categoryCount, 10);
+  assert.equal(pricing.categoryCount, 16);
   assert.equal(pricing.supplyCap, 1);
   assert.equal(pricing.royaltyPercent, 0);
 });

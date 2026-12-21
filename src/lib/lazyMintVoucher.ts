@@ -42,7 +42,16 @@ export const MetadataFileSchema = z.object({
     .string()
     .url()
     .refine((u) => u.startsWith('https://'), 'Asset file URI must use https://'),
-  type: z.enum(['image/png', 'image/jpeg', 'image/svg+xml']),
+  // Every format Mint Market accepts for uploaded artwork must be valid here,
+  // otherwise minting a WEBP/GIF/GLB upload fails metadata validation.
+  type: z.enum([
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+    'image/gif',
+    'image/svg+xml',
+    'model/gltf-binary',
+  ]),
 });
 
 export const MetadataCreatorSchema = z.object({

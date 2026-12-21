@@ -39,8 +39,8 @@ async function getToken(): Promise<string> {
     body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${encodeURIComponent(`${input}.${sig}`)}`,
   });
   if (!resp.ok) throw new Error(`OAuth failed: ${resp.status} ${await resp.text()}`);
-  const data = await resp.json();
-  return data.access_token;
+  const data = await resp.json() as { access_token?: string };
+  return data.access_token ?? '';
 }
 
 async function main(): Promise<void> {
@@ -55,7 +55,7 @@ async function main(): Promise<void> {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (dbResp.ok) {
-    const db = await dbResp.json();
+    const db = (await dbResp.json()) as { name?: string; locationId?: string; type?: string; databaseId?: string };
     console.log('✅ DATABASE EXISTS:', db.name);
     console.log('   location:', db.locationId, '| type:', db.type, '| state:', db.databaseId);
   } else {

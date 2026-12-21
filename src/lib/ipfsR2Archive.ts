@@ -344,7 +344,7 @@ export async function verifyPermanentIpfsArchive(
     imageOk,
     metadataOk,
     imageCid,
-    metadataCid,
+    metadataCid: metaCid,
     ...(imageOk && metadataOk
       ? {}
       : {

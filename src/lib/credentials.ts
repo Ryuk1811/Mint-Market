@@ -126,6 +126,8 @@ export const SOLANA_RPC: RpcEndpoint[] = [
     tier: 2,
     label: "PublicNode",
     mainnet: "https://solana-rpc.publicnode.com",
+    // PublicNode has no devnet product; api.devnet.solana.com is the canonical
+    // Solana Foundation devnet RPC and the only reliable public devnet tier.
     devnet: "https://api.devnet.solana.com",
     requiresKey: false,
   },

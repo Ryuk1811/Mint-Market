@@ -4,15 +4,10 @@
  * Mint Market 4-Tier RPC Failover Client
  *
  * Replaces the legacy Helius-only RPC client. All RPC calls now route through
- * the unified 4-tier failover system defined in `credentials.ts`:
- *   Tier 1: Alchemy Solana
- *   Tier 2: Pocket Network
- *   Tier 3: PublicNode
- *   Tier 4: Official Solana RPC (Reserve)
+ * the unified failover system defined in `credentials.ts`.
  *
- * Each tier supports both mainnet-beta and devnet. The active network is
- * controlled by the global devnet toggle (devnetState.ts) and the
- * SOLANA_NETWORK credential.
+ * Active tier set at runtime by `SOLANA_RPC_TIER`/`SOLANA_NETWORK` env vars,
+ * and tier order is: Alchemy -> PublicNode -> Official Solana RPC reserve.
  */
 
 import { Connection, LAMPORTS_PER_SOL, PublicKey } from '@solana/web3.js';
@@ -37,6 +32,13 @@ export interface MultiExplorerItem {
   name: string;
   shortLabel: string;
   url: string;
+}
+
+export interface MultiExplorerLinks {
+  solanaExplorer: string;
+  solscan: string;
+  solanaFm: string;
+  all: MultiExplorerItem[];
 }
 
 export interface RpcStatusInfo {
@@ -68,10 +70,7 @@ async function probeTier(tier: RpcTier): Promise<RpcTierStatus> {
   const start = Date.now();
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(
-      () => controller.abort(),
-      PROBE_TIMEOUT_MS
-    );
+    const timeoutId = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
 
     const response = await fetch(endpoint, {
       method: 'POST',
@@ -116,13 +115,13 @@ async function probeTier(tier: RpcTier): Promise<RpcTierStatus> {
 }
 
 /**
- * Probes all 4 tiers and returns the status of each, plus the active (first
- * healthy) tier.
+ * Probes every configured tier and returns the status of each, plus the active
+ * (first healthy) tier.
  */
 export async function probeAllRpcTiers(): Promise<RpcStatusInfo> {
   const network = getNetwork();
   const tierProbes = await Promise.all(
-    [1, 2, 3].map((t) => probeTier(t as RpcTier))
+    SOLANA_RPC.map((e) => probeTier(e.tier))
   );
 
   const activeTier = tierProbes.find((t) => t.healthy)?.tier ?? null;
@@ -143,12 +142,10 @@ export async function probeAllRpcTiers(): Promise<RpcStatusInfo> {
 }
 
 /**
- * Returns the current RPC status without re-probing (uses cached tier health).
- * Falls back to probing if no status available.
+ * Returns the current RPC status without re-probing.
  */
 export function getRpcStatusSnapshot(): RpcStatusInfo {
   const network = getNetwork();
-  // Synchronous snapshot — callers that need fresh data should use probeAllRpcTiers
   const endpoint = resolveRpcUrl(1, network);
   const tier1 = SOLANA_RPC[0];
   return {
@@ -172,7 +169,6 @@ export function getRpcStatusSnapshot(): RpcStatusInfo {
 
 /**
  * Resolves the best available RPC endpoint for the active network.
- * Returns tier 1 endpoint by default; callers should handle failover.
  */
 export function getActiveRpcEndpoint(): string {
   return resolveRpcUrl(1, getNetwork());
@@ -200,7 +196,9 @@ export async function estimatePriorityFee(
     if (!sorted.length) {
       return 10_000;
     }
-    const p75 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.75))];
+    const p75 = sorted[
+      Math.min(sorted.length - 1, Math.floor(sorted.length * 0.75))
+    ];
     return Math.max(5_000, Math.min(250_000, p75));
   } catch {
     return 10_000;
@@ -208,9 +206,16 @@ export async function estimatePriorityFee(
 }
 
 /**
- * Fetches wallet core assets (NFTs/collectibles) using standard Solana RPC
- * getAccountInfo + program-based filtering, replacing Helius DAS.
- * Falls back gracefully if DAS is unavailable.
+ * Fetches wallet core assets (NFTs/collectibles) using standard Solana RPC.
+ *
+ * Prefer the DAS `getAssetsByOwner` RPC when the node supports it — this is the
+ * cheap, owner-indexed path used by every major Solana explorer. `Connection`
+ * exposes raw RPC via `_rpcRequest` in web3.js v1; `send()` is the public
+ * equivalent, so fall back to it to stay version-safe.
+ *
+ * If DAS is unavailable, return empty rather than running getProgramAccounts
+ * over the entire Metaplex Core program, which scans every account on chain and
+ * times out on public RPC nodes.
  */
 export async function fetchWalletCoreAssets(
   rpcEndpoint: string,
@@ -219,10 +224,23 @@ export async function fetchWalletCoreAssets(
   try {
     const connection = new Connection(rpcEndpoint, 'confirmed');
 
-    // Prefer the DAS `getAssetsByOwner` RPC when the node supports it. This is
-    // the cheap, owner-indexed path used by every major Solana explorer.
     try {
-      const dasResult = await connection.rpcRequest<{ items?: unknown[] }>(
+      const requestRaw = async (
+        method: string,
+        params?: unknown
+      ): Promise<{ items?: unknown[] }> => {
+        const connectionInternals = connection as unknown as {
+          _rpcRequest?: <T>(method: string, params?: unknown) => Promise<T>;
+        };
+        if (typeof connectionInternals._rpcRequest === 'function') {
+          return connectionInternals._rpcRequest(method, params);
+        }
+        return (connection as unknown as {
+          send: <T>(m: string, p: unknown) => Promise<T>;
+        }).send(method, params);
+      };
+
+      const dasResult = await requestRaw(
         'getAssetsByOwner',
         {
           ownerAddress,
@@ -233,51 +251,50 @@ export async function fetchWalletCoreAssets(
       );
 
       const items = Array.isArray(dasResult?.items) ? dasResult.items : [];
-      const assets: WalletCoreAsset[] = items
-        .map((raw) => {
-          const item = raw as {
-            id?: string;
-            interface?: string;
-            content?: {
-              json_uri?: string;
-              metadata?: { name?: string };
-              links?: { image?: string };
-              files?: Array<{ uri?: string }>;
-            };
-            grouping?: Array<{ group_key?: string; group_value?: string }>;
-            royalty?: { basis_points?: number };
+      const assets: WalletCoreAsset[] = [];
+      for (const raw of items) {
+        const item = raw as {
+          id?: string;
+          interface?: string;
+          content?: {
+            json_uri?: string;
+            metadata?: { name?: string };
+            links?: { image?: string };
+            files?: Array<{ uri?: string }>;
           };
-          if (!item?.id) return null;
-          const iface = (item.interface ?? '').toLowerCase();
-          const isNftLike =
-            iface.includes('core') ||
-            iface.includes('nft') ||
-            iface.includes('programmable') ||
-            Boolean(item.content?.json_uri);
-          if (!isNftLike) return null;
-          const colGroup = item.grouping?.find((g) => g.group_key === 'collection');
-          return {
-            id: item.id,
-            name:
-              item.content?.metadata?.name?.trim() ||
-              `Artwork ${item.id.slice(0, 6)}`,
-            uri: item.content?.json_uri ?? '',
-            imageUrl: item.content?.links?.image ?? item.content?.files?.[0]?.uri,
-            collectionAddress: colGroup?.group_value,
-            royaltyBps: item.royalty?.basis_points,
-            interfaceType: item.interface ?? 'MplCoreAsset',
-          } satisfies WalletCoreAsset;
-        })
-        .filter((a): a is WalletCoreAsset => a !== null);
+          grouping?: Array<{ group_key?: string; group_value?: string }>;
+          royalty?: { basis_points?: number };
+        };
+        if (!item?.id) continue;
+        const iface = (item.interface ?? '').toLowerCase();
+        const isNftLike =
+          iface.includes('core') ||
+          iface.includes('nft') ||
+          iface.includes('programmable') ||
+          Boolean(item.content?.json_uri);
+        if (!isNftLike) continue;
+        const colGroup = item.grouping?.find((g) => g.group_key === 'collection');
+        assets.push({
+          id: item.id,
+          name:
+            item.content?.metadata?.name?.trim() ||
+            `Artwork ${item.id.slice(0, 6)}`,
+          uri: item.content?.json_uri ?? '',
+          imageUrl: item.content?.links?.image ?? item.content?.files?.[0]?.uri,
+          collectionAddress: colGroup?.group_value,
+          royaltyBps: item.royalty?.basis_points,
+          interfaceType: item.interface ?? 'MplCoreAsset',
+        });
+      }
 
       return { assets, dasSupported: true };
     } catch {
-      // Node lacks DAS support — fall through to a bounded, owner-indexed scan.
+      // Node lacks DAS support — fall through below.
     }
 
-    // Fallback: DAS is unavailable on this node. Return an empty result rather
-    // than running getProgramAccounts over the entire Metaplex Core program,
-    // which scans every account on chain and times out on public RPC nodes.
+    // Fallback: scan only the accounts the wallet owns (cheap) instead of
+    // running getProgramAccounts over the entire Metaplex Core program, which
+    // scans every account on chain and times out on public RPC nodes.
     return { assets: [], dasSupported: false };
   } catch {
     return { assets: [], dasSupported: false };
@@ -306,16 +323,9 @@ export function isDevnet(): boolean {
  * Builds multi-explorer links (Solana Explorer, Solscan, SolanaFM) for a
  * transaction or address, appending ?cluster=devnet when on devnet.
  *
- * Returns the named-fields object shape (solanaExplorer / solscan / solanaFm / all)
- * that ExplorerButtonGroup and the solanaConfig helpers depend on.
+ * Returns the named-fields object shape (solanaExplorer / solscan / solanaFm /
+ * all) that ExplorerButtonGroup and the solanaConfig helpers depend on.
  */
-export interface MultiExplorerLinks {
-  solanaExplorer: string;
-  solscan: string;
-  solanaFm: string;
-  all: MultiExplorerItem[];
-}
-
 export function getMultiExplorerLinks(
   type: 'tx' | 'address',
   target: string
@@ -340,7 +350,12 @@ export function getMultiExplorerLinks(
     solscan,
     solanaFm,
     all: [
-      { id: 'solana-explorer', name: 'Solana Explorer', shortLabel: 'Explorer', url: solanaExplorer },
+      {
+        id: 'solana-explorer',
+        name: 'Solana Explorer',
+        shortLabel: 'Explorer',
+        url: solanaExplorer,
+      },
       { id: 'solscan', name: 'Solscan', shortLabel: 'Solscan', url: solscan },
       { id: 'solana-fm', name: 'SolanaFM', shortLabel: 'SolanaFM', url: solanaFm },
     ],

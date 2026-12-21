@@ -158,7 +158,7 @@ export interface AtomicEventEntry {
   id: string;
   kind: AtomicEventKind;
   /** Classifies this event as an NFT mint (Metaplex Core 1-of-1) vs token transfer */
-  nftMint: boolean;
+  nftMint?: boolean;
   stage: AtomicEventStage;
   editionTitle: string;
   editionCode: string;

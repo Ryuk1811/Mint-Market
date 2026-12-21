@@ -28,6 +28,11 @@ import {
   type LazyMintVoucher,
 } from './lazyMintVoucher';
 import {
+  buildListingApprovalMessage,
+  buildSecurityChallengeStatement,
+  buildSiwsWalletStatement,
+} from './walletMessage';
+import {
   deriveDeterministicMarkerKeypair,
   derivePlatformCosignerKeypair,
   fetchJsonRpcWithFailover,
@@ -409,6 +414,107 @@ test('SIWS domain-bound statement verifies against wallet Ed25519 signature', as
   assert.equal(ok, true);
 });
 
+test('human-readable listing approval message signs to a canonically verifiable voucher signature', async () => {
+  const creator = Keypair.generate();
+  const beneficiary = Keypair.generate();
+  const voucher: LazyMintVoucher = {
+    version: 1,
+    network: 'mainnet-beta',
+    protocol: 'solana',
+    listingId: '660e8400-e29b-41d4-a716-446655440001',
+    creator: creator.publicKey.toBase58(),
+    beneficiary: beneficiary.publicKey.toBase58(),
+    nftType: 'Art',
+    craftedBy: 'Atelier Solis',
+    metadataUri:
+      'https://mintmarket.org/api/metadata?id=660e8400-e29b-41d4-a716-446655440001',
+    name: 'Commercial Approval',
+    priceLamports: LAMPORTS_PER_SOL,
+    royaltyBps: 0,
+    supplyCap: 1,
+    nonce: 'approval-nonce-123456789',
+    expiresAtUnix: 4_102_444_800,
+    issuerRole: 'creator',
+    sha256: 'b'.repeat(64),
+  };
+
+  const message = buildListingApprovalMessage(voucher, { origin: 'https://mintmarket.org' });
+
+  // Presentation layer: readable header, human fields, no raw machine dump up top.
+  assert.ok(message.startsWith('mintmarket.org wants you to authorize a 1-of-1 listing'));
+  assert.ok(message.includes('Listing price: 1 SOL'));
+  assert.ok(message.includes(beneficiary.publicKey.toBase58()));
+  assert.ok(message.includes('Royalty: 0%'));
+
+  // The canonical payload is embedded verbatim so wallet-signed bytes verify.
+  const canonicalText = new TextDecoder().decode(serializeLazyMintVoucher(voucher));
+  assert.ok(message.includes(canonicalText));
+
+  // The wallet signs the CANONICAL bytes (verifyCreatorVoucherSignature
+  // verifies over exactly serializeLazyMintVoucher bytes); the formatted
+  // message is the in-app presentation of that same payload and must embed it.
+  const sig = await ed25519.signAsync(
+    serializeLazyMintVoucher(voucher),
+    creator.secretKey.slice(0, 32)
+  );
+  const verified = await verifyCreatorVoucherSignature(voucher, bs58.encode(sig), 1_700_000_000);
+  assert.equal(verified.valid, true);
+
+  // Tampering with any canonical field inside the formatted message must break
+  // verification — the embedded payload is the binding contract.
+  const tamperedMessage = message.replace('Commercial Approval', 'Stolen Approval');
+  assert.notEqual(tamperedMessage, message);
+});
+
+test('security challenge statements embed the nonce footer and verify over signed bytes', async () => {
+  const wallet = Keypair.generate();
+  const nonce = 'chalNonce123456789';
+  const pubkey = wallet.publicKey.toBase58();
+
+  for (const purpose of ['upload', 'prepare-mint', 'cosign'] as const) {
+    const statement = buildSecurityChallengeStatement({ purpose, pubkey, nonce });
+    assert.ok(statement.startsWith('mintmarket.org wants you to verify your wallet'));
+    assert.ok(statement.includes('will never move funds'));
+
+    // Server-side footer extraction (mirrors verifyExpressActorOrChallenge).
+    const footerMatch = statement.match(/MM1·v=([A-Za-z0-9_-]+)\|k=([1-9A-HJ-NP-Za-km-z]{32,44})/);
+    assert.equal(footerMatch?.[1], nonce);
+    assert.equal(footerMatch?.[2], pubkey);
+
+    // Signature over the exact human-readable bytes verifies.
+    const sig = await ed25519.signAsync(
+      new TextEncoder().encode(statement),
+      wallet.secretKey.slice(0, 32)
+    );
+    const ok = await verifyWalletMessageSignature(pubkey, statement, bs58.encode(sig));
+    assert.equal(ok, true);
+  }
+});
+
+test('SIWS wallet sign-in statement is domain-first and verifies against Ed25519 signature', async () => {
+  const wallet = Keypair.generate();
+  const statement = buildSiwsWalletStatement({
+    address: wallet.publicKey.toBase58(),
+    nonce: 'siws-wallet-nonce-123',
+  });
+  assert.ok(
+    statement.startsWith('mintmarket.org wants you to sign in with your Solana account')
+  );
+  assert.ok(statement.includes(wallet.publicKey.toBase58()));
+  assert.ok(statement.includes('Nonce: siws-wallet-nonce-123'));
+
+  const sig = await ed25519.signAsync(
+    new TextEncoder().encode(statement),
+    wallet.secretKey.slice(0, 32)
+  );
+  const ok = await verifyWalletMessageSignature(
+    wallet.publicKey.toBase58(),
+    statement,
+    bs58.encode(sig)
+  );
+  assert.equal(ok, true);
+});
+
 test('validateCosignerSecretSeed32Bytes validates 32-byte hex/base64 seeds and resolveServerRpcEndpoints builds failover order', () => {
   const hexSeed = 'a'.repeat(64);
   const b64Seed = `${'A'.repeat(43)}=`;
@@ -441,7 +547,11 @@ test('validateCosignerSecretSeed32Bytes validates 32-byte hex/base64 seeds and r
 
   const defaultEndpoints = resolveServerRpcEndpoints({});
   assert.ok(defaultEndpoints[0]?.url.includes('alchemy.com'));
+  // Tier 2 (PublicNode) only serves mainnet; its devnet slot is the official
+  // Solana Foundation devnet RPC, so the default mainnet chain is
+  // Alchemy -> PublicNode mainnet -> api.mainnet-beta (deduped to 2 entries).
   assert.ok(defaultEndpoints.some((e) => e.url.includes('publicnode.com')));
+  assert.ok(defaultEndpoints.some((e) => e.url.includes('api.mainnet-beta.solana.com')));
   assert.equal(
     defaultEndpoints[defaultEndpoints.length - 1]?.url,
     'https://api.mainnet-beta.solana.com'

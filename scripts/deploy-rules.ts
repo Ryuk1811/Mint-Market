@@ -4,6 +4,7 @@
  */
 
 import { createSign } from 'crypto';
+import { readFileSync } from 'fs';
 import { FIREBASE, FIREBASE_SERVICE_ACCOUNT } from '../src/lib/credentials';
 
 function b64url(str: string): string {
@@ -40,13 +41,13 @@ async function getToken(): Promise<string> {
     body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${encodeURIComponent(`${input}.${sig}`)}`,
   });
   if (!resp.ok) throw new Error(`OAuth failed: ${resp.status} ${await resp.text()}`);
-  const data = await resp.json();
-  return data.access_token;
+  const data = await resp.json() as { access_token?: string };
+  return data.access_token ?? '';
 }
 
 async function main(): Promise<void> {
   const rulesPath = new URL('../firestore.rules', import.meta.url);
-  const rules = await Bun.file(rulesPath).text();
+  const rules = await fetch(rulesPath.href).then((r) => r.text());
 
   const token = await getToken();
   console.log('🔑 Token OK — deploying firestore.rules...\n');

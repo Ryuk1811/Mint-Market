@@ -38,8 +38,8 @@ async function getToken(): Promise<string> {
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${encodeURIComponent(`${input}.${sig}`)}`,
   });
-  const data = await resp.json();
-  return data.access_token;
+  const data = await resp.json() as { access_token?: string };
+  return data.access_token ?? '';
 }
 
 const API_KEY = FIREBASE.apiKey;

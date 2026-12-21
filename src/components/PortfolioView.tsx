@@ -30,7 +30,7 @@ import {
   type ListingParityItemCheck,
 } from '../lib/firestoreLedger';
 import { ExplorerButtonGroup } from './ExplorerButtonGroup';
-import { AtomicEventBlock } from './AtomicEventBlock';
+import { TransactionReceipt } from './TransactionReceipt';
 import { getNftTypeMeta } from '../lib/nftTypes';
 import { getCreatorPath, getMarketListingPath } from '../lib/routes';
 import { normalizeCreatorSlug } from '../lib/slugs';
@@ -1127,34 +1127,34 @@ export function PortfolioView({
         )}
       </section>
 
-      {/* Atomic Events Ledger */}
+      {/* Activity History */}
       <section
-        aria-label="Atomic Events"
+        aria-label="Activity history"
         data-testid="portfolio-atomic-events"
         className="mm-glass-card rounded-2xl p-5 sm:p-6 space-y-4"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-0.5">
             <h2 className="font-heading text-base font-bold text-[#1F1916]">
-              Atomic Events
+              Activity
             </h2>
             <p className="font-body text-xs text-[#4B4039]">
-              Live journal of your publish, mint, purchase, cancel, and wallet verification events.
+              Every listing, mint, purchase and wallet verification, with its on-chain receipt.
             </p>
           </div>
           <span className="font-heading text-xs font-semibold text-[#6C5E54] tabular-nums">
-            {atomicEvents.length} {atomicEvents.length === 1 ? 'event' : 'events'}
+            {atomicEvents.length} {atomicEvents.length === 1 ? 'record' : 'records'}
           </span>
         </div>
 
         {atomicEvents.length === 0 ? (
           <p className="font-body text-xs text-[#4B4039]">
-            No atomic events recorded yet. Publishing a listing, self-minting, buying an edition, or verifying your wallet logs here.
+            Nothing here yet. List a work, mint to your wallet, or buy an edition and its receipt will appear here.
           </p>
         ) : (
           <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
             {atomicEvents.slice(0, 20).map((ev) => (
-              <AtomicEventBlock key={ev.id} event={ev} />
+              <TransactionReceipt key={ev.id} event={ev} />
             ))}
           </div>
         )}

@@ -29,7 +29,8 @@ export function getSolanaClusterId(): 'devnet' | 'mainnet-beta' {
 }
 
 /** Static alias retained for build-time/SSR consumers that resolve at import. */
-export const SOLANA_CLUSTER_ID = (SOLANA_NETWORK === 'devnet' ? 'devnet' : 'mainnet-beta') as const;
+export const SOLANA_CLUSTER_ID: 'devnet' | 'mainnet-beta' =
+  SOLANA_NETWORK === 'devnet' ? 'devnet' : 'mainnet-beta';
 
 export function getSolanaCaip2Chain(): string {
   return getDevnetMode()

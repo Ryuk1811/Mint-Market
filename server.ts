@@ -650,7 +650,17 @@ async function verifyExpressActorOrChallenge(params: {
     if (!tokenCheck.valid) {
       return { authorized: false, error: tokenCheck.reason, status: 401 };
     }
-    if (!params.authMessage.includes(tokenCheck.nonce) || !params.authMessage.includes(params.expectedPubkey)) {
+    // Commercial-grade messages carry the challenge nonce in a compact
+    // machine footer (`MM1·v=<nonce>|k=<pubkey>`); legacy messages embedded it
+    // as plain text. Accept both so old clients keep working during rollout.
+    const footerMatch = params.authMessage.match(/MM1·v=([A-Za-z0-9_-]+)\|k=([1-9A-HJ-NP-Za-km-z]{32,44})/);
+    const footerNonce = footerMatch?.[1];
+    const footerPubkey = footerMatch?.[2];
+    const nonceOk = footerNonce ? footerNonce === tokenCheck.nonce : params.authMessage.includes(tokenCheck.nonce);
+    const pubkeyOk = footerPubkey
+      ? footerPubkey === params.expectedPubkey
+      : params.authMessage.includes(params.expectedPubkey);
+    if (!nonceOk || !pubkeyOk) {
       return { authorized: false, error: 'Wallet verification did not match your wallet address.', status: 401 };
     }
     const fresh = await consumeSingleUseReplayKey(

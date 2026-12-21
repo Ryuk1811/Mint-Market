@@ -107,8 +107,8 @@ async function getToken(): Promise<string> {
     body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${encodeURIComponent(jwt)}`,
   });
   if (!resp.ok) throw new Error(`OAuth failed: ${resp.status} ${await resp.text()}`);
-  const data = await resp.json();
-  return data.access_token;
+  const data = await resp.json() as { access_token?: string };
+  return data.access_token ?? '';
 }
 
 const FS_BASE = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents`;
@@ -136,7 +136,7 @@ async function flushFirestore(token: string): Promise<void> {
         const resp = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
         if (!resp.ok) break;
         const data = await resp.json();
-        const docs = data?.documents ?? [];
+        const docs = (data as { documents?: unknown[] })?.documents ?? [];
         if (docs.length === 0) break;
         await Promise.all(
           docs.map((d: any) =>
@@ -147,7 +147,7 @@ async function flushFirestore(token: string): Promise<void> {
           )
         );
         deleted += docs.length;
-        pageToken = data?.nextPageToken;
+        pageToken = (data as { nextPageToken?: string })?.nextPageToken;
       } while (pageToken);
     } catch {
       // collection may not exist

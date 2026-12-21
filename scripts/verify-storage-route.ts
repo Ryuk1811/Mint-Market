@@ -29,15 +29,10 @@ async function main(): Promise<void> {
     const response = await onRequestGet({
       request,
       env,
-      // @ts-expect-error minimal PagesFunctionContext stub for local verification
       data: {},
-      // @ts-expect-error minimal PagesFunctionContext stub for local verification
       functionPath: '/api/storage',
-      // @ts-expect-error minimal PagesFunctionContext stub for local verification
       waitUntil: () => undefined,
-      // @ts-expect-error minimal PagesFunctionContext stub for local verification
       passThroughOnException: () => undefined,
-      // @ts-expect-error minimal PagesFunctionContext stub for local verification
       next: () => new Response(null),
     } as never);
 

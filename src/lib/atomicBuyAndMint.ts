@@ -26,6 +26,10 @@ import {
 import bs58 from 'bs58';
 import { estimatePriorityFee } from './rpcClient';
 import {
+  buildListingApprovalMessage,
+  buildSecurityChallengeStatement,
+} from './walletMessage';
+import {
   buildOriginPointerMemoText,
   serializeLazyMintVoucher,
   verifyCreatorVoucherSignature,
@@ -124,6 +128,7 @@ export interface ExecutedTransactionResult {
   priorityFeeMicroLamports: number;
   creatorPayoutLamports: number;
   marketplaceFeeLamports: number;
+  netPlatformFeeLamports?: number;
   selfMintOverheadLamports?: number;
   originPointerMemo: string;
   permanentMetadataUri: string;
@@ -401,7 +406,11 @@ export async function prepareMintOnServer(input: {
       throw new Error('Unable to initialize wallet verification challenge. Please try again.');
     }
     challengeToken = ch.challengeToken;
-    authMessage = `Mint Market verification\nPurpose: prepare-mint\nNonce: ${ch.nonce}\nPubkey: ${input.buyerOrCreatorPubkey}\nTimestamp: ${Date.now()}`;
+    authMessage = buildSecurityChallengeStatement({
+      purpose: 'prepare-mint',
+      pubkey: input.buyerOrCreatorPubkey,
+      nonce: ch.nonce,
+    });
     input.onStage?.('signing', 'Approve wallet verification prompt...');
     try {
       const sig = await withWalletTimeout(
@@ -480,7 +489,11 @@ export async function cosignAtomicTxOnServer(input: {
       throw new Error('Unable to initialize transaction verification challenge. Please try again.');
     }
     challengeToken = ch.challengeToken;
-    authMessage = `Mint Market verification\nPurpose: cosign\nNonce: ${ch.nonce}\nPubkey: ${input.buyerOrCreatorPubkey}\nTimestamp: ${Date.now()}`;
+    authMessage = buildSecurityChallengeStatement({
+      purpose: 'cosign',
+      pubkey: input.buyerOrCreatorPubkey,
+      nonce: ch.nonce,
+    });
     input.onStage?.('signing', 'Approve transaction verification in your wallet...');
     try {
       const sig = await withWalletTimeout(
@@ -635,7 +648,23 @@ export async function signLazyListingVoucher(input: SignLazyListingInput): Promi
     ...(input.sha256 ? { sha256: input.sha256 } : {}),
   };
 
+  // The wallet signs the CANONICAL voucher bytes: `verifyCreatorVoucherSignature`
+  // (client + server) verifies the signature over exactly
+  // `serializeLazyMintVoucher(voucher)` bytes, so any alternate payload
+  // (e.g. a decorated human-readable message) would break settlement.
+  // Phantom/Solflare/Backpack natively parse SIWS/EIP-4361-style messages and
+  // render a formatted dialog for wallet-signed data; the presentation layer
+  // lives in `buildListingApprovalMessage` and is used where we control the
+  // rendering (in-app review screens), never as the signed payload.
   const canonicalBytes = serializeLazyMintVoucher(voucher);
+  // Dev-time invariant: the formatted preview must remain byte-compatible with
+  // the canonical payload it represents, so the two can never drift apart.
+  const formattedPreview = buildListingApprovalMessage(voucher, {
+    origin: input.origin,
+  });
+  if (!formattedPreview.includes(new TextDecoder().decode(canonicalBytes))) {
+    throw new Error('Listing approval message drifted from the canonical voucher payload.');
+  }
   onStage?.('signing', 'Approve listing signature in your wallet...');
 
   const sigBytes = await withWalletTimeout(
@@ -1319,11 +1348,13 @@ export async function executeCreatorSelfMint(
   });
 
   const creatorBalance = await connection.getBalance(creatorPubkey, 'confirmed');
-  if (creatorBalance < SELF_MINT_TOTAL_LAMPORTS) {
+  if (creatorBalance < feeSplit.totalOverheadLamports) {
     throw new Error(
-      `Insufficient SOL balance. Minting requires 0.0250 SOL; wallet holds ${(
-        creatorBalance / LAMPORTS_PER_SOL
-      ).toFixed(5)} SOL.`
+      `Insufficient SOL balance. Minting requires ~${(
+        feeSplit.totalOverheadLamports / LAMPORTS_PER_SOL
+      ).toFixed(5)} SOL for network fees, artwork rent, and the platform fee; ` +
+        `wallet holds ${(creatorBalance / LAMPORTS_PER_SOL).toFixed(5)} SOL. ` +
+        `Aim for at least 0.025 SOL to cover the 0.0250 SOL all-in mint budget.`
     );
   }
 
@@ -1378,7 +1409,7 @@ export async function executeCreatorSelfMint(
 
   onStage?.(
     'signing',
-    'Approve the 0.025 SOL mint transaction in your wallet...'
+    'Approve the mint transaction in your wallet...'
   );
   const txSignature = await signAndBroadcastPartiallySignedTx(wallet, connection, coSignedTx, [
     assetKeypair,
@@ -1400,6 +1431,7 @@ export async function executeCreatorSelfMint(
     priorityFeeMicroLamports,
     creatorPayoutLamports: 0,
     marketplaceFeeLamports: feeSplit.netPlatformFeeLamports,
+    netPlatformFeeLamports: feeSplit.netPlatformFeeLamports,
     selfMintOverheadLamports: feeSplit.totalOverheadLamports,
     metadata: prepared.pinnedMetadata ?? metadata,
     metadataUri: prepared.permanentMetadataUri,

@@ -8,7 +8,7 @@ import {
   doc,
   getDoc,
   getDocs,
-  limit,
+  limit as firestoreLimit,
   orderBy,
   query,
   runTransaction,
@@ -27,6 +27,7 @@ import {
   validateCreatorSlug,
 } from './slugs';
 import type {
+  AllowedMediaMime,
   AtomicEventEntry,
   CreatorProfile,
   MarketplaceEdition,
@@ -135,7 +136,7 @@ export async function checkSha256DuplicateInFirestore(
   try {
     const snap = await withTimeout(
       getDocs(
-        query(collection(db, LISTINGS_COLLECTION), where('sha256', '==', clean), limit(5))
+        query(collection(db, LISTINGS_COLLECTION), where('sha256', '==', clean), firestoreLimit(5))
       ),
       2_500,
       null
@@ -466,7 +467,7 @@ export async function commitListingSettlement(
     originSite?: string;
     mediaObjectKey?: string;
     imageDataBase64?: string;
-    imageMimeType?: 'image/png' | 'image/jpeg' | 'image/svg+xml';
+    imageMimeType?: AllowedMediaMime;
     metadata?: MarketplaceEdition['metadataPayload'];
     originPointerMemo?: string;
     permanentMetadataUri?: string;
@@ -638,7 +639,7 @@ export async function reconcileSettlementStorage(
     originSite?: string;
     mediaObjectKey?: string;
     imageDataBase64?: string;
-    imageMimeType?: 'image/png' | 'image/jpeg' | 'image/svg+xml';
+    imageMimeType?: AllowedMediaMime;
     metadata?: MarketplaceEdition['metadataPayload'];
     originPointerMemo?: string;
     permanentMetadataUri?: string;
@@ -803,7 +804,7 @@ export async function reconcilePendingSettlements(
       query(
         collection(db, LISTINGS_COLLECTION),
         where('settlementReceiptPending', '==', true),
-        limit(limit)
+        firestoreLimit(limit)
       )
     );
     for (const docSnap of snap.docs) {
@@ -898,7 +899,7 @@ export async function fetchCreatorListings(uid: string): Promise<MarketplaceEdit
         collection(db, LISTINGS_COLLECTION),
         where('creatorUid', '==', uid),
         orderBy('createdAt', 'desc'),
-        limit(50)
+        firestoreLimit(50)
       )
     );
     snap.forEach((docSnap) => {
@@ -911,7 +912,7 @@ export async function fetchCreatorListings(uid: string): Promise<MarketplaceEdit
     // Fallback without orderBy index if composite index hasn't been created yet
     try {
       const snap = await getDocs(
-        query(collection(db, LISTINGS_COLLECTION), where('creatorUid', '==', uid), limit(50))
+        query(collection(db, LISTINGS_COLLECTION), where('creatorUid', '==', uid), firestoreLimit(50))
       );
       snap.forEach((docSnap) => {
         const d = docSnap.data() as MarketplaceEdition;
@@ -953,7 +954,7 @@ export async function fetchPersistedListingsAndEvents(): Promise<{
 
   try {
     const listingsSnap = await getDocs(
-      query(collection(db, LISTINGS_COLLECTION), orderBy('createdAt', 'desc'), limit(60))
+      query(collection(db, LISTINGS_COLLECTION), orderBy('createdAt', 'desc'), firestoreLimit(60))
     );
     listingsSnap.forEach((docSnap) => {
       const d = docSnap.data() as MarketplaceEdition;
@@ -967,7 +968,7 @@ export async function fetchPersistedListingsAndEvents(): Promise<{
   } catch {
     try {
       const listingsSnap = await getDocs(
-        query(collection(db, LISTINGS_COLLECTION), limit(60))
+        query(collection(db, LISTINGS_COLLECTION), firestoreLimit(60))
       );
       listingsSnap.forEach((docSnap) => {
         const d = docSnap.data() as MarketplaceEdition;
@@ -985,7 +986,7 @@ export async function fetchPersistedListingsAndEvents(): Promise<{
 
   try {
     const eventsSnap = await getDocs(
-      query(collection(db, EVENTS_COLLECTION), orderBy('timestampIso', 'desc'), limit(40))
+      query(collection(db, EVENTS_COLLECTION), orderBy('timestampIso', 'desc'), firestoreLimit(40))
     );
     eventsSnap.forEach((docSnap) => {
       const d = docSnap.data() as AtomicEventEntry;
@@ -1099,7 +1100,7 @@ export async function fetchListingBySlug(slug: string): Promise<MarketplaceEditi
 
   try {
     const slugSnap = await getDocs(
-      query(collection(db, LISTINGS_COLLECTION), where('slug', '==', clean), limit(1))
+      query(collection(db, LISTINGS_COLLECTION), where('slug', '==', clean), firestoreLimit(1))
     );
     if (!slugSnap.empty) {
       const d = slugSnap.docs[0].data() as MarketplaceEdition;
@@ -1116,7 +1117,7 @@ export async function fetchListingBySlug(slug: string): Promise<MarketplaceEditi
     }
 
     const recentSnap = await getDocs(
-      query(collection(db, LISTINGS_COLLECTION), orderBy('createdAt', 'desc'), limit(60))
+      query(collection(db, LISTINGS_COLLECTION), orderBy('createdAt', 'desc'), firestoreLimit(60))
     );
     for (const docSnap of recentSnap.docs) {
       const d = docSnap.data() as MarketplaceEdition;
@@ -1174,7 +1175,7 @@ export async function fetchCreatorSelfMints(uid: string): Promise<MarketplaceEdi
   const results: MarketplaceEdition[] = [];
   try {
     const snap = await getDocs(
-      query(collection(db, SELF_MINTS_COLLECTION), where('creatorUid', '==', uid), limit(50))
+      query(collection(db, SELF_MINTS_COLLECTION), where('creatorUid', '==', uid), firestoreLimit(50))
     );
     snap.forEach((docSnap) => {
       const d = docSnap.data() as MarketplaceEdition;
@@ -1212,7 +1213,7 @@ export async function fetchCreatorProfileBySlug(slug: string): Promise<CreatorPr
         collection(db, CREATOR_PROFILES_COLLECTION),
         where('slug', '==', check.normalized),
         where('isPublic', '==', true),
-        limit(1)
+        firestoreLimit(1)
       )
     );
     if (snap.empty) return null;
@@ -1340,8 +1341,8 @@ export async function saveCreatorProfileWithSlug(input: {
   // Propagate updated creatorSlug to the creator's live/past listings and self-mints
   try {
     const [mineListings, mineSelfMints] = await Promise.all([
-      getDocs(query(collection(db, LISTINGS_COLLECTION), where('creatorUid', '==', user.uid), limit(50))),
-      getDocs(query(collection(db, SELF_MINTS_COLLECTION), where('creatorUid', '==', user.uid), limit(50))),
+      getDocs(query(collection(db, LISTINGS_COLLECTION), where('creatorUid', '==', user.uid), firestoreLimit(50))),
+      getDocs(query(collection(db, SELF_MINTS_COLLECTION), where('creatorUid', '==', user.uid), firestoreLimit(50))),
     ]);
     const batch = writeBatch(db);
     let writeCount = 0;
