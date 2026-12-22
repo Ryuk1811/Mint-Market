@@ -523,8 +523,10 @@ export async function upsertEdgeListingSnapshotToR2(
         count: String(trimmed.length),
       },
     });
-  } catch {
-    // Non-fatal SEO cache update
+    console.log(`[SEO Cache] Updated: ${listing.id} (status: ${listing.status}), ${trimmed.length} items`);
+  } catch (err) {
+    console.error(`[SEO Cache] Failed to update ${listing.id}:`, err);
+    // Don't throw - cache is eventually consistent
   }
 }
 
