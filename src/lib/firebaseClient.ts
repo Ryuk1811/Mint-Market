@@ -21,7 +21,7 @@ import {
 import { doc, getFirestore, initializeFirestore, serverTimestamp, setDoc } from 'firebase/firestore';
 import { encryptVaultJson } from './e2eeCrypto';
 import { registerClientAppCheck } from './secureApiClient';
-import { FIREBASE } from './credentials';
+import { FIREBASE_CLIENT as FIREBASE } from './credentials.client';
 
 // Firebase Web App configuration — single source of truth from credentials.ts
 const firebaseConfig = {

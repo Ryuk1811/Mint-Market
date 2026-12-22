@@ -16,7 +16,7 @@ import {
   resolveRpcUrl,
   SOLANA_RPC,
   type RpcTier,
-} from './credentials';
+} from './credentials.client';
 import { getDevnetMode, getNetwork } from './devnetState';
 
 export type RpcTierStatus = {

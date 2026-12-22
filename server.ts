@@ -162,7 +162,7 @@ function getServerRuntimeEnv() {
   return {
     SITE_ORIGIN: creds.site.origin,
     FIREBASE_PROJECT_ID: creds.firebase.projectId,
-    FIREBASE_WEB_API_KEY: creds.firebase.webApiKey,
+    FIREBASE_WEB_API_KEY: creds.firebase.apiKey,
     FIREBASE_API_KEY: creds.firebase.apiKey,
     FIREBASE_SERVICE_ACCOUNT_KEY: creds.firebase.serviceAccountKey,
     HELIUS_API_KEY: creds.helius.apiKey,

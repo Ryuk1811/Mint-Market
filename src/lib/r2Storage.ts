@@ -10,7 +10,7 @@
 import { AwsClient } from 'aws4fetch';
 import type { CompressionCodec } from './compression';
 import { decryptR2StagingBytes, encryptR2StagingBytes } from './e2eeServer';
-import { resolveCredentials, type CredentialEnv } from './credentials';
+import { resolveCredentials, type CredentialEnv } from './credentials.server';
 
 export const R2_FREE_TIER_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB
 

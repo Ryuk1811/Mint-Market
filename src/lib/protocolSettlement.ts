@@ -36,7 +36,7 @@ import {
   resolveRpcUrl,
   type CredentialEnv,
   type RpcTier,
-} from './credentials';
+} from './credentials.server';
 import {
   DEFAULT_MAINNET_RPC_URL,
   ED25519_PROGRAM_ID,

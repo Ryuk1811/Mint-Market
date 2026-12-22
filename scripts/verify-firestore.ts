@@ -3,7 +3,7 @@
  */
 
 import { createSign } from 'crypto';
-import { FIREBASE, FIREBASE_SERVICE_ACCOUNT } from '../src/lib/credentials';
+import { FIREBASE_CLIENT as FIREBASE, getFirebaseServiceAccount } from '../src/lib/credentials.server';
 
 function b64url(str: string): string {
   return Buffer.from(str).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -14,8 +14,8 @@ async function getToken(): Promise<string> {
   const header = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
   const payload = b64url(
     JSON.stringify({
-      iss: FIREBASE_SERVICE_ACCOUNT.client_email,
-      sub: FIREBASE_SERVICE_ACCOUNT.client_email,
+      iss: getFirebaseServiceAccount().client_email,
+      sub: getFirebaseServiceAccount().client_email,
       aud: 'https://oauth2.googleapis.com/token',
       iat: now,
       exp: now + 3600,
@@ -27,7 +27,7 @@ async function getToken(): Promise<string> {
   signer.update(input);
   signer.end();
   const sig = signer
-    .sign(FIREBASE_SERVICE_ACCOUNT.private_key)
+    .sign(getFirebaseServiceAccount().private_key)
     .toString('base64')
     .replace(/\+/g, '-')
     .replace(/\//g, '_')

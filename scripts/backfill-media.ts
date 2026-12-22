@@ -18,7 +18,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { compressPayloadForStorage } from '../src/lib/compression';
 import { headR2Object, putCompressedR2Object } from '../src/lib/r2Storage';
-import { resolveCredentials } from '../src/lib/credentials';
+import { resolveCredentials } from '../src/lib/credentials.server';
 
 interface FirestoreValue {
   stringValue?: string;
@@ -143,15 +143,16 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
 
 async function fetchServiceAccountToken(): Promise<string> {
   const { createSign } = await import('node:crypto');
-  const { FIREBASE_SERVICE_ACCOUNT } = await import('../src/lib/credentials');
+  const { getFirebaseServiceAccount } = await import('../src/lib/credentials.server');
   const b64url = (s: string) =>
     Buffer.from(s).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const now = Math.floor(Date.now() / 1000);
+  const svc = getFirebaseServiceAccount();
   const header = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
   const payload = b64url(
     JSON.stringify({
-      iss: FIREBASE_SERVICE_ACCOUNT.client_email,
-      sub: FIREBASE_SERVICE_ACCOUNT.client_email,
+      iss: svc.client_email,
+      sub: svc.client_email,
       aud: 'https://oauth2.googleapis.com/token',
       iat: now,
       exp: now + 3600,
@@ -163,7 +164,7 @@ async function fetchServiceAccountToken(): Promise<string> {
   signer.update(`${header}.${payload}`);
   signer.end();
   const sig = signer
-    .sign(FIREBASE_SERVICE_ACCOUNT.private_key)
+    .sign(svc.private_key)
     .toString('base64')
     .replace(/\+/g, '-')
     .replace(/\//g, '_')

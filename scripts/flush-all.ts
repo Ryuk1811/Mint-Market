@@ -7,16 +7,16 @@
 
 import { AwsClient } from 'aws4fetch';
 import { createSign } from 'crypto';
-import { FIREBASE, FIREBASE_SERVICE_ACCOUNT, R2 } from '../src/lib/credentials';
+import { FIREBASE_CLIENT as FIREBASE, getFirebaseServiceAccount, getR2AccessKeyId, getR2SecretAccessKey, R2_CLIENT } from '../src/lib/credentials.server';
 
 const PROJECT_ID = FIREBASE.projectId;
-const R2_ENDPOINT = R2.s3Endpoint.replace(/\/+$/, '');
-const BUCKET = R2.bucketName;
+const R2_ENDPOINT = R2_CLIENT.s3Endpoint.replace(/\/+$/, '');
+const BUCKET = R2_CLIENT.bucketName;
 
 // ── R2 (SigV4 via aws4fetch) ────────────────────────────────────────────────
 const s3 = new AwsClient({
-  accessKeyId: R2.accessKeyId,
-  secretAccessKey: R2.secretAccessKey,
+  accessKeyId: getR2AccessKeyId(),
+  secretAccessKey: getR2SecretAccessKey(),
   region: 'auto',
   service: 's3',
 });
@@ -75,7 +75,7 @@ async function flushR2(): Promise<void> {
 }
 
 // ── Firestore (JWT-bearer + REST API) ───────────────────────────────────────
-const SERVICE_ACCOUNT = FIREBASE_SERVICE_ACCOUNT;
+const SERVICE_ACCOUNT = getFirebaseServiceAccount();
 
 function b64url(str: string): string {
   return Buffer.from(str).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');

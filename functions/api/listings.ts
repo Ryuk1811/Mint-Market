@@ -23,7 +23,7 @@ import {
   purgeUnmintedIpfsObjectsForListing,
 } from '../../src/lib/ipfsR2Archive';
 import { getListingSlug } from '../../src/lib/slugs';
-import { resolveCredentials, type CredentialEnv } from '../../src/lib/credentials';
+import { resolveCredentials, type CredentialEnv } from '../../src/lib/credentials.server';
 import {
   LazyMintMetadataSchema,
   LazyMintVoucherSchema,

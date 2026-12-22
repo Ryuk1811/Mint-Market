@@ -7,7 +7,7 @@ import {
   formatAllInclusiveSol,
   type AllInclusiveBuyerPrice,
 } from './pricingMath';
-import { resolveRpcUrl, SOLANA_NETWORK, DEFAULT_SOLANA_RPC_URL } from './credentials';
+import { resolveRpcUrl, SOLANA_NETWORK, DEFAULT_SOLANA_RPC_URL } from './credentials.client';
 import { getDevnetMode } from './devnetState';
 
 export {

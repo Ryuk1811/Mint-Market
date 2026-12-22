@@ -28,7 +28,7 @@ import {
   type E2eeEncryptedRequestEnvelope,
   type E2eeEncryptedResponseEnvelope,
 } from './e2eeCrypto';
-import { resolveCredentials, type CredentialEnv } from './credentials';
+import { resolveCredentials, type CredentialEnv } from './credentials.server';
 
 export interface ServerE2eePublicBundle {
   keyId: string;
