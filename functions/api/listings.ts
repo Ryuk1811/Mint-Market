@@ -24,6 +24,7 @@ import {
 } from '../../src/lib/ipfsR2Archive';
 import { getListingSlug } from '../../src/lib/slugs';
 import { resolveCredentials, type CredentialEnv } from '../../src/lib/credentials.server';
+import { purgeListingCache, purgeCatalogCache, getCloudflareCachePurgeOptions } from '../../src/lib/cloudflareCachePurge';
 import {
   LazyMintMetadataSchema,
   LazyMintVoucherSchema,
@@ -948,6 +949,23 @@ export const onRequestPatch: PagesFunction<Env> = async ({
   };
 
   await upsertEdgeListingSnapshotToR2(env, seoPatchSnapshot);
+
+  // Invalidate Cloudflare edge cache for this listing and catalog
+  const purgeOptions = getCloudflareCachePurgeOptions(env);
+  if (purgeOptions) {
+    const origin = pinnedSite;
+    const listingSlug = getListingSlug({ id: listingId, title: resolvedTitle });
+    
+    // Purge specific listing + catalog cache
+    waitUntil(
+      Promise.all([
+        purgeListingCache(purgeOptions, listingSlug, origin),
+        purgeCatalogCache(purgeOptions, origin),
+      ]).catch((err) => {
+        console.error('[Cache Purge] Failed to invalidate edge cache:', err);
+      })
+    );
+  }
 
   waitUntil(
     submitIndexNowBatch({
