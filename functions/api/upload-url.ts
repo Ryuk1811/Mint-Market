@@ -12,7 +12,10 @@ import { buildCorsHeaders } from '../../src/lib/securityEdge';
 const ALLOWED_MIME_TYPES = new Set([
   'image/png',
   'image/jpeg',
+  'image/webp',
+  'image/gif',
   'image/svg+xml',
+  'model/gltf-binary',
   'application/json',
 ]);
 

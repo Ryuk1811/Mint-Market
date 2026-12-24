@@ -36,7 +36,9 @@ export function extractR2KeyFromUrl(url: string | undefined): string | null {
     if (keyParam && /^[a-zA-Z0-9/_.-]+$/.test(keyParam) && !keyParam.includes('..')) {
       return keyParam.replace(/^\/+/, '');
     }
-    const mediaMatch = parsed.pathname.match(/\/api\/media\/([a-zA-Z0-9-]+\.(?:png|jpg|svg))$/);
+    const mediaMatch = parsed.pathname.match(
+      /\/api\/media\/([a-zA-Z0-9-]+\.(?:png|jpg|webp|gif|svg|glb))$/
+    );
     if (mediaMatch?.[1]) {
       return `media/${mediaMatch[1]}`;
     }

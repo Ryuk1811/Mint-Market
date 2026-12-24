@@ -14,7 +14,7 @@ import { useWallet } from '@solana/wallet-adapter-react';
 import { auth, logOut, onAuthStateChanged, type User } from './lib/firebaseClient';
 import {
   cancelAndPurgeListing,
-  fetchBackendListings,
+  fetchBackendCatalogState,
   fetchCreatorListings,
   fetchCreatorSelfMints,
   fetchListingBySlug,
@@ -22,12 +22,16 @@ import {
   persistAtomicEvent,
   reconcilePendingSettlements,
 } from './lib/firestoreLedger';
+import { getDevnetMode, getNetwork, setDevnetModeGlobal, subscribeDevnet } from './lib/devnetState';
 import {
   DEFAULT_STUDIO_CONFIG,
+  applyCancelledTombstones,
   computeNextEditionSequence,
   hydrateUploadedMediaFromVault,
+  loadNetworkScopedCache,
   loadPersistedAppState,
   mergeEditionsNonDestructive,
+  saveNetworkScopedCache,
   savePersistedAppState,
   scanHighestEditionSequence,
 } from './lib/statePersistence';
@@ -188,6 +192,8 @@ function MarketplaceShell() {
     useSolanaSession();
 
   const [initialPersisted] = useState(() => loadPersistedAppState({ reconcileInFlight: true }));
+  const [activeNetwork, setActiveNetwork] = useState<'mainnet-beta' | 'devnet'>(() => getNetwork());
+  const [initialNetCache] = useState(() => loadNetworkScopedCache(getNetwork()));
   const studioHydratedRef = useRef(false);
 
   const [route, setRoute] = useState<AppRoute>(() =>
@@ -199,17 +205,17 @@ function MarketplaceShell() {
   const [signInModalOpen, setSignInModalOpen] = useState(false);
 
   const [editions, setEditions] = useState<MarketplaceEdition[]>(() =>
-    initialPersisted.cachedEditions.length > 0
-      ? mergeEditionsNonDestructive(INITIAL_EDITIONS, initialPersisted.cachedEditions)
+    initialNetCache.editions.length > 0
+      ? mergeEditionsNonDestructive(INITIAL_EDITIONS, initialNetCache.editions)
       : INITIAL_EDITIONS
   );
   const [holdings, setHoldings] = useState<MarketplaceEdition[]>(INITIAL_HOLDINGS);
   const [selfMints, setSelfMints] = useState<MarketplaceEdition[]>(
-    () => initialPersisted.cachedSelfMints
+    () => initialNetCache.selfMints
   );
   const [, setActivity] = useState<ActivityEntry[]>(INITIAL_ACTIVITY);
   const [atomicEvents, setAtomicEvents] = useState<AtomicEventEntry[]>(
-    () => initialPersisted.cachedAtomicEvents
+    () => initialNetCache.atomicEvents
   );
   const [highestSequenceSeen, setHighestSequenceSeen] = useState<number>(
     () => initialPersisted.uiPrefs.highestSequenceSeen
@@ -343,21 +349,46 @@ function MarketplaceShell() {
     savePersistedAppState({ studioConfig });
   }, [studioConfig]);
 
-  // Keep cached editions, self-mints, monotonic sequence watermark, events, and buy intent synced
+  // Keep network-scoped editions, self-mints, monotonic sequence watermark, events, and buy intent synced
   useEffect(() => {
+    saveNetworkScopedCache(activeNetwork, {
+      editions,
+      selfMints,
+      atomicEvents,
+    });
     const scannedMax = scanHighestEditionSequence(editions, selfMints);
     const nextWatermark = Math.max(highestSequenceSeen, scannedMax, editions.length);
-    if (nextWatermark > highestSequenceSeen) {
+    if (activeNetwork === 'mainnet-beta' && nextWatermark > highestSequenceSeen) {
       setHighestSequenceSeen(nextWatermark);
     }
     savePersistedAppState({
-      cachedEditions: editions,
-      cachedSelfMints: selfMints,
-      cachedAtomicEvents: atomicEvents,
+      ...(activeNetwork === 'mainnet-beta'
+        ? {
+            cachedEditions: editions,
+            cachedSelfMints: selfMints,
+            cachedAtomicEvents: atomicEvents,
+            uiPrefs: { highestSequenceSeen: nextWatermark },
+          }
+        : {}),
       pendingBuyEditionId: pendingBuyEdition?.id ?? null,
-      uiPrefs: { highestSequenceSeen: nextWatermark },
     });
-  }, [editions, selfMints, atomicEvents, pendingBuyEdition?.id, highestSequenceSeen]);
+  }, [activeNetwork, editions, selfMints, atomicEvents, pendingBuyEdition?.id, highestSequenceSeen]);
+
+  // Swap isolated catalog caches instantly when the user toggles Mainnet <-> Devnet
+  useEffect(() => {
+    return subscribeDevnet((isDevnet) => {
+      const nextNet: 'mainnet-beta' | 'devnet' = isDevnet ? 'devnet' : 'mainnet-beta';
+      setActiveNetwork(nextNet);
+      const cached = loadNetworkScopedCache(nextNet);
+      setEditions(cached.editions);
+      setSelfMints(cached.selfMints);
+      setAtomicEvents(cached.atomicEvents);
+      setHoldings([]);
+      setCheckoutEdition(null);
+      setQuickLookEdition(null);
+      setRouteListing(null);
+    });
+  }, []);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
@@ -386,18 +417,45 @@ function MarketplaceShell() {
       ledgerSyncInFlightRef.current = true;
       lastLedgerSyncMsRef.current = now;
       try {
-        const [{ listings, events }, backendListings, mine, mints] = await Promise.all([
+        const [{ listings, events }, backendState, mine, mints] = await Promise.all([
           fetchPersistedListingsAndEvents(),
-          fetchBackendListings(),
+          fetchBackendCatalogState(),
           currentUser?.uid ? fetchCreatorListings(currentUser.uid) : Promise.resolve([]),
           currentUser?.uid ? fetchCreatorSelfMints(currentUser.uid) : Promise.resolve([]),
         ]);
 
-        const validListings = listings.filter((item) => item.priceSol >= 1);
-        const combinedRemote = [...backendListings, ...validListings, ...mine];
-        if (combinedRemote.length > 0) {
-          setEditions((prev) => mergeEditionsNonDestructive(prev, combinedRemote));
-        }
+        const minSol = getDevnetMode() ? 0 : 1;
+        const firestoreCancelledIds = listings
+          .filter((item) => item.status === 'cancelled')
+          .map((item) => item.id);
+        const allCancelledIds = Array.from(
+          new Set([...backendState.cancelledIds, ...firestoreCancelledIds])
+        );
+        const cancelledSet = new Set(allCancelledIds);
+
+        const validListings = listings.filter(
+          (item) =>
+            item.status !== 'cancelled' &&
+            !cancelledSet.has(item.id) &&
+            item.priceSol >= minSol
+        );
+        const activeMine = mine.filter((item) => !cancelledSet.has(item.id));
+        const combinedRemote = [...backendState.listings, ...validListings, ...activeMine];
+
+        // Always apply cancelled tombstones even when the active remote catalog is empty ([]),
+        // so deleting the last listing removes it across every other browser session while
+        // preserving user portfolio history, drafts, filters, and sequence watermarks.
+        setEditions((prev) => {
+          const withTombstones =
+            allCancelledIds.length > 0 ? applyCancelledTombstones(prev, allCancelledIds) : prev;
+          if (combinedRemote.length === 0) {
+            return withTombstones;
+          }
+          return applyCancelledTombstones(
+            mergeEditionsNonDestructive(withTombstones, combinedRemote),
+            allCancelledIds
+          );
+        });
 
         if (mints.length > 0) {
           setSelfMints((prev) => mergeEditionsNonDestructive(prev, mints));
@@ -413,7 +471,7 @@ function MarketplaceShell() {
         ledgerSyncInFlightRef.current = false;
       }
     },
-    [currentUser?.uid]
+    [currentUser?.uid, activeNetwork]
   );
 
   useEffect(() => {
@@ -834,6 +892,27 @@ function MarketplaceShell() {
               userName={userName}
               onAuthClick={handleAuthClick}
             />
+
+            {activeNetwork === 'devnet' && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="w-full border-b border-[#D97706]/35 bg-[#FEF3C7]/90 backdrop-blur-sm text-[#713F12] px-4 py-2"
+              >
+                <div className="mm-page-shell flex flex-wrap items-center justify-between gap-2 text-xs font-heading">
+                  <span className="font-semibold">
+                    DEVNET SANDBOX ACTIVE — Isolated listings, R2 devnet/ storage, and test SOL only. Switch your wallet extension to Devnet before signing.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setDevnetModeGlobal(false)}
+                    className="px-2.5 py-1 rounded-lg bg-[#713F12] text-[#FEF3C7] text-[11px] font-semibold hover:opacity-90 cursor-pointer shrink-0"
+                  >
+                    Exit to Mainnet
+                  </button>
+                </div>
+              </div>
+            )}
 
             <main className="flex-1">
               {route.kind === 'home' && (

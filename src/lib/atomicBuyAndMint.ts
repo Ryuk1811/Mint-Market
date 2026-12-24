@@ -38,22 +38,25 @@ import {
 } from './lazyMintVoucher';
 import {
   METAPLEX_CORE_PROTOCOL_FEE_LAMPORTS,
-  MIN_LISTING_LAMPORTS,
-  MIN_LISTING_PRICE_SOL,
   NATIVE_MARKER_RENT_LAMPORTS,
   PLATFORM_TREASURY_ADDRESS,
-  SELF_MINT_TOTAL_LAMPORTS,
-  SOLANA_CLUSTER_ID,
   SOLANA_MEMO_PROGRAM_ID,
   computeAtomicPriceSplit,
   computeSelfMintFeeSplit,
   estimateMarketBuyerOverhead,
+  getMinListingLamports,
+  getMinListingPriceSol,
   getSignerRpcUrl,
   getSolanaClusterId,
   getClientMarketplaceFeeBps,
   getClientTreasuryAddress,
   isValidSolanaAddress,
 } from './solanaConfig';
+import {
+  getExpectedGenesisHash,
+  getNetworkDisplayLabel,
+  type SolanaNetworkId,
+} from './networkNamespace';
 import { getFirebaseIdToken } from './firestoreLedger';
 import { fetchServerSecurityChallenge, secureApiJson } from './secureApiClient';
 import type {
@@ -156,6 +159,65 @@ function base64ToUint8(b64: string): Uint8Array {
   return out;
 }
 
+export const SOLANA_MAX_TX_BYTES = 1232;
+export const SOLANA_MAX_TX_BASE64_BYTES = 1644;
+
+function isUserRejectionError(err: unknown): boolean {
+  if (!err) return false;
+  if (typeof err === 'object' && 'code' in err) {
+    const code = (err as { code?: unknown }).code;
+    if (code === 4001 || code === 'ACTION_REJECTED') return true;
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  return /user rejected|rejected the request|declined|cancelled by user|canceled by user|approval denied/i.test(
+    msg
+  );
+}
+
+function bytesEqualExact(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function isNonZeroSignature(sig: Uint8Array | undefined): boolean {
+  if (!sig || sig.length !== 64) return false;
+  return sig.some((byte) => byte !== 0);
+}
+
+function assertTxWithinSolanaMtu(bytes: Uint8Array, label: string): void {
+  if (bytes.byteLength > SOLANA_MAX_TX_BYTES) {
+    const b64Len = Math.ceil(bytes.byteLength / 3) * 4;
+    throw new Error(
+      `${label} exceeded Solana's 1,232-byte transaction size limit (${bytes.byteLength} raw / ${b64Len} base64 bytes).`
+    );
+  }
+}
+
+function verifyCoSignedSignaturesPresent(
+  tx: VersionedTransaction,
+  expectedNonPayerPubkeys: readonly string[],
+  label = 'Server co-signature'
+): void {
+  const staticKeys = tx.message.staticAccountKeys;
+  const numRequired = tx.message.header.numRequiredSignatures;
+  for (const pubkey of expectedNonPayerPubkeys) {
+    const idx = staticKeys.findIndex((k) => k.toBase58() === pubkey);
+    if (idx < 0 || idx >= numRequired) {
+      throw new Error(
+        `Missing required server signature slot for ${pubkey.slice(0, 6)}... in ${label}.`
+      );
+    }
+    if (!isNonZeroSignature(tx.signatures[idx])) {
+      throw new Error(
+        `Missing required server signature for ${pubkey.slice(0, 6)}... in ${label}.`
+      );
+    }
+  }
+}
+
 function formatSimulationFailureMessage(
   err: unknown,
   logs: readonly string[] | null | undefined,
@@ -195,6 +257,10 @@ function formatSimulationFailureMessage(
     return `Transaction simulation failed: Instruction check rejected (${JSON.stringify(
       (err as { InstructionError: unknown }).InstructionError
     )}).`;
+  }
+
+  if (err instanceof Error && err.message.trim()) {
+    return `Transaction simulation failed: ${err.message.trim()}`;
   }
 
   return fallbackMessage;
@@ -238,66 +304,107 @@ function withWalletTimeout<T>(
 async function signAndBroadcastPartiallySignedTx(
   wallet: WalletContextState,
   connection: Connection,
-  tx: VersionedTransaction,
-  extraSigners?: Keypair[]
+  coSignedTx: VersionedTransaction,
+  requiredNonPayerPubkeys: readonly string[],
+  onStage?: (stage: AtomicEventStage, detail: string) => void
 ): Promise<string> {
-  // P0-1: Use signAndSendTransaction as primary path (wallet submits immediately after signing,
-  // preventing double-submission and stale blockhash issues).
-  // Phantom, Solflare, Backpack, Brave, Glow all support this via Wallet Standard.
-  // Use optional chaining for type-safe feature detection
-  const adapter = (wallet as unknown as { adapter?: { features?: Record<string, unknown> } }).adapter;
-  const hasSignAndSend = Boolean(
-    adapter?.features && 'solana:signAndSendTransaction' in adapter.features
-  );
+  // Snapshot pre-attached non-payer signatures (assetKeypair + server markers)
+  // and compiled message bytes BEFORE handing the transaction to the wallet.
+  // Never rebuild or strip server co-signatures, and never double-prompt if the
+  // user rejects approval.
+  verifyCoSignedSignaturesPresent(coSignedTx, requiredNonPayerPubkeys, 'pre-wallet transaction');
+  const preMsgBytes = coSignedTx.message.serialize();
+  const preSignatures = coSignedTx.signatures.map((s) => new Uint8Array(s));
+  const staticKeys = coSignedTx.message.staticAccountKeys;
 
-  if (hasSignAndSend && typeof (wallet as unknown as { signAndSendTransaction?: (tx: VersionedTransaction, opts?: { skipPreflight?: boolean; maxRetries?: number }) => Promise<string | { signature: string }> }).signAndSendTransaction === 'function') {
+  // Primary cross-wallet path (Phantom, Solflare, Backpack, Coinbase, Trust, Ledger):
+  // `signTransaction` returns the wallet-signed VersionedTransaction without
+  // dropping pre-attached signatures, letting us verify integrity before send.
+  if (typeof wallet.signTransaction === 'function') {
+    let walletSignedTx: VersionedTransaction;
     try {
-      // Wallet handles signing AND submission atomically - no manual sendRawTransaction
-      const result = await withWalletTimeout(
-        (wallet as unknown as { signAndSendTransaction: (tx: VersionedTransaction, opts?: { skipPreflight?: boolean; maxRetries?: number }) => Promise<string | { signature: string }> }).signAndSendTransaction(tx, { skipPreflight: false, maxRetries: 3 }),
+      walletSignedTx = await withWalletTimeout(
+        wallet.signTransaction(coSignedTx),
         'Wallet transaction approval'
       );
-      // signAndSendTransaction returns { signature: string } or just the signature string
-      return typeof result === 'string' ? result : result.signature;
     } catch (err) {
-      // If signAndSendTransaction fails, fall through to signTransaction + sendRawTransaction
-      console.warn('[Atomic] signAndSendTransaction failed, falling back to signTransaction:', err);
+      if (isUserRejectionError(err)) {
+        throw new Error('Wallet approval was declined.');
+      }
+      throw err;
+    }
+
+    const postMsgBytes = walletSignedTx.message.serialize();
+    if (!bytesEqualExact(preMsgBytes, postMsgBytes)) {
+      throw new Error(
+        'Your wallet modified a co-signed transaction before signing. Please try again with a standard Solana wallet approval.'
+      );
+    }
+
+    // If a quirky wallet adapter left the message untouched but zeroed a
+    // pre-attached non-payer signature slot, restore the verified bytes.
+    for (const pubkey of requiredNonPayerPubkeys) {
+      const idx = staticKeys.findIndex((k) => k.toBase58() === pubkey);
+      if (idx > 0 && idx < walletSignedTx.signatures.length) {
+        if (!isNonZeroSignature(walletSignedTx.signatures[idx]) && isNonZeroSignature(preSignatures[idx])) {
+          walletSignedTx.signatures[idx] = new Uint8Array(preSignatures[idx]);
+        }
+      }
+    }
+
+    verifyCoSignedSignaturesPresent(walletSignedTx, requiredNonPayerPubkeys, 'wallet-signed transaction');
+    const serialized = walletSignedTx.serialize();
+    assertTxWithinSolanaMtu(serialized, 'Signed transaction');
+
+    const feePayerSig =
+      walletSignedTx.signatures[0] && isNonZeroSignature(walletSignedTx.signatures[0])
+        ? bs58.encode(walletSignedTx.signatures[0])
+        : '';
+
+    onStage?.('broadcasting', 'Broadcasting transaction to Solana...');
+    try {
+      return await connection.sendRawTransaction(serialized, {
+        skipPreflight: false,
+        preflightCommitment: 'confirmed',
+        maxRetries: 3,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (feePayerSig && /already been processed/i.test(msg)) {
+        const statusRes = await connection
+          .getSignatureStatuses([feePayerSig], { searchTransactionHistory: true })
+          .catch(() => null);
+        const entry = statusRes?.value?.[0];
+        if (entry && !entry.err) {
+          return feePayerSig;
+        }
+      }
+      throw err;
     }
   }
 
-  // Fallback: signTransaction + manual sendRawTransaction (for wallets without signAndSendTransaction)
-  if (typeof wallet.signTransaction === 'function') {
-    const walletSignedTx = await withWalletTimeout(
-      wallet.signTransaction(tx),
-      'Wallet transaction signature'
-    );
-    if (extraSigners && extraSigners.length > 0) {
-      const missingAssetSigners = extraSigners.filter((signer) => {
-        const idx = walletSignedTx.message.staticAccountKeys.findIndex((k) =>
-          signer.publicKey.equals(k)
-        );
-        if (idx < 0 || idx >= walletSignedTx.signatures.length) return false;
-        return walletSignedTx.signatures[idx].every((byte) => byte === 0);
-      });
-      if (missingAssetSigners.length > 0) {
-        walletSignedTx.sign(missingAssetSigners);
+  // Fallback for wallets that only expose `sendTransaction` (without `signTransaction`).
+  // Intentionally omit `signers` so the adapter does NOT strip or re-sign
+  // the already-attached asset and server marker signatures.
+  if (typeof wallet.sendTransaction === 'function') {
+    onStage?.('broadcasting', 'Submitting transaction via your wallet...');
+    try {
+      return await withWalletTimeout(
+        wallet.sendTransaction(coSignedTx, connection, {
+          skipPreflight: false,
+          preflightCommitment: 'confirmed',
+          maxRetries: 3,
+        }),
+        'Wallet transaction approval'
+      );
+    } catch (err) {
+      if (isUserRejectionError(err)) {
+        throw new Error('Wallet approval was declined.');
       }
+      throw err;
     }
-    return await connection.sendRawTransaction(walletSignedTx.serialize(), {
-      skipPreflight: false,
-      maxRetries: 3,
-    });
   }
-  if (wallet.sendTransaction) {
-    return await withWalletTimeout(
-      wallet.sendTransaction(tx, connection, {
-        skipPreflight: false,
-        maxRetries: 3,
-        ...(extraSigners && extraSigners.length > 0 ? { signers: extraSigners } : {}),
-      }),
-      'Wallet transaction approval'
-    );
-  }
+
   throw new Error('Connected wallet does not support transaction signing.');
 }
 
@@ -621,8 +728,8 @@ export async function signLazyListingVoucher(input: SignLazyListingInput): Promi
   if (!isValidSolanaAddress(input.beneficiaryAddress)) {
     throw new Error('Enter a valid Solana wallet address.');
   }
-  if (!Number.isFinite(input.priceSol) || input.priceSol < MIN_LISTING_PRICE_SOL) {
-    throw new Error(`Minimum listing price is ${MIN_LISTING_PRICE_SOL.toFixed(2)} SOL.`);
+  if (!Number.isFinite(input.priceSol) || input.priceSol < getMinListingPriceSol()) {
+    throw new Error(`Minimum listing price is ${getMinListingPriceSol().toFixed(2)} SOL.`);
   }
 
   onStage?.('preparing', 'Preparing artwork metadata...');
@@ -651,7 +758,7 @@ export async function signLazyListingVoucher(input: SignLazyListingInput): Promi
   const nonce = bs58.encode(nonceBytes);
   const expiresAtUnix = Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 30;
   const priceLamports = Math.max(
-    MIN_LISTING_LAMPORTS,
+    getMinListingLamports(),
     Math.round(input.priceSol * LAMPORTS_PER_SOL)
   );
 
@@ -720,6 +827,26 @@ export async function signLazyListingVoucher(input: SignLazyListingInput): Promi
  *   7. Unfrozen 1-of-1 collectible creation (0% royalty)
  *   8. On-chain provenance record
  */
+async function verifyConnectionGenesisHash(
+  connection: Connection,
+  expectedNetwork: SolanaNetworkId
+): Promise<void> {
+  const expectedHash = getExpectedGenesisHash(expectedNetwork);
+  let actualHash: string;
+  try {
+    actualHash = await connection.getGenesisHash();
+  } catch {
+    throw new Error(
+      `Unable to verify active Solana cluster (${getNetworkDisplayLabel(expectedNetwork)}). Check your RPC connection and try again.`
+    );
+  }
+  if (actualHash !== expectedHash) {
+    throw new Error(
+      `Network mismatch: your active RPC connection does not match ${getNetworkDisplayLabel(expectedNetwork)}. Switch your wallet and network toggle to match.`
+    );
+  }
+}
+
 export async function buildAtomicBuyAndMintTransaction(
   params: AtomicBuyAndMintParams & {
     onStage?: (stage: AtomicEventStage, detail: string) => void;
@@ -731,13 +858,26 @@ export async function buildAtomicBuyAndMintTransaction(
     throw new Error('Connect a Solana wallet before purchasing.');
   }
 
+  const activeClusterForGenesis = getSolanaClusterId();
+  await verifyConnectionGenesisHash(connection, activeClusterForGenesis);
+
   const verification = await verifyCreatorVoucherSignature(voucher, creatorSignatureBase58);
   if (!verification.valid) {
     throw new Error('Listing verification failed. Refresh and try again.');
   }
 
-  if (voucher.priceLamports < MIN_LISTING_LAMPORTS) {
-    throw new Error(`Minimum listing price is ${MIN_LISTING_PRICE_SOL.toFixed(2)} SOL.`);
+  const activeCluster = getSolanaClusterId();
+  if (voucher.network !== activeCluster) {
+    const voucherLabel = voucher.network === 'devnet' ? 'Solana Devnet' : 'Solana Mainnet';
+    const activeLabel = activeCluster === 'devnet' ? 'Solana Devnet' : 'Solana Mainnet';
+    throw new Error(
+      `Network mismatch: this listing operates on ${voucherLabel}, while your toggle is on ${activeLabel}. Switch your network toggle and wallet to match.`
+    );
+  }
+
+  const requiredMinLamports = activeCluster === 'devnet' ? 0 : 1_000_000_000;
+  if (voucher.priceLamports < requiredMinLamports) {
+    throw new Error('Minimum listing price is 1.00 SOL.');
   }
 
   const buyerPubkey = wallet.publicKey;
@@ -749,7 +889,10 @@ export async function buildAtomicBuyAndMintTransaction(
   }
 
   const feeBps = params.marketplaceFeeBps ?? getClientMarketplaceFeeBps();
-  const split = computeAtomicPriceSplit(voucher.priceLamports / LAMPORTS_PER_SOL, feeBps, true);
+  const split =
+    voucher.priceLamports > 0
+      ? computeAtomicPriceSplit(voucher.priceLamports / LAMPORTS_PER_SOL, feeBps, true)
+      : { totalLamports: 0, marketplaceFeeLamports: 0, creatorPayoutLamports: 0 };
 
   const originSite =
     params.originSite ||
@@ -791,7 +934,7 @@ export async function buildAtomicBuyAndMintTransaction(
   });
 
   const paymentInstructions: TransactionInstruction[] = [];
-  if (!buyerPubkey.equals(beneficiaryPubkey)) {
+  if (split.creatorPayoutLamports > 0 && !buyerPubkey.equals(beneficiaryPubkey)) {
     paymentInstructions.push(
       SystemProgram.transfer({
         fromPubkey: buyerPubkey,
@@ -847,27 +990,16 @@ export async function buildAtomicBuyAndMintTransaction(
     metadataUri: prepared.permanentMetadataUri,
   });
 
-  // Unfrozen 1-of-1 Metaplex Core asset (ImmutableMetadata + concise Attributes; zero FreezeDelegate)
+  // Unfrozen 1-of-1 Metaplex Core asset (`ImmutableMetadata` only).
+  // All provenance attributes, origin site, SHA-256, and custom traits live in
+  // the immutable IPFS JSON referenced by `uri`, keeping every V0 transaction
+  // ~400+ bytes below Solana's 1,232-byte packet MTU.
   const coreMintBuilder = create(umi, {
     asset: umiAssetSigner,
     name: voucher.name,
     uri: prepared.permanentMetadataUri,
     owner: fromWeb3JsPublicKey(buyerPubkey),
-    plugins: [
-      { type: 'ImmutableMetadata' },
-      {
-        type: 'Attributes',
-        attributeList: [
-          { key: 'origin_platform', value: 'Mint Market' },
-          { key: 'origin_site', value: originSite },
-          { key: 'listing_id', value: voucher.listingId },
-          { key: 'supply', value: '1 of 1' },
-          { key: 'royalty', value: '0%' },
-          { key: 'freeze', value: 'Unfrozen' },
-          ...(params.sha256 ? [{ key: 'sha256', value: params.sha256.slice(0, 32) }] : []),
-        ],
-      },
-    ],
+    plugins: [{ type: 'ImmutableMetadata' }],
   });
 
   const memoIx = new TransactionInstruction({
@@ -893,11 +1025,13 @@ export async function buildAtomicBuyAndMintTransaction(
     recentBlockhash: '11111111111111111111111111111111', // placeholder for simulation
     instructions: [
       ComputeBudgetProgram.setComputeUnitLimit({ units: 420_000 }),
+      ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 25_000 }),
       ...atomicInstructions,
     ],
   }).compileToV0Message();
 
   const simTx = new VersionedTransaction(simMessage);
+  assertTxWithinSolanaMtu(simTx.serialize(), 'Purchase transaction');
   const simulation = await connection.simulateTransaction(simTx, {
     sigVerify: false,
     replaceRecentBlockhash: true,
@@ -926,10 +1060,42 @@ export async function buildAtomicBuyAndMintTransaction(
     assetKeypair.publicKey,
   ]);
 
+  let assetDataBytes = 420;
+  const simAccountDataB64 = simulation.value.accounts?.[0]?.data?.[0];
+  if (typeof simAccountDataB64 === 'string' && simAccountDataB64.length > 0) {
+    assetDataBytes = Math.max(256, atob(simAccountDataB64).length);
+  }
+  const coreRentLamports = await connection
+    .getMinimumBalanceForRentExemption(assetDataBytes)
+    .catch(() => 2_900_000);
+  const coreMintAndRentLamports = coreRentLamports + METAPLEX_CORE_PROTOCOL_FEE_LAMPORTS;
+
+  const feeEstimateMsg = new TransactionMessage({
+    payerKey: buyerPubkey,
+    recentBlockhash: '11111111111111111111111111111111',
+    instructions: [
+      ComputeBudgetProgram.setComputeUnitLimit({ units: computeUnitLimit }),
+      ComputeBudgetProgram.setComputeUnitPrice({ microLamports: priorityFeeMicroLamports }),
+      ...atomicInstructions,
+    ],
+  }).compileToV0Message();
+
+  const signerCount = 2 + markerPubkeys.length;
+  let baseSignatureFeeLamports = signerCount * 5_000;
+  try {
+    const feeProbe = await connection.getFeeForMessage(feeEstimateMsg, 'confirmed');
+    if (typeof feeProbe.value === 'number' && feeProbe.value > 0) {
+      baseSignatureFeeLamports = feeProbe.value;
+    }
+  } catch {
+    // Keep signerCount * 5_000 fallback
+  }
+
   const overheadEstimate = estimateMarketBuyerOverhead(voucher.priceLamports, {
-    signerCount: 2 + markerPubkeys.length,
+    signerCount: Math.max(1, Math.round(baseSignatureFeeLamports / 5_000)),
     computeUnitLimit,
     priorityMicroLamports: priorityFeeMicroLamports,
+    coreMintAndRentLamports,
     markerCount: markerPubkeys.length,
     markerRentLamports,
   });
@@ -945,15 +1111,13 @@ export async function buildAtomicBuyAndMintTransaction(
     );
   }
 
-  // P0-2: DO NOT fetch blockhash here. Blockhash will be fetched RIGHT BEFORE wallet signs
-  // (after server cosign) to prevent expiry during user signing (30-60s+).
-  // Return placeholder blockhash; the actual fresh blockhash is fetched in executeAtomicBuyAndMint
-  // after server cosign and immediately before wallet prompt.
+  // Final fresh blockhash + VersionedTransaction are built ONCE right before server
+  // cosigning inside `executeAtomicBuyAndMint`, preserving server marker co-signatures.
   return {
-    transaction: new VersionedTransaction(simMessage), // placeholder, rebuilt with fresh blockhash later
+    transaction: simTx,
     assetKeypair,
-    blockhash: '', // will be set fresh right before signing
-    lastValidBlockHeight: 0, // will be set fresh right before signing
+    blockhash: '',
+    lastValidBlockHeight: 0,
     estimatedUnits: computeUnitLimit,
     priorityFeeMicroLamports,
     creatorPayoutLamports: split.creatorPayoutLamports,
@@ -965,7 +1129,7 @@ export async function buildAtomicBuyAndMintTransaction(
     artworkMarkerPubkey: prepared.artworkMarkerPubkey,
     listingMarkerPubkey: prepared.listingMarkerPubkey,
     cosignPermitToken: prepared.cosignPermitToken,
-    atomicInstructions, // pass instructions for rebuild
+    atomicInstructions,
     computeUnitLimit,
   };
 }
@@ -1033,55 +1197,107 @@ async function confirmTransactionWithWsFallback(
   }
 }
 
-// P2-3: Retry with fresh blockhash if blockheight exceeded
 async function confirmWithRetry(
   connection: Connection,
   signature: string,
   blockhash: string,
   lastValidBlockHeight: number,
-  onStage?: (stage: AtomicEventStage, detail: string) => void
+  _onStage?: (stage: AtomicEventStage, detail: string) => void
 ): Promise<void> {
-  try {
-    await confirmTransactionWithWsFallback(connection, signature, blockhash, lastValidBlockHeight);
-  } catch (err) {
-    // Check if blockheight was exceeded - if so, retry with fresh blockhash
-    const errMsg = err instanceof Error ? err.message : String(err);
-    const isBlockheightExceeded = errMsg.includes('blockheight') || errMsg.includes('Blockheight') || errMsg.includes('lastValidBlockHeight');
-    
-    if (!isBlockheightExceeded) {
-      // Not a blockheight issue - rethrow
-      throw err;
+  // Check status first — handles fast confirmations and "already been processed"
+  const checkLanded = async (): Promise<'confirmed' | 'failed' | 'pending'> => {
+    try {
+      const res = await connection.getSignatureStatuses([signature], {
+        searchTransactionHistory: true,
+      });
+      const entry = res?.value?.[0];
+      if (!entry) return 'pending';
+      if (entry.err) {
+        throw new Error(`Transaction failed on Solana: ${JSON.stringify(entry.err)}`);
+      }
+      if (
+        entry.confirmationStatus === 'confirmed' ||
+        entry.confirmationStatus === 'finalized'
+      ) {
+        return 'confirmed';
+      }
+      return 'pending';
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith('Transaction failed on Solana:')) {
+        throw err;
+      }
+      return 'pending';
     }
+  };
 
-    onStage?.('confirming', 'Blockhash expired, retrying with fresh blockhash...');
-    
-    // Poll for blockheight to exceed lastValidBlockHeight
-    let currentBlockheight = await connection.getBlockHeight('confirmed');
-    while (currentBlockheight <= lastValidBlockHeight) {
-      await new Promise(resolve => setTimeout(resolve, 500));
-      currentBlockheight = await connection.getBlockHeight('confirmed');
-    }
-    
-    // Fetch fresh blockhash
-    const { blockhash: freshBlockhash, lastValidBlockHeight: freshLastValidBlockHeight } = await connection.getLatestBlockhash('finalized');
-    
-    // Note: We cannot re-sign without the wallet, so this retry path requires
-    // the wallet to sign again. For now, we throw with a special flag indicating
-    // the transaction may have landed and a fresh blockhash is needed.
-    // In a full implementation, we'd need to re-prompt the wallet.
-    const retryErr = new Error('Blockhash expired during confirmation. Please retry the transaction.');
-    (retryErr as Error & { needsFreshBlockhash?: boolean; lastValidBlockHeight?: number }).needsFreshBlockhash = true;
-    (retryErr as Error & { needsFreshBlockhash?: boolean; lastValidBlockHeight?: number }).lastValidBlockHeight = freshLastValidBlockHeight;
-    throw retryErr;
+  const immediate = await checkLanded();
+  if (immediate === 'confirmed') return;
+
+  const deadlineMs = Date.now() + 90_000;
+  try {
+    await Promise.race([
+      confirmTransactionWithWsFallback(connection, signature, blockhash, lastValidBlockHeight),
+      new Promise<void>((resolve, reject) => {
+        const poll = async () => {
+          while (Date.now() < deadlineMs) {
+            await new Promise((r) => setTimeout(r, 2_000));
+            try {
+              const st = await checkLanded();
+              if (st === 'confirmed') {
+                resolve();
+                return;
+              }
+            } catch (statusErr) {
+              reject(statusErr);
+              return;
+            }
+            try {
+              const currentHeight = await connection.getBlockHeight('confirmed');
+              if (currentHeight > lastValidBlockHeight) {
+                const finalCheck = await checkLanded();
+                if (finalCheck === 'confirmed') {
+                  resolve();
+                  return;
+                }
+                reject(
+                  new Error(
+                    'Transaction expired before confirmation. Check your wallet activity before retrying.'
+                  )
+                );
+                return;
+              }
+            } catch {
+              // Ignore transient blockheight poll error and continue until deadline
+            }
+          }
+          const lastCheck = await checkLanded();
+          if (lastCheck === 'confirmed') {
+            resolve();
+            return;
+          }
+          reject(
+            new Error(
+              'Confirmation timed out. Your transaction may still finalize — check your wallet activity before retrying.'
+            )
+          );
+        };
+        void poll();
+      }),
+    ]);
+  } catch (err) {
+    // Final status check before propagating error so a landed tx never looks failed
+    const recheck = await checkLanded().catch(() => 'pending' as const);
+    if (recheck === 'confirmed') return;
+    throw err;
   }
 }
 
 /**
  * Executes the complete single-approval Buy & Mint flow:
- * 1. Prepares permanent artwork metadata record and checks duplicate locks in-memory
- * 2. Builds single transaction (8.1% Treasury + 91.9% Creator + Uniqueness locks + Unfrozen 1-of-1)
- * 3. Server verifies instructions and co-signs
- * 4. Prompts buyer wallet once and confirms on Solana
+ * 1. Prepares permanent artwork metadata record and checks duplicate locks
+ * 2. Builds & simulates single compact V0 transaction (<= 1,232 bytes)
+ * 3. Fetches fresh confirmed blockhash ONCE, signs asset keypair, gets server marker co-signatures
+ * 4. Verifies server signatures remain attached and sends THAT EXACT transaction to the wallet
  */
 export async function executeAtomicBuyAndMint(
   params: AtomicBuyAndMintParams & {
@@ -1095,10 +1311,29 @@ export async function executeAtomicBuyAndMint(
 
   const built = await buildAtomicBuyAndMintTransaction(params);
 
+  // Fetch fresh confirmed blockhash RIGHT BEFORE server cosign so the exact
+  // message that the server co-signs goes straight to the wallet unmodified.
   onStage?.('signing', 'Validating purchase transaction...');
+  const { blockhash: freshBlockhash, lastValidBlockHeight } =
+    await connection.getLatestBlockhash('confirmed');
+
+  const finalMessage = new TransactionMessage({
+    payerKey: wallet.publicKey,
+    recentBlockhash: freshBlockhash,
+    instructions: [
+      ComputeBudgetProgram.setComputeUnitLimit({ units: built.computeUnitLimit }),
+      ComputeBudgetProgram.setComputeUnitPrice({ microLamports: built.priorityFeeMicroLamports }),
+      ...built.atomicInstructions,
+    ],
+  }).compileToV0Message();
+
+  const finalUnsignedTx = new VersionedTransaction(finalMessage);
+  assertTxWithinSolanaMtu(finalUnsignedTx.serialize(), 'Purchase transaction');
+  finalUnsignedTx.sign([built.assetKeypair]);
+
   const cosigned = await cosignAtomicTxOnServer({
     mode: 'market-buy',
-    transaction: built.transaction,
+    transaction: finalUnsignedTx,
     listingId: voucher.listingId,
     sha256: params.sha256 ?? voucher.sha256,
     buyerOrCreatorPubkey: wallet.publicKey.toBase58(),
@@ -1113,38 +1348,22 @@ export async function executeAtomicBuyAndMint(
   const coSignedTx = VersionedTransaction.deserialize(
     base64ToUint8(cosigned.coSignedTransactionBase64)
   );
-
-  // P0-2: Fetch fresh blockhash RIGHT BEFORE wallet signs (after server cosign)
-  // This prevents blockhash expiry during user signing (30-60s+)
-  onStage?.('signing', 'Preparing transaction for approval...');
-  const { blockhash: freshBlockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('finalized');
-  
-  // Rebuild transaction with fresh blockhash and priority fee
-  const finalMessage = new TransactionMessage({
-    payerKey: wallet.publicKey,
-    recentBlockhash: freshBlockhash,
-    instructions: [
-      ComputeBudgetProgram.setComputeUnitLimit({ units: built.computeUnitLimit }),
-      ComputeBudgetProgram.setComputeUnitPrice({ microLamports: built.priorityFeeMicroLamports }),
-      ...built.atomicInstructions,
-    ],
-  }).compileToV0Message();
-
-  const transactionToSign = new VersionedTransaction(finalMessage);
-  transactionToSign.sign([built.assetKeypair]);
+  const markerPubkeys = Array.from(
+    new Set([built.artworkMarkerPubkey, built.listingMarkerPubkey].filter(Boolean) as string[])
+  );
+  const requiredNonPayerPubkeys = [built.assetKeypair.publicKey.toBase58(), ...markerPubkeys];
+  verifyCoSignedSignaturesPresent(coSignedTx, requiredNonPayerPubkeys, 'server co-signed purchase');
 
   onStage?.('signing', 'Approve the purchase in your wallet...');
-  const txSignature = await signAndBroadcastPartiallySignedTx(wallet, connection, transactionToSign, [
-    built.assetKeypair,
-  ]);
-
-  onStage?.(
-    'broadcasting',
-    `Transaction submitted (${txSignature.slice(0, 8)}...); waiting for confirmation...`
+  const txSignature = await signAndBroadcastPartiallySignedTx(
+    wallet,
+    connection,
+    coSignedTx,
+    requiredNonPayerPubkeys,
+    onStage
   );
-  onStage?.('confirming', 'Confirming on Solana...');
 
-  // P2-3: Retry with fresh blockhash if blockheight exceeded
+  onStage?.('confirming', 'Confirming on Solana...');
   await confirmWithRetry(connection, txSignature, freshBlockhash, lastValidBlockHeight, onStage);
 
   onStage?.('committed', 'Purchase confirmed on Solana.');
@@ -1219,6 +1438,8 @@ export async function executeCreatorSelfMint(
     throw new Error('Unable to verify platform settlement destination.');
   }
 
+  await verifyConnectionGenesisHash(connection, getSolanaClusterId());
+
   onStage?.('preparing', 'Preparing artwork metadata...');
   const metadata = buildStandardMetadataPayload({
     origin: params.origin,
@@ -1281,27 +1502,15 @@ export async function executeCreatorSelfMint(
     secretKey: fromWeb3JsKeypair(assetKeypair).secretKey,
   };
 
-  // Unfrozen 1-of-1 Metaplex Core asset (ImmutableMetadata + Attributes ONLY)
+  // Unfrozen 1-of-1 Metaplex Core asset (`ImmutableMetadata` only).
+  // All provenance attributes, origin site, SHA-256, and custom traits live in
+  // the immutable IPFS JSON referenced by `uri`, keeping the transaction compact.
   const builder = create(umi, {
     asset: umiAssetSigner,
     name: params.name.trim().slice(0, 32),
     uri: prepared.permanentMetadataUri,
     owner: fromWeb3JsPublicKey(creatorPubkey),
-    plugins: [
-      { type: 'ImmutableMetadata' },
-      {
-        type: 'Attributes',
-        attributeList: [
-          { key: 'origin_platform', value: 'Mint Market' },
-          { key: 'origin_site', value: safeOrigin },
-          { key: 'listing_id', value: params.listingId },
-          { key: 'supply', value: '1 of 1' },
-          { key: 'royalty', value: '0%' },
-          { key: 'freeze', value: 'Unfrozen' },
-          { key: 'sha256', value: params.sha256.slice(0, 32) },
-        ],
-      },
-    ],
+    plugins: [{ type: 'ImmutableMetadata' }],
   });
 
   const markerInstructions = markerPubkeys.map((markerAddress) =>
@@ -1332,16 +1541,23 @@ export async function executeCreatorSelfMint(
     recentBlockhash: '11111111111111111111111111111111', // placeholder for simulation
     instructions: [
       ComputeBudgetProgram.setComputeUnitLimit({ units: 320_000 }),
-      SystemProgram.transfer({
-        fromPubkey: creatorPubkey,
-        toPubkey: treasuryPubkey,
-        lamports: 1_000_000,
-      }),
+      ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 25_000 }),
+      ...(creatorPubkey.equals(treasuryPubkey)
+        ? []
+        : [
+            SystemProgram.transfer({
+              fromPubkey: creatorPubkey,
+              toPubkey: treasuryPubkey,
+              lamports: 19_000_000,
+            }),
+          ]),
       ...coreAndMarkerInstructions,
     ],
   }).compileToV0Message();
 
-  const simulation = await connection.simulateTransaction(new VersionedTransaction(simMessage), {
+  const simTx = new VersionedTransaction(simMessage);
+  assertTxWithinSolanaMtu(simTx.serialize(), 'Self-mint transaction');
+  const simulation = await connection.simulateTransaction(simTx, {
     sigVerify: false,
     replaceRecentBlockhash: true,
     accounts: {
@@ -1399,13 +1615,10 @@ export async function executeCreatorSelfMint(
   });
 
   const creatorBalance = await connection.getBalance(creatorPubkey, 'confirmed');
-  if (creatorBalance < feeSplit.totalOverheadLamports) {
+  if (creatorBalance < feeSplit.totalOverheadLamports + feeSplit.netPlatformFeeLamports) {
     throw new Error(
-      `Insufficient SOL balance. Minting requires ~${(
-        feeSplit.totalOverheadLamports / LAMPORTS_PER_SOL
-      ).toFixed(5)} SOL for network fees, artwork rent, and the platform fee; ` +
-        `wallet holds ${(creatorBalance / LAMPORTS_PER_SOL).toFixed(5)} SOL. ` +
-        `Aim for at least 0.025 SOL to cover the 0.0250 SOL all-in mint budget.`
+      `Insufficient SOL balance. Minting requires ~0.02500 SOL total (network fees, artwork rent, and platform fee); ` +
+        `wallet holds ${(creatorBalance / LAMPORTS_PER_SOL).toFixed(5)} SOL.`
     );
   }
 
@@ -1425,10 +1638,15 @@ export async function executeCreatorSelfMint(
     ...coreAndMarkerInstructions,
   ];
 
-  // Build placeholder transaction for cosigning (blockhash will be refreshed before signing)
-  const placeholderMessage = new TransactionMessage({
+  // Fetch fresh confirmed blockhash ONCE right before server cosigning so the exact
+  // server co-signed transaction goes unmodified to the wallet.
+  onStage?.('signing', 'Validating mint transaction...');
+  const { blockhash: freshBlockhash, lastValidBlockHeight } =
+    await connection.getLatestBlockhash('confirmed');
+
+  const finalMessage = new TransactionMessage({
     payerKey: creatorPubkey,
-    recentBlockhash: '11111111111111111111111111111111',
+    recentBlockhash: freshBlockhash,
     instructions: [
       ComputeBudgetProgram.setComputeUnitLimit({ units: computeUnitLimit }),
       ComputeBudgetProgram.setComputeUnitPrice({ microLamports: priorityFeeMicroLamports }),
@@ -1436,10 +1654,10 @@ export async function executeCreatorSelfMint(
     ],
   }).compileToV0Message();
 
-  const transaction = new VersionedTransaction(placeholderMessage);
+  const transaction = new VersionedTransaction(finalMessage);
+  assertTxWithinSolanaMtu(transaction.serialize(), 'Self-mint transaction');
   transaction.sign([assetKeypair]);
 
-  onStage?.('signing', 'Validating mint transaction...');
   const cosigned = await cosignAtomicTxOnServer({
     mode: 'self-mint',
     transaction,
@@ -1456,32 +1674,17 @@ export async function executeCreatorSelfMint(
   const coSignedTx = VersionedTransaction.deserialize(
     base64ToUint8(cosigned.coSignedTransactionBase64)
   );
+  const requiredNonPayerPubkeys = [assetKeypair.publicKey.toBase58(), ...markerPubkeys];
+  verifyCoSignedSignaturesPresent(coSignedTx, requiredNonPayerPubkeys, 'server co-signed mint');
 
-  // P0-2: Fetch fresh blockhash RIGHT BEFORE wallet signs (after server cosign)
-  onStage?.('signing', 'Preparing transaction for approval...');
-  const { blockhash: freshBlockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('finalized');
-
-  // Rebuild transaction with fresh blockhash
-  const finalMessage = new TransactionMessage({
-    payerKey: creatorPubkey,
-    recentBlockhash: freshBlockhash,
-    instructions: [
-      ComputeBudgetProgram.setComputeUnitLimit({ units: computeUnitLimit }),
-      ComputeBudgetProgram.setComputeUnitPrice({ microLamports: priorityFeeMicroLamports }),
-      ...finalInstructions,
-    ],
-  }).compileToV0Message();
-
-  const transactionToSign = new VersionedTransaction(finalMessage);
-  transactionToSign.sign([assetKeypair]);
-
-  onStage?.(
-    'signing',
-    'Approve the mint transaction in your wallet...'
+  onStage?.('signing', 'Approve the mint transaction in your wallet...');
+  const txSignature = await signAndBroadcastPartiallySignedTx(
+    wallet,
+    connection,
+    coSignedTx,
+    requiredNonPayerPubkeys,
+    onStage
   );
-  const txSignature = await signAndBroadcastPartiallySignedTx(wallet, connection, transactionToSign, [
-    assetKeypair,
-  ]);
 
   onStage?.('confirming', 'Confirming artwork on Solana...');
   await confirmWithRetry(connection, txSignature, freshBlockhash, lastValidBlockHeight, onStage);

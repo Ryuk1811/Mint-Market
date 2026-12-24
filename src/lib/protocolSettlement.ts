@@ -41,13 +41,19 @@ import {
   DEFAULT_MAINNET_RPC_URL,
   ED25519_PROGRAM_ID,
   MARKETPLACE_FEE_BPS,
-  MIN_LISTING_LAMPORTS,
   MPL_CORE_PROGRAM_ID,
   PLATFORM_TREASURY_ADDRESS,
   SELF_MINT_TOTAL_LAMPORTS,
   SOLANA_MEMO_PROGRAM_ID,
   computeAtomicPriceSplit,
 } from './solanaConfig';
+import {
+  getFirestoreCollections,
+  getMinLamportsForNetwork,
+  getMinPriceSolForNetwork,
+  normalizeSolanaNetwork,
+  type SolanaNetworkId,
+} from './networkNamespace';
 
 const COMPUTE_BUDGET_PROGRAM_ID = new PublicKey(
   'ComputeBudget111111111111111111111111111111'
@@ -224,7 +230,8 @@ export async function derivePlatformCosignerKeypair(secret: string): Promise<Key
 export async function deriveDeterministicMarkerKeypair(
   secret: string,
   kind: 'artwork' | 'listing',
-  identifier: string
+  identifier: string,
+  network: SolanaNetworkId = 'mainnet-beta'
 ): Promise<Keypair> {
   const cleanSecret = secret.trim();
   if (!cleanSecret) {
@@ -234,10 +241,13 @@ export async function deriveDeterministicMarkerKeypair(
   if (!cleanId) {
     throw new Error(`Missing ${kind} identifier for Marker derivation.`);
   }
-  const seed = await hmacSha256(
-    cleanSecret,
-    `MINT_MARKET_MARKER_V1:${kind}:${cleanId}`
-  );
+  // Keep V1 unchanged for Mainnet backward-compatibility; domain-separate Devnet
+  // with V2 so test mints can never collide with or block Mainnet artworks.
+  const seedInput =
+    network === 'devnet'
+      ? `MINT_MARKET_MARKER_V2:devnet:${kind}:${cleanId}`
+      : `MINT_MARKET_MARKER_V1:${kind}:${cleanId}`;
+  const seed = await hmacSha256(cleanSecret, seedInput);
   return Keypair.fromSeed(seed);
 }
 
@@ -264,27 +274,18 @@ export async function signPlatformLazyMintVoucher(
   };
 }
 
-export const CANONICAL_HELIUS_API_KEY = 'a20048a9-7d12-414e-9c58-5670f3fe81e0';
-/**
- * @deprecated Helius is no longer used for RPC. Retained only as a legacy
- * constant reference; all RPC traffic routes through the 4-tier failover in
- * credentials.ts (Alchemy → Pocket Network → PublicNode → Official Solana RPC).
- */
 export const CANONICAL_HELIUS_RPC_URL =
   'https://solana-mainnet.publicnode.com';
 export const CANONICAL_EXTRNODE_RPC_URL = 'https://solana-mainnet.rpc.extrnode.com';
 export const CANONICAL_PUBLICNODE_RPC_URL = 'https://solana-mainnet.publicnode.com';
 export const CANONICAL_HELIUS_WEBHOOK_ID = '0a5b1bb0-6a78-41a4-9a36-f0346d819801';
-export const CANONICAL_HELIUS_WEBHOOK_SECRET = 'MintMarket';
-export const CANONICAL_COSIGNER_SECRET =
-  '47b1a5e89c6d5a588b9e4d2f9f8bd054b4f9b67bad4369b0b7e8ca7aed14475e';
 
 export function resolveCanonicalCosignerSecret(env?: {
   MARKETPLACE_COSIGNER_SECRET?: string;
 }): string {
   const creds = resolveCredentials(env as CredentialEnv);
   const configured = env?.MARKETPLACE_COSIGNER_SECRET?.trim() || creds.marketplace.cosignerSecret;
-  return configured || CANONICAL_COSIGNER_SECRET;
+  return configured || '';
 }
 
 export function resolveCanonicalHeliusWebhookSecret(env?: {
@@ -292,7 +293,7 @@ export function resolveCanonicalHeliusWebhookSecret(env?: {
 }): string {
   const creds = resolveCredentials(env as CredentialEnv);
   const configured = env?.HELIUS_WEBHOOK_SECRET?.trim() || creds.helius.webhookSecret;
-  return configured || CANONICAL_HELIUS_WEBHOOK_SECRET;
+  return configured || '';
 }
 
 export interface ServerRpcEndpoint {
@@ -765,7 +766,8 @@ export async function verifyTransactionSettlementOnChain(
 export async function checkFirestoreSha256Exists(
   projectId: string,
   sha256: string,
-  excludeListingId?: string
+  excludeListingId?: string,
+  network: SolanaNetworkId = 'mainnet-beta'
 ): Promise<{ duplicate: boolean; status?: string; listingId?: string }> {
   const cleanHash = sha256.trim().toLowerCase();
   if (!cleanHash || !/^[a-f0-9]{64}$/.test(cleanHash)) {
@@ -776,13 +778,14 @@ export async function checkFirestoreSha256Exists(
     const endpoint = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
       projectId || 'mintmarket1'
     )}/databases/(default)/documents:runQuery`;
+    const collectionId = getFirestoreCollections(network).listings;
 
     const resp = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         structuredQuery: {
-          from: [{ collectionId: 'lazy_listings' }],
+          from: [{ collectionId }],
           where: {
             fieldFilter: {
               field: { fieldPath: 'sha256' },
@@ -824,6 +827,55 @@ export async function checkFirestoreSha256Exists(
   }
 }
 
+export type EffectiveCluster = SolanaNetworkId;
+
+/**
+ * Resolves the active Solana cluster for a request on the unified `mintmarket.org`
+ * domain.
+ *
+ * Security guarantee: Devnet requests (`X-MM-Network: devnet`) are ALWAYS bound
+ * strictly to isolated Devnet resources (`devnet_lazy_listings`, `devnet/` R2 prefix,
+ * `MINT_MARKET_MARKER_V2:devnet:` markers, Devnet RPC). Mainnet listings are bound
+ * inside their signed Ed25519 voucher (`network: 'mainnet-beta'`) and stored in
+ * `lazy_listings`, so a client header can NEVER settle, prepare, or downgrade a
+ * Mainnet listing on Devnet.
+ */
+export function resolveEffectiveClusterEnv<
+  T extends {
+    SOLANA_NETWORK?: string;
+    ALLOW_DEVNET_HEADER?: string;
+    NODE_ENV?: string;
+  },
+>(
+  env: T,
+  requestedNetworkHeader?: string | string[] | null,
+  _options?: { isLocalDevServer?: boolean }
+): {
+  network: EffectiveCluster;
+  env: T & { SOLANA_NETWORK: EffectiveCluster };
+  minListingPriceSol: number;
+  minListingLamports: number;
+  headerOverrideAccepted: boolean;
+} {
+  const baseNetwork: EffectiveCluster = normalizeSolanaNetwork(env.SOLANA_NETWORK);
+  const rawHeader = Array.isArray(requestedNetworkHeader)
+    ? requestedNetworkHeader[0]
+    : requestedNetworkHeader;
+  const req = typeof rawHeader === 'string' ? rawHeader.trim().toLowerCase() : '';
+  const hasExplicitHeader = req === 'devnet' || req === 'mainnet-beta';
+  const effectiveNetwork: EffectiveCluster = hasExplicitHeader
+    ? (req as EffectiveCluster)
+    : baseNetwork;
+
+  return {
+    network: effectiveNetwork,
+    env: { ...env, SOLANA_NETWORK: effectiveNetwork },
+    minListingPriceSol: getMinPriceSolForNetwork(effectiveNetwork),
+    minListingLamports: getMinLamportsForNetwork(effectiveNetwork),
+    headerOverrideAccepted: hasExplicitHeader && effectiveNetwork !== baseNetwork,
+  };
+}
+
 export type AuditTransactionInput =
   | {
       mode: 'market-buy';
@@ -831,6 +883,7 @@ export type AuditTransactionInput =
       expectedBuyerPubkey: string;
       expectedMetadataUri: string;
       expectedMarkerPubkeys: readonly string[];
+      expectedNetwork?: EffectiveCluster;
       voucher: LazyMintVoucher;
       creatorSignatureBase58: string;
       platformCosignerPubkey?: string;
@@ -841,6 +894,7 @@ export type AuditTransactionInput =
       expectedCreatorPubkey: string;
       expectedMetadataUri: string;
       expectedMarkerPubkeys: readonly string[];
+      expectedNetwork?: EffectiveCluster;
       expectedOverheadLamports: number;
     };
 
@@ -1085,6 +1139,12 @@ export async function inspectAndAuditAtomicTransaction(
     if (ed25519AuditError) {
       return { valid: false, reason: 'Listing verification failed.' };
     }
+    if (input.expectedNetwork && input.voucher.network !== input.expectedNetwork) {
+      return {
+        valid: false,
+        reason: `Network mismatch: voucher is for ${input.voucher.network}, server expects ${input.expectedNetwork}.`,
+      };
+    }
     const voucherCheck = await verifyCreatorVoucherSignature(
       input.voucher,
       input.creatorSignatureBase58
@@ -1092,29 +1152,41 @@ export async function inspectAndAuditAtomicTransaction(
     if (!voucherCheck.valid) {
       return { valid: false, reason: 'Invalid listing verification.' };
     }
-    if (input.voucher.priceLamports < MIN_LISTING_LAMPORTS) {
+    const requiredMinLamports = getMinLamportsForNetwork(input.voucher.network);
+    if (input.voucher.priceLamports < requiredMinLamports) {
       return { valid: false, reason: 'Minimum listing price is 1.00 SOL.' };
     }
     if (hasEd25519Verify && ed25519AuditError) {
       return { valid: false, reason: ed25519AuditError };
     }
 
-    const split = computeAtomicPriceSplit(
-      input.voucher.priceLamports / LAMPORTS_PER_SOL,
-      MARKETPLACE_FEE_BPS,
-      true
-    );
+    const split =
+      input.voucher.priceLamports > 0
+        ? computeAtomicPriceSplit(
+            input.voucher.priceLamports / LAMPORTS_PER_SOL,
+            MARKETPLACE_FEE_BPS,
+            true
+          )
+        : { totalLamports: 0, marketplaceFeeLamports: 0, creatorPayoutLamports: 0 };
 
     const beneficiaryIsBuyer = input.voucher.beneficiary === expectedPayer;
     const treasuryIsBuyer = PLATFORM_TREASURY_ADDRESS === expectedPayer;
 
-    if (!beneficiaryIsBuyer && beneficiaryTransferLamports < BigInt(split.creatorPayoutLamports)) {
+    if (
+      split.creatorPayoutLamports > 0 &&
+      !beneficiaryIsBuyer &&
+      beneficiaryTransferLamports < BigInt(split.creatorPayoutLamports)
+    ) {
       return {
         valid: false,
         reason: 'Creator payout amount does not match listing price.',
       };
     }
-    if (!treasuryIsBuyer && treasuryTransferLamports < BigInt(split.marketplaceFeeLamports)) {
+    if (
+      split.marketplaceFeeLamports > 0 &&
+      !treasuryIsBuyer &&
+      treasuryTransferLamports < BigInt(split.marketplaceFeeLamports)
+    ) {
       return {
         valid: false,
         reason: 'Platform fee amount does not match listing price.',

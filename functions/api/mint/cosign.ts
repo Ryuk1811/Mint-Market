@@ -16,6 +16,7 @@ import {
   derivePlatformCosignerKeypair,
   inspectAndAuditAtomicTransaction,
   resolveCanonicalCosignerSecret,
+  resolveEffectiveClusterEnv,
   resolveServerRpcEndpoints,
 } from '../../../src/lib/protocolSettlement';
 import { buildCorsHeaders, consumeSingleUseReplayKey } from '../../../src/lib/securityEdge';
@@ -128,11 +129,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }
   }
 
-  if (!isMintMarketIpfsUri(data.expectedMetadataUri, env.SITE_ORIGIN)) {
+  const cluster = resolveEffectiveClusterEnv(env, request.headers.get('X-MM-Network'));
+  if (!isMintMarketIpfsUri(data.expectedMetadataUri, env.SITE_ORIGIN, cluster.network)) {
     return bodyState.respondJson(
       {
         ok: false,
-        error: 'Artwork metadata record link is invalid.',
+        error: 'Artwork metadata record link does not match the active Solana network.',
       },
       400
     );
@@ -142,17 +144,33 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   const markerKeypairs: Keypair[] = [];
   if (sha) {
-    markerKeypairs.push(await deriveDeterministicMarkerKeypair(cosignerSecret, 'artwork', sha));
+    markerKeypairs.push(
+      await deriveDeterministicMarkerKeypair(cosignerSecret, 'artwork', sha, cluster.network)
+    );
   } else {
     markerKeypairs.push(
-      await deriveDeterministicMarkerKeypair(cosignerSecret, 'listing', data.listingId)
+      await deriveDeterministicMarkerKeypair(
+        cosignerSecret,
+        'listing',
+        data.listingId,
+        cluster.network
+      )
     );
   }
 
   const expectedMarkerPubkeys = Array.from(
     new Set(markerKeypairs.map((k) => k.publicKey.toBase58()))
   );
-  const rpcEndpoints = resolveServerRpcEndpoints(env);
+  const rpcEndpoints = resolveServerRpcEndpoints(cluster.env);
+  if (data.mode === 'market-buy' && data.voucher && data.voucher.network !== cluster.network) {
+    return bodyState.respondJson(
+      {
+        ok: false,
+        error: `Network mismatch: voucher is for ${data.voucher.network}, while this server is operating on ${cluster.network}.`,
+      },
+      409
+    );
+  }
   const markerCheck = await checkMarkersAvailableOnChain(rpcEndpoints, expectedMarkerPubkeys);
   if (!markerCheck.available) {
     return bodyState.respondJson(
@@ -179,6 +197,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
             expectedBuyerPubkey: data.buyerOrCreatorPubkey,
             expectedMetadataUri: data.expectedMetadataUri,
             expectedMarkerPubkeys,
+            expectedNetwork: cluster.network,
             voucher: data.voucher,
             creatorSignatureBase58: data.creatorSignatureBase58,
             platformCosignerPubkey: cosignerKp.publicKey.toBase58(),
@@ -197,6 +216,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
             expectedCreatorPubkey: data.buyerOrCreatorPubkey,
             expectedMetadataUri: data.expectedMetadataUri,
             expectedMarkerPubkeys,
+            expectedNetwork: cluster.network,
             expectedOverheadLamports: data.selfMintOverheadLamports,
           });
         })();

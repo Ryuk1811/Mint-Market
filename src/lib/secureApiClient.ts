@@ -8,6 +8,7 @@
  */
 
 import { getToken, type AppCheck } from 'firebase/app-check';
+import { getNetwork } from './devnetState';
 import {
   E2EE_HEADER_NAME,
   openE2eeJsonResponse,
@@ -134,7 +135,10 @@ export async function fetchServerSecurityChallenge(
     {
       method: 'GET',
       cache: 'no-store',
-      headers: appCheckHeaders,
+      headers: {
+        'X-MM-Network': getNetwork(),
+        ...appCheckHeaders,
+      },
     },
     10_000
   );
@@ -166,6 +170,7 @@ export async function secureApiJson<T = unknown>(
   }
 ): Promise<{ ok: boolean; status: number; data: T }> {
   const appCheckHeaders = await getClientAppCheckHeader();
+  const networkHeader = { 'X-MM-Network': getNetwork() };
   const pathname = url.startsWith('http') ? new URL(url).pathname : url.split('?')[0];
 
   const keyBundle = await getServerE2eeKey(false);
@@ -186,6 +191,7 @@ export async function secureApiJson<T = unknown>(
           headers: {
             'Content-Type': 'application/json',
             [E2EE_HEADER_NAME]: '1',
+            ...networkHeader,
             ...appCheckHeaders,
             ...(options.headers ?? {}),
           },
@@ -239,6 +245,7 @@ export async function secureApiJson<T = unknown>(
       method: options.method,
       headers: {
         'Content-Type': 'application/json',
+        ...networkHeader,
         ...appCheckHeaders,
         ...(options.headers ?? {}),
       },

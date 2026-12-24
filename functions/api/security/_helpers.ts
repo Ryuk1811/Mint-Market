@@ -19,6 +19,7 @@ import {
   checkEdgeRateLimit,
   consumeSingleUseReplayKey,
   extractClientIp,
+  timingSafeEqualStrings,
 } from '../../../src/lib/securityEdge';
 
 export function resolveEdgeMasterSecret(env: Env): string | null {
@@ -42,10 +43,11 @@ export async function runEdgeSecurityGuards(params: {
   const corsHeaders = buildCorsHeaders(origin, params.env);
   const ip = extractClientIp(params.request);
 
-  const rl = checkEdgeRateLimit({
+  const rl = await checkEdgeRateLimit({
     bucketKey: `${params.routeKey}:${ip}`,
     limit: params.rateLimitPerMin,
     windowMs: 60_000,
+    d1Db: params.env.MINT_MARKET_DB,
   });
 
   if (!rl.allowed) {
@@ -85,6 +87,25 @@ export async function runEdgeSecurityGuards(params: {
               ...corsHeaders,
             },
           }
+        ),
+      };
+    }
+  }
+
+  // CSRF double-submit token for state-changing methods (POST/PATCH/DELETE).
+  // Requires X-CSRF-Token header to equal the csrf-token cookie value.
+  const isStateChanging = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(params.request.method);
+  if (isStateChanging) {
+    const csrfHeader = params.request.headers.get('X-CSRF-Token')?.trim();
+    const csrfCookie = params.request.headers.get('Cookie')?.split('; ')
+      .map((c) => c.split('='))
+      .find(([k]) => k === 'csrf-token')?.[1]?.trim();
+    if (!csrfHeader || !csrfCookie || !timingSafeEqualStrings(csrfHeader, csrfCookie)) {
+      return {
+        ok: false,
+        response: Response.json(
+          { ok: false, error: 'CSRF token missing or invalid.' },
+          { status: 403, headers: { 'Cache-Control': 'no-store', ...corsHeaders } }
         ),
       };
     }

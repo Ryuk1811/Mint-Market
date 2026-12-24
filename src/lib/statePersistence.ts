@@ -473,6 +473,35 @@ export function computeNextEditionSequence(
 }
 
 /**
+ * Applies authoritative cancelled listing ID tombstones across cached editions
+ * so deleted listings never resurrect in another browser session — even when
+ * the remote active catalog is completely empty (`[]`) — without wiping drafts,
+ * filters, preferences, or portfolio history.
+ */
+export function applyCancelledTombstones(
+  existing: readonly MarketplaceEdition[],
+  cancelledIds: readonly string[]
+): MarketplaceEdition[] {
+  if (cancelledIds.length === 0 || existing.length === 0) return [...existing];
+  const cancelledSet = new Set(cancelledIds.filter((id) => typeof id === 'string' && id.length > 0));
+  if (cancelledSet.size === 0) return [...existing];
+
+  let changed = false;
+  const next = existing.map((item) => {
+    if (!cancelledSet.has(item.id) || item.status === 'cancelled') {
+      return item;
+    }
+    changed = true;
+    return {
+      ...item,
+      status: 'cancelled' as const,
+      storageState: 'purged_cancelled' as const,
+    };
+  });
+  return changed ? next : [...existing];
+}
+
+/**
  * Merges incoming server/Firestore editions into existing client state non-destructively,
  * updating known IDs with fresh status while preserving non-stale items.
  */
@@ -744,7 +773,7 @@ function sanitizeCachedEditions(raw: unknown): MarketplaceEdition[] {
       typeof rec.title === 'string' &&
       typeof rec.priceSol === 'number' &&
       Number.isFinite(rec.priceSol) &&
-      rec.priceSol > 0 &&
+      rec.priceSol >= 0 &&
       typeof rec.beneficiaryAddress === 'string' &&
       typeof rec.imageUrl === 'string'
     ) {
@@ -1040,6 +1069,69 @@ export function savePersistedAppState(params: {
         ? params.pendingBuyEditionId
         : current.pendingBuyEditionId,
   });
+}
+
+/**
+ * Network-isolated browser cache for editions, self-mints, and atomic events
+ * so toggling Mainnet <-> Devnet never flashes or bleeds listings across networks.
+ * User studio drafts, filters, preferences, and sequence watermarks remain untouched.
+ */
+export function loadNetworkScopedCache(network: 'mainnet-beta' | 'devnet'): {
+  editions: MarketplaceEdition[];
+  selfMints: MarketplaceEdition[];
+  atomicEvents: AtomicEventEntry[];
+} {
+  if (typeof window === 'undefined') {
+    return { editions: [], selfMints: [], atomicEvents: [] };
+  }
+  const key = `mm_network_cache_v1_${network}`;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) {
+      if (network === 'mainnet-beta') {
+        const legacy = loadPersistedAppState({ reconcileInFlight: true });
+        return {
+          editions: legacy.cachedEditions,
+          selfMints: legacy.cachedSelfMints,
+          atomicEvents: legacy.cachedAtomicEvents,
+        };
+      }
+      return { editions: [], selfMints: [], atomicEvents: [] };
+    }
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return {
+      editions: sanitizeCachedEditions(parsed.editions),
+      selfMints: sanitizeCachedEditions(parsed.selfMints),
+      atomicEvents: reconcileStaleAtomicEvents(sanitizeCachedAtomicEvents(parsed.atomicEvents)),
+    };
+  } catch {
+    return { editions: [], selfMints: [], atomicEvents: [] };
+  }
+}
+
+export function saveNetworkScopedCache(
+  network: 'mainnet-beta' | 'devnet',
+  data: {
+    editions: MarketplaceEdition[];
+    selfMints: MarketplaceEdition[];
+    atomicEvents: AtomicEventEntry[];
+  }
+): void {
+  if (typeof window === 'undefined') return;
+  const key = `mm_network_cache_v1_${network}`;
+  try {
+    window.localStorage.setItem(
+      key,
+      JSON.stringify({
+        editions: data.editions.slice(0, 60),
+        selfMints: data.selfMints.slice(0, 40),
+        atomicEvents: data.atomicEvents.slice(0, 40),
+        savedAtIso: new Date().toISOString(),
+      })
+    );
+  } catch {
+    // Storage tight or restricted; never throw
+  }
 }
 
 /**

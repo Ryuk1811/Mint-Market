@@ -62,6 +62,7 @@ import {
   inspectAndAuditAtomicTransaction,
   resolveCanonicalCosignerSecret,
   resolveCanonicalHeliusWebhookSecret,
+  resolveEffectiveClusterEnv,
   resolveServerRpcEndpoints,
   signPlatformLazyMintVoucher,
   verifyTransactionSettlementOnChain,
@@ -118,6 +119,16 @@ import {
   buildOpenApiSpec,
 } from './src/lib/aiDiscovery';
 import {
+  buildIpfsObjectKey,
+  buildIpfsPublicUri,
+  buildMediaObjectKey,
+  buildMetadataObjectKey,
+  detectNetworkFromR2Key,
+  normalizeSolanaNetwork,
+  type SolanaNetworkId,
+} from './src/lib/networkNamespace';
+import {
+  fetchEdgeCancelledListingIds,
   fetchEdgeCreatorPortfolio,
   fetchEdgeListingBySlug,
   fetchEdgeListings,
@@ -169,6 +180,8 @@ function getServerRuntimeEnv() {
     HELIUS_WEBHOOK_ID: creds.helius.webhookId,
     HELIUS_WEBHOOK_SECRET: creds.helius.webhookSecret,
     SOLANA_NETWORK: creds.solana.network,
+    ALLOW_DEVNET_HEADER: process.env.ALLOW_DEVNET_HEADER,
+    NODE_ENV: process.env.NODE_ENV,
     SOLANA_RPC_TIER: String(creds.solana.tier),
     SOLANA_RPC_URL: creds.solana.rpcUrl,
     SOLANA_RPC_FALLBACK_URL: creds.solana.rpcFallbackUrl,
@@ -192,6 +205,8 @@ function getServerRuntimeEnv() {
 
 const ALLOWED_RPC_METHODS = new Set([
   'getHealth',
+  'getGenesisHash',
+  'getVersion',
   'getAccountInfo',
   'getBalance',
   'getLatestBlockhash',
@@ -392,6 +407,15 @@ const uploadMiddleware = multer({
   },
 });
 
+const AllowedImageMimeSchema = z.enum([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/svg+xml',
+  'model/gltf-binary',
+]);
+
 const SignedVoucherSubmitSchema = z.object({
   mode: z.literal('signed-voucher').optional(),
   voucher: LazyMintVoucherSchema,
@@ -400,7 +424,7 @@ const SignedVoucherSubmitSchema = z.object({
   mediaObjectKey: z.string().max(180).optional(),
   imageWidth: z.number().int().positive().optional(),
   imageHeight: z.number().int().positive().optional(),
-  imageMimeType: z.enum(['image/png', 'image/jpeg', 'image/svg+xml']).optional(),
+  imageMimeType: AllowedImageMimeSchema.optional(),
   aspect: z.enum(['4:3', '3:4', '1:1']).optional(),
   creatorSlug: z.string().max(100).optional(),
   rawBytes: z.number().int().nonnegative().optional(),
@@ -422,13 +446,13 @@ const AuthOnlyListingSubmitSchema = z.object({
   priceSol: z
     .number()
     .finite()
-    .min(MIN_LISTING_PRICE_SOL, 'Minimum listing price is 1.00 SOL.'),
+    .min(0, 'Minimum listing price is 1.00 SOL on mainnet (0 SOL allowed in devnet mode).'),
   metadataUri: z.string().url().refine((u) => u.startsWith('https://')),
   metadata: LazyMintMetadataSchema,
   mediaObjectKey: z.string().max(180).optional(),
   imageWidth: z.number().int().positive().optional(),
   imageHeight: z.number().int().positive().optional(),
-  imageMimeType: z.enum(['image/png', 'image/jpeg', 'image/svg+xml']).optional(),
+  imageMimeType: AllowedImageMimeSchema.optional(),
   aspect: z.enum(['4:3', '3:4', '1:1']).optional(),
   creatorSlug: z.string().max(100).optional(),
   rawBytes: z.number().int().nonnegative().optional(),
@@ -455,7 +479,7 @@ const SettlePatchSchema = z.object({
   cancelSignatureBase58: z.string().max(256).optional(),
   mediaObjectKey: z.string().max(180).optional(),
   imageDataBase64: z.string().min(8).max(8_000_000).optional(),
-  imageMimeType: z.enum(['image/png', 'image/jpeg', 'image/svg+xml']).optional(),
+  imageMimeType: AllowedImageMimeSchema.optional(),
   metadata: LazyMintMetadataSchema.optional(),
 });
 
@@ -468,7 +492,7 @@ const PrepareMintSchema = z.object({
   sha256: z.string().max(128).optional(),
   mediaObjectKey: z.string().max(200).optional(),
   imageDataBase64: z.string().min(8).max(8_000_000).optional(),
-  imageMimeType: z.enum(['image/png', 'image/jpeg', 'image/svg+xml']).optional(),
+  imageMimeType: AllowedImageMimeSchema.optional(),
   originSite: z.string().url().optional(),
   metadata: LazyMintMetadataSchema,
   voucher: LazyMintVoucherSchema.optional(),
@@ -753,8 +777,8 @@ const securityLimiter = rateLimit({
 function isSafeObjectKey(key: string): boolean {
   return (
     key.length > 0 &&
-    key.length <= 200 &&
-    /^(media|metadata)\/[a-zA-Z0-9_-]+\.(png|jpg|svg|json)$/.test(key) &&
+    key.length <= 220 &&
+    /^(?:devnet\/)?(media|metadata)\/[a-zA-Z0-9_-]+\.(png|jpg|jpeg|webp|gif|svg|glb|json)$/.test(key) &&
     !key.includes('..')
   );
 }
@@ -886,18 +910,16 @@ export function createApiRouter() {
     }
 
     try {
-      // The browser's global devnet/mainnet toggle sends `X-MM-Network` so the
-      // server proxy routes to the matching endpoints for every provider tier.
-      const requestedNetwork = req.headers['x-mm-network'];
+      // Honor `X-MM-Network` strictly in local dev server mode or when explicitly enabled.
       const runtimeEnv = getServerRuntimeEnv();
-      const rpcEnv =
-        requestedNetwork === 'devnet' || requestedNetwork === 'mainnet-beta'
-          ? { ...runtimeEnv, SOLANA_NETWORK: requestedNetwork }
-          : runtimeEnv;
-      const endpoints = resolveServerRpcEndpoints(rpcEnv);
+      const cluster = resolveEffectiveClusterEnv(runtimeEnv, req.headers['x-mm-network'], {
+        isLocalDevServer: true,
+      });
+      const endpoints = resolveServerRpcEndpoints(cluster.env);
       const rpcRes = await fetchJsonRpcWithFailover(endpoints, payload);
       res.setHeader('X-MintMarket-RPC-Provider', rpcRes.provider);
       res.setHeader('X-MintMarket-RPC-Failover', String(rpcRes.failoverCount));
+      res.setHeader('X-MintMarket-Network', cluster.network);
       res.status(rpcRes.status).type('application/json').send(rpcRes.bodyText);
     } catch (err) {
       if (err instanceof Error && err.message.includes('Non-mainnet RPC')) {
@@ -1140,9 +1162,16 @@ export function createApiRouter() {
         }
       }
 
+      const uploadCluster = resolveEffectiveClusterEnv(
+        getServerRuntimeEnv(),
+        req.headers['x-mm-network'],
+        { isLocalDevServer: true }
+      );
       const dupFs = await checkFirestoreSha256Exists(
         process.env.FIREBASE_PROJECT_ID || 'mintmarket1',
-        compressed.sha256
+        compressed.sha256,
+        undefined,
+        uploadCluster.network
       );
       if (dupFs.duplicate) {
         await respondJson(
@@ -1164,10 +1193,11 @@ export function createApiRouter() {
           const markerKp = await deriveDeterministicMarkerKeypair(
             cosignerSecret,
             'artwork',
-            compressed.sha256
+            compressed.sha256,
+            uploadCluster.network
           );
           const markerCheck = await checkMarkersAvailableOnChain(
-            resolveServerRpcEndpoints(getServerRuntimeEnv()),
+            resolveServerRpcEndpoints(uploadCluster.env),
             [markerKp.publicKey.toBase58()]
           );
           if (!markerCheck.available) {
@@ -1186,7 +1216,7 @@ export function createApiRouter() {
       }
 
       const safeFileName = `${crypto.randomUUID()}.${ext}`;
-      const objectKey = `media/${safeFileName}`;
+      const objectKey = buildMediaObjectKey(safeFileName.replace(`.${ext}`, ''), ext, uploadCluster.network);
       const r2Target = resolveR2Target(process.env);
       const isProdRuntime = process.env.NODE_ENV === 'production';
 
@@ -1423,7 +1453,7 @@ export function createApiRouter() {
           key.startsWith('media/')
         ) {
           const localName = key.slice('media/'.length);
-          if (/^[a-zA-Z0-9-]+\.(png|jpg|svg)$/.test(localName)) {
+          if (/^[a-zA-Z0-9-]+\.(png|jpg|webp|gif|svg|glb)$/.test(localName)) {
             try {
               const localBytes = await fs.readFile(path.join(UPLOAD_STORAGE_DIR, localName));
               const ext = localName.split('.').pop();
@@ -1432,7 +1462,13 @@ export function createApiRouter() {
                   ? 'image/png'
                   : ext === 'jpg'
                     ? 'image/jpeg'
-                    : 'image/svg+xml; charset=utf-8';
+                    : ext === 'webp'
+                      ? 'image/webp'
+                      : ext === 'gif'
+                        ? 'image/gif'
+                        : ext === 'glb'
+                          ? 'model/gltf-binary'
+                          : 'image/svg+xml; charset=utf-8';
               res.setHeader('Content-Type', contentType);
               res.setHeader('X-Content-Type-Options', 'nosniff');
               res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
@@ -1491,7 +1527,7 @@ export function createApiRouter() {
   router.get('/media/:filename', async (req: Request, res: Response) => {
     const rawParam = req.params.filename;
     const filename = Array.isArray(rawParam) ? rawParam[0] : rawParam;
-    if (!filename || !/^[a-zA-Z0-9-]+\.(png|jpg|svg)$/.test(filename)) {
+    if (!filename || !/^[a-zA-Z0-9-]+\.(png|jpg|webp|gif|svg|glb)$/.test(filename)) {
       res.status(400).json({ ok: false, error: 'Invalid artwork link.' });
       return;
     }
@@ -1642,7 +1678,8 @@ export function createApiRouter() {
       new TextEncoder().encode(JSON.stringify(metadata)),
       'application/json'
     );
-    const metadataKey = `metadata/${id}.json`;
+    const metaNetwork = normalizeSolanaNetwork(req.headers['x-mm-network']);
+    const metadataKey = buildMetadataObjectKey(id, metaNetwork);
 
     const r2Target = resolveR2Target(process.env);
     if (r2Target.mode !== 'unconfigured' || process.env.NODE_ENV === 'production') {
@@ -1716,8 +1753,14 @@ export function createApiRouter() {
       return;
     }
 
+    const requestedNetwork =
+      (typeof req.query.network === 'string' ? req.query.network : undefined) ??
+      (typeof req.headers['x-mm-network'] === 'string' ? req.headers['x-mm-network'] : undefined);
+    const metaReadNetwork = normalizeSolanaNetwork(requestedNetwork);
     try {
-      const obj = await getR2Object(process.env, `metadata/${id}.json`);
+      const obj =
+        (await getR2Object(process.env, buildMetadataObjectKey(id, metaReadNetwork))) ??
+        (requestedNetwork ? null : await getR2Object(process.env, buildMetadataObjectKey(id, 'devnet')));
       if (obj) {
         const decoded =
           obj.contentEncoding === 'gzip' ? await gzipDecompressBytes(obj.bytes) : obj.bytes;
@@ -1752,25 +1795,52 @@ export function createApiRouter() {
     res.status(404).json({ ok: false, error: 'Artwork metadata not found.' });
   });
 
-  router.get('/listings', async (_req: Request, res: Response) => {
+  router.get('/listings', async (req: Request, res: Response) => {
     const nowUnix = Math.floor(Date.now() / 1000);
+    const runtimeEnv = getServerRuntimeEnv();
+    const cluster = resolveEffectiveClusterEnv(runtimeEnv, req.headers['x-mm-network'], {
+      isLocalDevServer: true,
+    });
+    const localCancelledIds = Array.from(inMemoryListings.values())
+      .filter(
+        (item) =>
+          item.voucher.network === cluster.network && item.status === 'cancelled'
+      )
+      .map((item) => item.voucher.listingId);
     const localList = Array.from(inMemoryListings.values())
-      .filter((item) => item.status === 'listed' && item.voucher.expiresAtUnix > nowUnix)
+      .filter(
+        (item) =>
+          item.voucher.network === cluster.network &&
+          item.status === 'listed' &&
+          item.voucher.expiresAtUnix > nowUnix
+      )
       .map(storedRecordToEdition);
+    const projectId = process.env.FIREBASE_PROJECT_ID || 'mintmarket1';
     try {
-      const remoteList = await fetchEdgeListings(
-        process.env.FIREBASE_PROJECT_ID || 'mintmarket1',
-        100,
-        getServerRuntimeEnv()
+      const [remoteList, remoteCancelledIds] = await Promise.all([
+        fetchEdgeListings(projectId, 100, runtimeEnv, cluster.network),
+        fetchEdgeCancelledListingIds(projectId, runtimeEnv, cluster.network),
+      ]);
+      const cancelledIds = Array.from(
+        new Set([...localCancelledIds, ...remoteCancelledIds])
       );
-      const seen = new Set(inMemoryListings.keys());
+      const cancelledSet = new Set(cancelledIds);
+      const seen = new Set(localList.map((item) => item.id));
       const combined = [
-        ...localList,
-        ...remoteList.filter((item) => !seen.has(item.id) && item.status !== 'cancelled'),
+        ...localList.filter((item) => !cancelledSet.has(item.id)),
+        ...remoteList.filter(
+          (item) =>
+            !seen.has(item.id) &&
+            item.status !== 'cancelled' &&
+            !cancelledSet.has(item.id)
+        ),
       ];
-      res.json({ ok: true, listings: combined });
-    } catch {
-      res.json({ ok: true, listings: localList });
+      res.setHeader('X-MintMarket-Network', cluster.network);
+      res.json({ ok: true, network: cluster.network, listings: combined, cancelledIds });
+    } catch (err) {
+      console.warn(`[Express Listings GET:${cluster.network}] remote fetch failed:`, err);
+      res.setHeader('X-MintMarket-Network', cluster.network);
+      res.json({ ok: true, network: cluster.network, listings: localList, cancelledIds: localCancelledIds });
     }
   });
 
@@ -1806,7 +1876,10 @@ export function createApiRouter() {
 
     const creatorUid = authRes.user.uid;
     const cosignerSecret = resolveCosignerSecret();
-    const rpcEndpoints = resolveServerRpcEndpoints(getServerRuntimeEnv());
+    const cluster = resolveEffectiveClusterEnv(getServerRuntimeEnv(), req.headers['x-mm-network'], {
+      isLocalDevServer: true,
+    });
+    const rpcEndpoints = resolveServerRpcEndpoints(cluster.env);
 
     let voucher: z.infer<typeof LazyMintVoucherSchema>;
     let creatorSignatureBase58: string;
@@ -1825,9 +1898,21 @@ export function createApiRouter() {
         return;
       }
 
+      const requestedLamports = Math.round(parsed.data.priceSol * 1_000_000_000);
+      if (requestedLamports < cluster.minListingLamports) {
+        await bodyState.respondJson(
+          {
+            ok: false,
+            error: `Minimum listing price is ${cluster.minListingPriceSol.toFixed(2)} SOL.`,
+          },
+          400
+        );
+        return;
+      }
+
       const signed = await signPlatformLazyMintVoucher(cosignerSecret, {
         version: 1,
-        network: SOLANA_CLUSTER_ID,
+        network: cluster.network,
         protocol: 'solana',
         listingId: parsed.data.listingId,
         beneficiary: parsed.data.beneficiaryAddress.trim(),
@@ -1835,10 +1920,7 @@ export function createApiRouter() {
         craftedBy: parsed.data.craftedBy,
         metadataUri: parsed.data.metadataUri,
         name: parsed.data.name,
-        priceLamports: Math.max(
-          MIN_LISTING_LAMPORTS,
-          Math.round(parsed.data.priceSol * 1_000_000_000)
-        ),
+        priceLamports: Math.max(cluster.minListingLamports, requestedLamports),
         royaltyBps: 0,
         supplyCap: 1,
         nonce: crypto.randomBytes(12).toString('hex'),
@@ -1853,6 +1935,16 @@ export function createApiRouter() {
       creatorSignatureBase58 = parsed.data.creatorSignatureBase58;
       metadata = parsed.data.metadata;
       sha256 = sha256 || voucher.sha256?.trim().toLowerCase();
+      if (voucher.network !== cluster.network) {
+        await bodyState.respondJson(
+          {
+            ok: false,
+            error: `Network mismatch: voucher is for ${voucher.network}, while server expects ${cluster.network}.`,
+          },
+          409
+        );
+        return;
+      }
       const verified = await verifyCreatorVoucherSignature(voucher, creatorSignatureBase58);
       if (!verified.valid) {
         await bodyState.respondJson(
@@ -1893,7 +1985,7 @@ export function createApiRouter() {
           return;
         }
       }
-      const dupFs = await checkFirestoreSha256Exists(projectId, sha256, id);
+      const dupFs = await checkFirestoreSha256Exists(projectId, sha256, id, cluster.network);
       if (dupFs.duplicate) {
         await bodyState.respondJson(
           {
@@ -1914,11 +2006,21 @@ export function createApiRouter() {
     if (cosignerSecret) {
       const markerKeys: string[] = [];
       if (sha256) {
-        const artKp = await deriveDeterministicMarkerKeypair(cosignerSecret, 'artwork', sha256);
+        const artKp = await deriveDeterministicMarkerKeypair(
+          cosignerSecret,
+          'artwork',
+          sha256,
+          cluster.network
+        );
         artworkMarkerPubkey = artKp.publicKey.toBase58();
         markerKeys.push(artworkMarkerPubkey);
       }
-      const listKp = await deriveDeterministicMarkerKeypair(cosignerSecret, 'listing', id);
+      const listKp = await deriveDeterministicMarkerKeypair(
+        cosignerSecret,
+        'listing',
+        id,
+        cluster.network
+      );
       listingMarkerPubkey = listKp.publicKey.toBase58();
       markerKeys.push(listingMarkerPubkey);
 
@@ -1941,7 +2043,7 @@ export function createApiRouter() {
 
     const mediaObjectKey =
       parsed.data.mediaObjectKey || extractR2KeyFromUrl(metadata.image);
-    const metadataObjectKey = `metadata/${id}.json`;
+    const metadataObjectKey = buildMetadataObjectKey(id, cluster.network);
 
     const compressedMeta = await compressPayloadForStorage(
       new TextEncoder().encode(JSON.stringify(metadata)),
@@ -2013,22 +2115,25 @@ export function createApiRouter() {
     const createdEdition = storedRecordToEdition(createdRec);
     await upsertEdgeListingSnapshotToR2(
       getServerRuntimeEnv(),
-      createdEdition
+      createdEdition,
+      cluster.network
     ).catch(() => undefined);
 
-    const pinnedSite = normalizeCanonicalSiteOrigin(
-      process.env.SITE_ORIGIN || resolveRequestOrigin(req) || CANONICAL_SITE_ORIGIN
-    );
-    void submitIndexNowBatch({
-      hostOrigin: pinnedSite,
-      key: process.env.INDEXNOW_KEY,
-      urls: [
-        '/market',
-        `/market/${encodeURIComponent(getListingSlug({ id, title: voucher.name }))}`,
-        '/sitemap-listings.xml',
-        '/feed.xml',
-      ],
-    }).catch(() => undefined);
+    if (cluster.network === 'mainnet-beta') {
+      const pinnedSite = normalizeCanonicalSiteOrigin(
+        process.env.SITE_ORIGIN || resolveRequestOrigin(req) || CANONICAL_SITE_ORIGIN
+      );
+      void submitIndexNowBatch({
+        hostOrigin: pinnedSite,
+        key: process.env.INDEXNOW_KEY,
+        urls: [
+          '/market',
+          `/market/${encodeURIComponent(getListingSlug({ id, title: voucher.name }))}`,
+          '/sitemap-listings.xml',
+          '/feed.xml',
+        ],
+      }).catch(() => undefined);
+    }
 
     await bodyState.respondJson(
       {
@@ -2106,13 +2211,26 @@ export function createApiRouter() {
     }
 
     const projectId = process.env.FIREBASE_PROJECT_ID || 'mintmarket1';
-    const rpcEndpoints = resolveServerRpcEndpoints(getServerRuntimeEnv());
+    const cluster = resolveEffectiveClusterEnv(getServerRuntimeEnv(), req.headers['x-mm-network'], {
+      isLocalDevServer: true,
+    });
+    const rpcEndpoints = resolveServerRpcEndpoints(cluster.env);
     const sha =
       data.sha256?.trim().toLowerCase() || data.voucher?.sha256?.trim().toLowerCase() || '';
 
     if (data.mode === 'market-buy') {
       if (!data.voucher || !data.creatorSignatureBase58) {
         await bodyState.respondJson({ ok: false, error: 'Listing signature details are missing.' }, 400);
+        return;
+      }
+      if (data.voucher.network !== cluster.network) {
+        await bodyState.respondJson(
+          {
+            ok: false,
+            error: `Network mismatch: this listing is on ${data.voucher.network}, while this server is operating on ${cluster.network}.`,
+          },
+          409
+        );
         return;
       }
       const sigCheck = await verifyCreatorVoucherSignature(
@@ -2123,7 +2241,7 @@ export function createApiRouter() {
         await bodyState.respondJson({ ok: false, error: sigCheck.reason ?? 'Invalid listing signature.' }, 401);
         return;
       }
-      if (data.voucher.priceLamports < MIN_LISTING_LAMPORTS) {
+      if (data.voucher.priceLamports < cluster.minListingLamports) {
         await bodyState.respondJson({ ok: false, error: 'Listing price cannot be below 1.00 SOL.' }, 400);
         return;
       }
@@ -2178,7 +2296,8 @@ export function createApiRouter() {
       const dupFs = await checkFirestoreSha256Exists(
         projectId,
         sha,
-        data.mode === 'market-buy' ? data.listingId : undefined
+        data.mode === 'market-buy' ? data.listingId : undefined,
+        cluster.network
       );
       if (dupFs.duplicate) {
         await bodyState.respondJson(
@@ -2199,14 +2318,20 @@ export function createApiRouter() {
     let artworkMarkerPubkey: string | undefined;
     let listingMarkerPubkey: string | undefined;
     if (sha) {
-      const artKp = await deriveDeterministicMarkerKeypair(cosignerSecret, 'artwork', sha);
+      const artKp = await deriveDeterministicMarkerKeypair(
+        cosignerSecret,
+        'artwork',
+        sha,
+        cluster.network
+      );
       artworkMarkerPubkey = artKp.publicKey.toBase58();
       markerPubkeys.push(artworkMarkerPubkey);
     } else {
       const listKp = await deriveDeterministicMarkerKeypair(
         cosignerSecret,
         'listing',
-        data.listingId
+        data.listingId,
+        cluster.network
       );
       listingMarkerPubkey = listKp.publicKey.toBase58();
       markerPubkeys.push(listingMarkerPubkey);
@@ -2265,7 +2390,7 @@ export function createApiRouter() {
         mediaMimeType = r2Obj.contentType || 'image/png';
       } else if (mediaKey.startsWith('media/')) {
         const localName = mediaKey.slice('media/'.length);
-        if (/^[a-zA-Z0-9-]+\.(png|jpg|svg)$/.test(localName)) {
+        if (/^[a-zA-Z0-9-]+\.(png|jpg|webp|gif|svg|glb)$/.test(localName)) {
           try {
             const buf = await fs.readFile(path.join(UPLOAD_STORAGE_DIR, localName));
             rawMediaBytes = new Uint8Array(buf);
@@ -2273,7 +2398,13 @@ export function createApiRouter() {
               ? 'image/png'
               : localName.endsWith('.svg')
                 ? 'image/svg+xml'
-                : 'image/jpeg';
+                : localName.endsWith('.webp')
+                  ? 'image/webp'
+                  : localName.endsWith('.gif')
+                    ? 'image/gif'
+                    : localName.endsWith('.glb')
+                      ? 'model/gltf-binary'
+                      : 'image/jpeg';
           } catch {
             rawMediaBytes = null;
           }
@@ -2298,6 +2429,7 @@ export function createApiRouter() {
         originSite,
         lifecycleStatus: 'pending_finality',
         dryRun: true,
+        network: cluster.network,
       });
 
       const cosignerKp = await derivePlatformCosignerKeypair(cosignerSecret);
@@ -2406,22 +2538,42 @@ export function createApiRouter() {
       }
     }
 
+    const cluster = resolveEffectiveClusterEnv(getServerRuntimeEnv(), req.headers['x-mm-network'], {
+      isLocalDevServer: true,
+    });
     const sha =
       data.sha256?.trim().toLowerCase() || data.voucher?.sha256?.trim().toLowerCase() || '';
 
     const markerKeypairs: Keypair[] = [];
     if (sha) {
-      markerKeypairs.push(await deriveDeterministicMarkerKeypair(cosignerSecret, 'artwork', sha));
+      markerKeypairs.push(
+        await deriveDeterministicMarkerKeypair(cosignerSecret, 'artwork', sha, cluster.network)
+      );
     } else {
       markerKeypairs.push(
-        await deriveDeterministicMarkerKeypair(cosignerSecret, 'listing', data.listingId)
+        await deriveDeterministicMarkerKeypair(
+          cosignerSecret,
+          'listing',
+          data.listingId,
+          cluster.network
+        )
       );
     }
 
     const expectedMarkerPubkeys = Array.from(
       new Set(markerKeypairs.map((k) => k.publicKey.toBase58()))
     );
-    const rpcEndpoints = resolveServerRpcEndpoints(getServerRuntimeEnv());
+    const rpcEndpoints = resolveServerRpcEndpoints(cluster.env);
+    if (data.mode === 'market-buy' && data.voucher && data.voucher.network !== cluster.network) {
+      await bodyState.respondJson(
+        {
+          ok: false,
+          error: `Network mismatch: voucher is for ${data.voucher.network}, while this server is operating on ${cluster.network}.`,
+        },
+        409
+      );
+      return;
+    }
     try {
       const markerCheck = await checkMarkersAvailableOnChain(rpcEndpoints, expectedMarkerPubkeys);
       if (!markerCheck.available) {
@@ -2460,6 +2612,7 @@ export function createApiRouter() {
               expectedBuyerPubkey: data.buyerOrCreatorPubkey,
               expectedMetadataUri: data.expectedMetadataUri,
               expectedMarkerPubkeys,
+              expectedNetwork: cluster.network,
               voucher: data.voucher,
               creatorSignatureBase58: data.creatorSignatureBase58,
               platformCosignerPubkey: cosignerKp.publicKey.toBase58(),
@@ -2475,6 +2628,7 @@ export function createApiRouter() {
               expectedCreatorPubkey: data.buyerOrCreatorPubkey,
               expectedMetadataUri: data.expectedMetadataUri,
               expectedMarkerPubkeys,
+              expectedNetwork: cluster.network,
               expectedOverheadLamports: data.selfMintOverheadLamports,
             });
           })();
@@ -2538,12 +2692,41 @@ export function createApiRouter() {
       metadata: submittedMetadata,
     } = parsed.data;
 
-    const projectId = process.env.FIREBASE_PROJECT_ID || 'mintmarket1';
     const runtimeEnv = getServerRuntimeEnv();
+    const patchCluster = resolveEffectiveClusterEnv(runtimeEnv, req.headers['x-mm-network'], {
+      isLocalDevServer: true,
+    });
+    const targetNetwork = patchCluster.network;
+    const projectId = process.env.FIREBASE_PROJECT_ID || 'mintmarket1';
     const existing = inMemoryListings.get(listingId);
+    if (existing && existing.voucher.network !== targetNetwork) {
+      await bodyState.respondJson(
+        {
+          ok: false,
+          error: `Cannot settle or modify a ${existing.voucher.network} listing in ${targetNetwork} mode.`,
+        },
+        409
+      );
+      return;
+    }
     const remoteExisting = !existing
-      ? await fetchEdgeListingBySlug(projectId, listingId, runtimeEnv).catch(() => null)
+      ? await fetchEdgeListingBySlug(projectId, listingId, runtimeEnv, targetNetwork).catch(() => null)
       : null;
+    if (!existing && !remoteExisting && targetNetwork === 'devnet') {
+      const mainnetCollision = await fetchEdgeListingBySlug(
+        projectId,
+        listingId,
+        runtimeEnv,
+        'mainnet-beta'
+      ).catch(() => null);
+      if (mainnetCollision) {
+        await bodyState.respondJson(
+          { ok: false, error: 'Cannot settle or modify a Mainnet listing in Devnet mode.' },
+          409
+        );
+        return;
+      }
+    }
 
     const currentStatus = existing?.status ?? remoteExisting?.status;
     if (currentStatus === 'minted' || currentStatus === 'cancelled') {
@@ -2562,7 +2745,7 @@ export function createApiRouter() {
     const metaKey =
       existing?.metadataObjectKey ??
       remoteExisting?.metadataObjectKey ??
-      `metadata/${listingId}.json`;
+      buildMetadataObjectKey(listingId, targetNetwork);
     const stagedMetaHead = await headR2Object(process.env, metaKey).catch(() => ({
       exists: false,
       size: 0,
@@ -2600,20 +2783,22 @@ export function createApiRouter() {
           const artKp = await deriveDeterministicMarkerKeypair(
             cosignerSecret,
             'artwork',
-            effectiveSha
+            effectiveSha,
+            targetNetwork
           );
           expectedMarkerPubkeys.push(artKp.publicKey.toBase58());
         } else {
           const listKp = await deriveDeterministicMarkerKeypair(
             cosignerSecret,
             'listing',
-            listingId
+            listingId,
+            targetNetwork
           );
           expectedMarkerPubkeys.push(listKp.publicKey.toBase58());
         }
       }
 
-      const rpcEndpoints = resolveServerRpcEndpoints(runtimeEnv);
+      const rpcEndpoints = resolveServerRpcEndpoints(patchCluster.env);
       const finality = await verifyTransactionSettlementOnChain(rpcEndpoints, mintTxSignature, {
         expectedAssetAddress: mintedAssetAddress,
         expectedBuyerPubkey: buyerPubkey,
@@ -2733,14 +2918,13 @@ export function createApiRouter() {
         inlineImageMimeType: imageMimeType,
         fallbackMetadata: submittedMetadata ?? existing?.metadata ?? remoteExisting?.metadataPayload,
         originSite: resolvedSite,
+        network: targetNetwork,
       });
 
-      // VERIFY the permanent archive is retrievable before recording the sale
-      // as complete and purging staging copies. A sold artwork must never be
-      // left without a readable permanent image + metadata pair.
       const archiveVerification = await verifyPermanentIpfsArchive(process.env, {
         permanentImageUri: archived.permanentImageUri,
         permanentMetadataUri: archived.permanentMetadataUri,
+        network: targetNetwork,
       });
       if (!archiveVerification.ok) {
         res.status(409).json({
@@ -2761,6 +2945,7 @@ export function createApiRouter() {
       extraPurgeKeys = await purgeUnmintedIpfsObjectsForListing({
         env: process.env,
         listingId,
+        network: targetNetwork,
         candidateUris: [
           permanentImageUri,
           permanentMetadataUri,
@@ -2768,8 +2953,8 @@ export function createApiRouter() {
           existing?.permanentMetadataUri,
           remoteExisting?.permanentImageUri,
           remoteExisting?.permanentMetadataUri,
-          stagedImgCid ? `${CANONICAL_SITE_ORIGIN}/ipfs/${stagedImgCid}` : undefined,
-          stagedMetaCid ? `${CANONICAL_SITE_ORIGIN}/ipfs/${stagedMetaCid}` : undefined,
+          stagedImgCid ? buildIpfsPublicUri(CANONICAL_SITE_ORIGIN, stagedImgCid, targetNetwork) : undefined,
+          stagedMetaCid ? buildIpfsPublicUri(CANONICAL_SITE_ORIGIN, stagedMetaCid, targetNetwork) : undefined,
         ],
       });
     }
@@ -2779,7 +2964,7 @@ export function createApiRouter() {
 
     if (mediaKey?.startsWith('media/')) {
       const localFile = mediaKey.slice('media/'.length);
-      if (/^[a-zA-Z0-9-]+\.(png|jpg|svg)$/.test(localFile)) {
+      if (/^[a-zA-Z0-9-]+\.(png|jpg|webp|gif|svg|glb)$/.test(localFile)) {
         await fs.unlink(path.join(UPLOAD_STORAGE_DIR, localFile)).catch(() => {});
       }
     }
@@ -2842,34 +3027,41 @@ export function createApiRouter() {
       inMemoryListings.set(listingId, updatedRec);
       await upsertEdgeListingSnapshotToR2(
         runtimeEnv,
-        storedRecordToEdition(updatedRec)
+        storedRecordToEdition(updatedRec),
+        targetNetwork
       ).catch(() => undefined);
     } else if (remoteExisting) {
-      await upsertEdgeListingSnapshotToR2(runtimeEnv, {
-        ...remoteExisting,
-        status,
-        storageState,
-        purgedAtIso,
-        updatedAtIso: purgedAtIso,
-        buyerPubkey: buyerPubkey ?? remoteExisting.buyerPubkey,
-        mintedAssetAddress: mintedAssetAddress ?? remoteExisting.mintedAssetAddress,
-        mintTxSignature: mintTxSignature ?? remoteExisting.mintTxSignature,
-        permanentImageUri: archived.permanentImageUri ?? remoteExisting.permanentImageUri,
-        permanentMetadataUri: archived.permanentMetadataUri ?? remoteExisting.permanentMetadataUri,
-      }).catch(() => undefined);
+      await upsertEdgeListingSnapshotToR2(
+        runtimeEnv,
+        {
+          ...remoteExisting,
+          status,
+          storageState,
+          purgedAtIso,
+          updatedAtIso: purgedAtIso,
+          buyerPubkey: buyerPubkey ?? remoteExisting.buyerPubkey,
+          mintedAssetAddress: mintedAssetAddress ?? remoteExisting.mintedAssetAddress,
+          mintTxSignature: mintTxSignature ?? remoteExisting.mintTxSignature,
+          permanentImageUri: archived.permanentImageUri ?? remoteExisting.permanentImageUri,
+          permanentMetadataUri: archived.permanentMetadataUri ?? remoteExisting.permanentMetadataUri,
+        },
+        targetNetwork
+      ).catch(() => undefined);
     }
     await persistDevLedgerToDisk();
 
-    void submitIndexNowBatch({
-      hostOrigin: normalizeCanonicalSiteOrigin(resolvedSite || CANONICAL_SITE_ORIGIN),
-      key: process.env.INDEXNOW_KEY,
-      urls: [
-        '/market',
-        `/market/${encodeURIComponent(getListingSlug({ id: listingId, title: pointerName }))}`,
-        '/sitemap-listings.xml',
-        '/feed.xml',
-      ],
-    }).catch(() => undefined);
+    if (targetNetwork === 'mainnet-beta') {
+      void submitIndexNowBatch({
+        hostOrigin: normalizeCanonicalSiteOrigin(resolvedSite || CANONICAL_SITE_ORIGIN),
+        key: process.env.INDEXNOW_KEY,
+        urls: [
+          '/market',
+          `/market/${encodeURIComponent(getListingSlug({ id: listingId, title: pointerName }))}`,
+          '/sitemap-listings.xml',
+          '/feed.xml',
+        ],
+      }).catch(() => undefined);
+    }
 
     await bodyState.respondJson({
       ok: true,
@@ -2965,10 +3157,11 @@ export function createApiRouter() {
       r2Usage = null;
     }
 
+    const parityNetwork = normalizeSolanaNetwork(req.headers['x-mm-network']);
     const checks = await Promise.all(
       parsed.data.listings.map(async (item) => {
         const mediaKey = item.mediaObjectKey || extractR2KeyFromUrl(item.imageUrl) || '';
-        const metaKey = item.metadataObjectKey || `metadata/${item.listingId}.json`;
+        const metaKey = item.metadataObjectKey || buildMetadataObjectKey(item.listingId, parityNetwork);
 
         const [mediaHead, metaHead] = await Promise.all([
           mediaKey ? headR2Object(process.env, mediaKey) : Promise.resolve({ exists: false, size: 0, customMetadata: {} }),
@@ -3182,7 +3375,11 @@ export function createApiRouter() {
   return router;
 }
 
-async function handleIpfsGatewayGet(req: Request, res: Response) {
+async function handleIpfsGatewayGet(
+  req: Request,
+  res: Response,
+  network: SolanaNetworkId = 'mainnet-beta'
+) {
   const rawCid = req.params.cid;
   const cid = (Array.isArray(rawCid) ? rawCid[0] : rawCid ?? '').trim();
   if (!cid || !isValidIpfsCid(cid)) {
@@ -3190,7 +3387,7 @@ async function handleIpfsGatewayGet(req: Request, res: Response) {
     return;
   }
 
-  const r2Key = `ipfs/${cid}`;
+  const r2Key = buildIpfsObjectKey(cid, network);
 
   const sendPayload = async (
     bytes: Uint8Array,
@@ -3202,7 +3399,10 @@ async function handleIpfsGatewayGet(req: Request, res: Response) {
     const safeType =
       base === 'image/png' ||
       base === 'image/jpeg' ||
+      base === 'image/webp' ||
+      base === 'image/gif' ||
       base === 'image/svg+xml' ||
+      base === 'model/gltf-binary' ||
       base === 'application/json'
         ? base === 'image/svg+xml'
           ? 'image/svg+xml; charset=utf-8'
@@ -3246,7 +3446,10 @@ async function handleIpfsGatewayGet(req: Request, res: Response) {
   }
 
   try {
-    const localIpfsDir = path.join(UPLOAD_STORAGE_DIR, 'ipfs');
+    const localIpfsDir =
+      network === 'devnet'
+        ? path.join(UPLOAD_STORAGE_DIR, 'devnet', 'ipfs')
+        : path.join(UPLOAD_STORAGE_DIR, 'ipfs');
     const resolvedFile = path.resolve(localIpfsDir, cid);
     if (!resolvedFile.startsWith(localIpfsDir + path.sep)) {
       res.status(400).json({ ok: false, error: 'Invalid artwork record link.' });
@@ -3370,8 +3573,11 @@ async function startServer() {
   app.use(express.json({ limit: '128kb' }));
 
   app.use('/api', createApiRouter());
+  app.get('/ipfs/devnet/:cid', (req, res) => {
+    void handleIpfsGatewayGet(req, res, 'devnet');
+  });
   app.get('/ipfs/:cid', (req, res) => {
-    void handleIpfsGatewayGet(req, res);
+    void handleIpfsGatewayGet(req, res, 'mainnet-beta');
   });
 
   const expressSiteOrigin = normalizeOrigin(

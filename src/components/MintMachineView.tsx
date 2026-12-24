@@ -862,15 +862,14 @@ export function MintMachineView({
             4
           )}).`,
         });
-        // Purge all local storage data and states, then reload to render the live listing
+        // Navigate cleanly to the live listing without wiping localStorage/sessionStorage
+        // (preserving devnet toggle, filters, drafts, and user preferences).
         if (typeof window !== 'undefined') {
-          try {
-            localStorage.clear();
-            sessionStorage.clear();
-          } catch {
-            // Ignore storage access errors
+          if (onNavigateUrl) {
+            onNavigateUrl(listingPath);
+          } else {
+            window.location.assign(listingPath);
           }
-          window.location.assign(listingPath);
         }
       } else {
         // Strict Self-Mint Mode: ZERO remote storage writes prior to confirmed Solana transaction finality!

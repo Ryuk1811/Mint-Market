@@ -7,7 +7,10 @@ import { STRICT_SVG_CSP } from '../../src/lib/securityEdge';
 const SAFE_CID_CONTENT_TYPES = new Set([
   'image/png',
   'image/jpeg',
+  'image/webp',
+  'image/gif',
   'image/svg+xml',
+  'model/gltf-binary',
   'application/json',
   'application/octet-stream',
 ]);

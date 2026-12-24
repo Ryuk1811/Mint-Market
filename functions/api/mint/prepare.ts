@@ -26,12 +26,12 @@ import {
   deriveDeterministicMarkerKeypair,
   derivePlatformCosignerKeypair,
   resolveCanonicalCosignerSecret,
+  resolveEffectiveClusterEnv,
   resolveServerRpcEndpoints,
 } from '../../../src/lib/protocolSettlement';
 import { getR2Object, resolveR2Target } from '../../../src/lib/r2Storage';
 import { buildCorsHeaders } from '../../../src/lib/securityEdge';
 import {
-  MIN_LISTING_LAMPORTS,
   NATIVE_MARKER_RENT_LAMPORTS,
   isValidSolanaAddress,
 } from '../../../src/lib/solanaConfig';
@@ -45,7 +45,16 @@ const PrepareMintSchema = z.object({
   sha256: z.string().max(128).optional(),
   mediaObjectKey: z.string().max(200).optional(),
   imageDataBase64: z.string().min(8).max(8_000_000).optional(),
-  imageMimeType: z.enum(['image/png', 'image/jpeg', 'image/svg+xml']).optional(),
+  imageMimeType: z
+    .enum([
+      'image/png',
+      'image/jpeg',
+      'image/webp',
+      'image/gif',
+      'image/svg+xml',
+      'model/gltf-binary',
+    ])
+    .optional(),
   originSite: z.string().url().optional(),
   metadata: LazyMintMetadataSchema,
   voucher: LazyMintVoucherSchema.optional(),
@@ -119,7 +128,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
 
   const projectId = env.FIREBASE_PROJECT_ID || 'mintmarket1';
-  const rpcEndpoints = resolveServerRpcEndpoints(env);
+  const cluster = resolveEffectiveClusterEnv(env, request.headers.get('X-MM-Network'));
+  const rpcEndpoints = resolveServerRpcEndpoints(cluster.env);
   const sha = data.sha256?.trim().toLowerCase() || data.voucher?.sha256?.trim().toLowerCase() || '';
 
   if (data.mode === 'market-buy') {
@@ -127,6 +137,15 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       return bodyState.respondJson(
         { ok: false, error: 'Signed voucher and signature are required for Mint Market purchase.' },
         400
+      );
+    }
+    if (data.voucher.network !== cluster.network) {
+      return bodyState.respondJson(
+        {
+          ok: false,
+          error: `Network mismatch: this listing is on ${data.voucher.network}, while this server is operating on ${cluster.network}.`,
+        },
+        409
       );
     }
     const sigCheck = await verifyCreatorVoucherSignature(
@@ -139,7 +158,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         401
       );
     }
-    if (data.voucher.priceLamports < MIN_LISTING_LAMPORTS) {
+    if (data.voucher.priceLamports < cluster.minListingLamports) {
       return bodyState.respondJson(
         { ok: false, error: 'Listing violates minimum 1.00 SOL floor.' },
         400
@@ -166,12 +185,13 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     );
   }
 
-  // 1. Firestore 1-of-1 deduplication guard
+  // 1. Network-scoped Firestore 1-of-1 deduplication guard
   if (sha) {
     const dupCheck = await checkFirestoreSha256Exists(
       projectId,
       sha,
-      data.mode === 'market-buy' ? data.listingId : undefined
+      data.mode === 'market-buy' ? data.listingId : undefined,
+      cluster.network
     );
     if (dupCheck.duplicate) {
       return bodyState.respondJson(
@@ -187,20 +207,26 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }
   }
 
-  // 2. Verify Native Co-Signed Marker availability on Solana Mainnet-Beta
+  // 2. Verify network-scoped Native Co-Signed Marker availability on active Solana cluster
   const markerPubkeys: string[] = [];
   let artworkMarkerPubkey: string | undefined;
   let listingMarkerPubkey: string | undefined;
 
   if (sha) {
-    const artKp = await deriveDeterministicMarkerKeypair(cosignerSecret, 'artwork', sha);
+    const artKp = await deriveDeterministicMarkerKeypair(
+      cosignerSecret,
+      'artwork',
+      sha,
+      cluster.network
+    );
     artworkMarkerPubkey = artKp.publicKey.toBase58();
     markerPubkeys.push(artworkMarkerPubkey);
   } else {
     const listKp = await deriveDeterministicMarkerKeypair(
       cosignerSecret,
       'listing',
-      data.listingId
+      data.listingId,
+      cluster.network
     );
     listingMarkerPubkey = listKp.publicKey.toBase58();
     markerPubkeys.push(listingMarkerPubkey);
@@ -270,6 +296,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     originSite,
     lifecycleStatus: 'pending_finality',
     dryRun: true,
+    network: cluster.network,
   });
 
   const cosignerKp = await derivePlatformCosignerKeypair(cosignerSecret);

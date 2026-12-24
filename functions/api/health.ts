@@ -12,6 +12,7 @@ export interface Env {
   APP_NAME?: string;
   SITE_ORIGIN?: string;
   SOLANA_NETWORK?: string;
+  ALLOW_DEVNET_HEADER?: string;
   SOLANA_RPC_TIER?: string;
   SOLANA_RPC_URL?: string;
   SOLANA_RPC_FALLBACK_URL?: string;

@@ -55,8 +55,7 @@ const serverKeyCache = new Map<
   }
 >();
 
-export const CANONICAL_E2EE_MASTER_SECRET =
-  '4f995d6846dab2c15c86f29cb5047fc8259156c9788c8021932375568345769b';
+export const CANONICAL_E2EE_MASTER_SECRET = '';
 
 export function resolveServerMasterSecret(env: {
   E2EE_MASTER_SECRET?: string;
@@ -73,7 +72,7 @@ export function resolveServerMasterSecret(env: {
   if (cosigner) return cosigner;
   const stageKey = env.R2_STAGE_ENCRYPTION_KEY?.trim() || creds.r2.stageEncryptionKey;
   if (stageKey) return stageKey;
-  return CANONICAL_E2EE_MASTER_SECRET;
+  return '';
 }
 
 function bytesToHex(bytes: Uint8Array): string {

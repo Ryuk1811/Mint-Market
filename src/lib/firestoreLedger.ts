@@ -18,6 +18,8 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { auth, db } from './firebaseClient';
+import { getDevnetMode, getNetwork } from './devnetState';
+import { getFirestoreCollections } from './networkNamespace';
 import { encryptVaultJson } from './e2eeCrypto';
 import { fetchServerSecurityChallenge, secureApiJson } from './secureApiClient';
 import {
@@ -33,11 +35,11 @@ import type {
   MarketplaceEdition,
 } from '../types/marketplace';
 
-const LISTINGS_COLLECTION = 'lazy_listings';
-const SELF_MINTS_COLLECTION = 'self_mints';
+const activeListingsCollection = () => getFirestoreCollections(getNetwork()).listings;
+const activeSelfMintsCollection = () => getFirestoreCollections(getNetwork()).selfMints;
+const activeEventsCollection = () => getFirestoreCollections(getNetwork()).atomicEvents;
 const CREATOR_PROFILES_COLLECTION = 'creator_profiles';
 const CREATOR_SLUGS_COLLECTION = 'creator_slugs';
-const EVENTS_COLLECTION = 'atomic_events';
 const USERS_COLLECTION = 'users';
 
 export interface ListingParityItemCheck {
@@ -136,7 +138,7 @@ export async function checkSha256DuplicateInFirestore(
   try {
     const snap = await withTimeout(
       getDocs(
-        query(collection(db, LISTINGS_COLLECTION), where('sha256', '==', clean), firestoreLimit(5))
+        query(collection(db, activeListingsCollection()), where('sha256', '==', clean), firestoreLimit(5))
       ),
       2_500,
       null
@@ -260,9 +262,10 @@ export async function publishAuthOnlyListingToBackend(
   }
 
   await setDoc(
-    doc(db, LISTINGS_COLLECTION, sealedEdition.id),
+    doc(db, activeListingsCollection(), sealedEdition.id),
     stripUndefinedFields({
       ...sealedEdition,
+      network: getNetwork(),
       creatorUid: user.uid,
       status: 'listed',
       createdAtIso: sealedEdition.publishedAtIso,
@@ -352,9 +355,10 @@ export async function persistLazyListing(
   }
 
   await setDoc(
-    doc(db, LISTINGS_COLLECTION, edition.id),
+    doc(db, activeListingsCollection(), edition.id),
     stripUndefinedFields({
       ...nextEdition,
+      network: getNetwork(),
       creatorUid: user.uid,
       createdAtIso: nextEdition.publishedAtIso,
       updatedAtIso: new Date().toISOString(),
@@ -376,7 +380,7 @@ export async function acquireListingSettlementLock(
   listingId: string,
   buyerPubkey: string
 ): Promise<{ locked: boolean; remoteTracked: boolean }> {
-  const ref = doc(db, LISTINGS_COLLECTION, listingId);
+  const ref = doc(db, activeListingsCollection(), listingId);
   const nowMs = Date.now();
 
   if (!auth.currentUser) {
@@ -442,7 +446,7 @@ export async function acquireListingSettlementLock(
 
 export async function rollbackListingSettlementLock(listingId: string): Promise<void> {
   if (!auth.currentUser) return;
-  const ref = doc(db, LISTINGS_COLLECTION, listingId);
+  const ref = doc(db, activeListingsCollection(), listingId);
   await runTransaction(db, async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists()) return;
@@ -524,7 +528,7 @@ export async function commitListingSettlement(
 
   // 2. Commit sold & purged state to Firestore parity ledger
   if (auth.currentUser) {
-    const ref = doc(db, LISTINGS_COLLECTION, listingId);
+    const ref = doc(db, activeListingsCollection(), listingId);
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
       if (!snap.exists()) return;
@@ -578,7 +582,7 @@ export async function recordOnChainSettlementReceipt(
     kind?: 'ATOMIC_BUY_MINT' | 'SELF_MINT';
   }
 ): Promise<boolean> {
-  const ref = doc(db, LISTINGS_COLLECTION, listingId);
+  const ref = doc(db, activeListingsCollection(), listingId);
   try {
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
@@ -745,7 +749,7 @@ export async function cancelAndPurgeListing(
   const purgedAtIso = data.purgedAtIso ?? new Date().toISOString();
 
   if (auth.currentUser) {
-    const ref = doc(db, LISTINGS_COLLECTION, edition.id);
+    const ref = doc(db, activeListingsCollection(), edition.id);
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
       if (!snap.exists()) return;
@@ -764,7 +768,7 @@ export async function cancelAndPurgeListing(
     try {
       const eventsSnap = await getDocs(
         query(
-          collection(db, EVENTS_COLLECTION),
+          collection(db, activeEventsCollection()),
           where('listingId', '==', edition.id)
         )
       );
@@ -802,7 +806,7 @@ export async function reconcilePendingSettlements(
   try {
     const snap = await getDocs(
       query(
-        collection(db, LISTINGS_COLLECTION),
+        collection(db, activeListingsCollection()),
         where('settlementReceiptPending', '==', true),
         firestoreLimit(limit)
       )
@@ -832,7 +836,7 @@ export async function reconcilePendingSettlements(
           sha256: typeof data.sha256 === 'string' ? data.sha256 : undefined,
         });
         await setDoc(
-          doc(db, LISTINGS_COLLECTION, listingId),
+          doc(db, activeListingsCollection(), listingId),
           { settlementReceiptPending: false, updatedAt: serverTimestamp() },
           { merge: true }
         );
@@ -893,10 +897,11 @@ export async function verifyListingsParity(
 
 export async function fetchCreatorListings(uid: string): Promise<MarketplaceEdition[]> {
   const results: MarketplaceEdition[] = [];
+  const col = activeListingsCollection();
   try {
     const snap = await getDocs(
       query(
-        collection(db, LISTINGS_COLLECTION),
+        collection(db, col),
         where('creatorUid', '==', uid),
         orderBy('createdAt', 'desc'),
         firestoreLimit(50)
@@ -912,7 +917,7 @@ export async function fetchCreatorListings(uid: string): Promise<MarketplaceEdit
     // Fallback without orderBy index if composite index hasn't been created yet
     try {
       const snap = await getDocs(
-        query(collection(db, LISTINGS_COLLECTION), where('creatorUid', '==', uid), firestoreLimit(50))
+        query(collection(db, col), where('creatorUid', '==', uid), firestoreLimit(50))
       );
       snap.forEach((docSnap) => {
         const d = docSnap.data() as MarketplaceEdition;
@@ -932,9 +937,10 @@ export async function persistAtomicEvent(event: AtomicEventEntry): Promise<void>
   if (!user) return;
   try {
     await setDoc(
-      doc(db, EVENTS_COLLECTION, event.id),
+      doc(db, activeEventsCollection(), event.id),
       {
         ...event,
+        network: getNetwork(),
         uid: user.uid,
         updatedAt: serverTimestamp(),
       },
@@ -951,10 +957,12 @@ export async function fetchPersistedListingsAndEvents(): Promise<{
 }> {
   const listings: MarketplaceEdition[] = [];
   const events: AtomicEventEntry[] = [];
+  const listingsCol = activeListingsCollection();
+  const eventsCol = activeEventsCollection();
 
   try {
     const listingsSnap = await getDocs(
-      query(collection(db, LISTINGS_COLLECTION), orderBy('createdAt', 'desc'), firestoreLimit(60))
+      query(collection(db, listingsCol), orderBy('createdAt', 'desc'), firestoreLimit(60))
     );
     listingsSnap.forEach((docSnap) => {
       const d = docSnap.data() as MarketplaceEdition;
@@ -968,7 +976,7 @@ export async function fetchPersistedListingsAndEvents(): Promise<{
   } catch {
     try {
       const listingsSnap = await getDocs(
-        query(collection(db, LISTINGS_COLLECTION), firestoreLimit(60))
+        query(collection(db, listingsCol), firestoreLimit(60))
       );
       listingsSnap.forEach((docSnap) => {
         const d = docSnap.data() as MarketplaceEdition;
@@ -986,7 +994,7 @@ export async function fetchPersistedListingsAndEvents(): Promise<{
 
   try {
     const eventsSnap = await getDocs(
-      query(collection(db, EVENTS_COLLECTION), orderBy('timestampIso', 'desc'), firestoreLimit(40))
+      query(collection(db, eventsCol), orderBy('timestampIso', 'desc'), firestoreLimit(40))
     );
     eventsSnap.forEach((docSnap) => {
       const d = docSnap.data() as AtomicEventEntry;
@@ -1012,7 +1020,7 @@ function normalizeBackendListingItem(
     createdAtIso?: string;
   }
 ): MarketplaceEdition | null {
-  if (rawItem?.id && rawItem?.title && typeof rawItem.priceSol === 'number' && rawItem.priceSol > 0) {
+  if (rawItem?.id && rawItem?.title && typeof rawItem.priceSol === 'number' && rawItem.priceSol >= 0) {
     return {
       ...rawItem,
       slug: rawItem.slug || getListingSlug(rawItem),
@@ -1067,10 +1075,17 @@ function normalizeBackendListingItem(
   return null;
 }
 
-export async function fetchBackendListings(): Promise<MarketplaceEdition[]> {
+export async function fetchBackendCatalogState(): Promise<{
+  listings: MarketplaceEdition[];
+  cancelledIds: string[];
+}> {
   try {
-    const serverResp = await fetch('/api/listings', { cache: 'no-store' });
-    if (!serverResp.ok) return [];
+    const activeNetwork = getNetwork();
+    const serverResp = await fetch('/api/listings', {
+      cache: 'no-store',
+      headers: { 'X-MM-Network': activeNetwork },
+    });
+    if (!serverResp.ok) return { listings: [], cancelledIds: [] };
     const json = (await serverResp.json()) as {
       listings?: Array<
         MarketplaceEdition & {
@@ -1081,26 +1096,43 @@ export async function fetchBackendListings(): Promise<MarketplaceEdition[]> {
           createdAtIso?: string;
         }
       >;
+      cancelledIds?: string[];
     };
-    if (!Array.isArray(json?.listings)) return [];
-    return json.listings
-      .map((item) => normalizeBackendListingItem(item))
-      .filter(
-        (item): item is MarketplaceEdition =>
-          item !== null && item.status !== 'cancelled' && item.priceSol >= 1
-      );
+    const cancelledIds = Array.isArray(json?.cancelledIds)
+      ? json.cancelledIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+      : [];
+    const cancelledSet = new Set(cancelledIds);
+    const minSol = getDevnetMode() ? 0 : 1;
+    const listings = Array.isArray(json?.listings)
+      ? json.listings
+          .map((item) => normalizeBackendListingItem(item))
+          .filter(
+            (item): item is MarketplaceEdition =>
+              item !== null &&
+              item.status !== 'cancelled' &&
+              !cancelledSet.has(item.id) &&
+              item.priceSol >= minSol
+          )
+      : [];
+    return { listings, cancelledIds };
   } catch {
-    return [];
+    return { listings: [], cancelledIds: [] };
   }
+}
+
+export async function fetchBackendListings(): Promise<MarketplaceEdition[]> {
+  const state = await fetchBackendCatalogState();
+  return state.listings;
 }
 
 export async function fetchListingBySlug(slug: string): Promise<MarketplaceEdition | null> {
   const clean = slug.trim().toLowerCase();
   if (!clean) return null;
 
+  const listingsCol = activeListingsCollection();
   try {
     const slugSnap = await getDocs(
-      query(collection(db, LISTINGS_COLLECTION), where('slug', '==', clean), firestoreLimit(1))
+      query(collection(db, listingsCol), where('slug', '==', clean), firestoreLimit(1))
     );
     if (!slugSnap.empty) {
       const d = slugSnap.docs[0].data() as MarketplaceEdition;
@@ -1109,7 +1141,7 @@ export async function fetchListingBySlug(slug: string): Promise<MarketplaceEditi
 
     const prefix = extractListingIdPrefixFromSlug(clean);
     if (prefix && prefix.length === 36) {
-      const idSnap = await getDoc(doc(db, LISTINGS_COLLECTION, prefix));
+      const idSnap = await getDoc(doc(db, listingsCol, prefix));
       if (idSnap.exists()) {
         const d = idSnap.data() as MarketplaceEdition;
         return { ...d, slug: d.slug || getListingSlug(d) };
@@ -1117,7 +1149,7 @@ export async function fetchListingBySlug(slug: string): Promise<MarketplaceEditi
     }
 
     const recentSnap = await getDocs(
-      query(collection(db, LISTINGS_COLLECTION), orderBy('createdAt', 'desc'), firestoreLimit(60))
+      query(collection(db, listingsCol), orderBy('createdAt', 'desc'), firestoreLimit(60))
     );
     for (const docSnap of recentSnap.docs) {
       const d = docSnap.data() as MarketplaceEdition;
@@ -1160,9 +1192,10 @@ export async function persistCreatorSelfMint(
   }
 
   await setDoc(
-    doc(db, SELF_MINTS_COLLECTION, record.id),
+    doc(db, activeSelfMintsCollection(), record.id),
     stripUndefinedFields({
       ...record,
+      network: getNetwork(),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     })
@@ -1175,7 +1208,7 @@ export async function fetchCreatorSelfMints(uid: string): Promise<MarketplaceEdi
   const results: MarketplaceEdition[] = [];
   try {
     const snap = await getDocs(
-      query(collection(db, SELF_MINTS_COLLECTION), where('creatorUid', '==', uid), firestoreLimit(50))
+      query(collection(db, activeSelfMintsCollection()), where('creatorUid', '==', uid), firestoreLimit(50))
     );
     snap.forEach((docSnap) => {
       const d = docSnap.data() as MarketplaceEdition;
@@ -1341,8 +1374,8 @@ export async function saveCreatorProfileWithSlug(input: {
   // Propagate updated creatorSlug to the creator's live/past listings and self-mints
   try {
     const [mineListings, mineSelfMints] = await Promise.all([
-      getDocs(query(collection(db, LISTINGS_COLLECTION), where('creatorUid', '==', user.uid), firestoreLimit(50))),
-      getDocs(query(collection(db, SELF_MINTS_COLLECTION), where('creatorUid', '==', user.uid), firestoreLimit(50))),
+      getDocs(query(collection(db, activeListingsCollection()), where('creatorUid', '==', user.uid), firestoreLimit(50))),
+      getDocs(query(collection(db, activeSelfMintsCollection()), where('creatorUid', '==', user.uid), firestoreLimit(50))),
     ]);
     const batch = writeBatch(db);
     let writeCount = 0;

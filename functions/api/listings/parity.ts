@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Env } from '../health';
 import { parseEdgeEncryptedOrJsonBody, runEdgeSecurityGuards } from '../security/_helpers';
 import { verifyFirebaseBearerToken } from '../../../src/lib/firebaseAuthServer';
+import { buildMetadataObjectKey, normalizeSolanaNetwork } from '../../../src/lib/networkNamespace';
 import { extractR2KeyFromUrl } from '../../../src/lib/optionBHandoff';
 import { headR2Object, listR2UsageSummary } from '../../../src/lib/r2Storage';
 import { buildCorsHeaders } from '../../../src/lib/securityEdge';
@@ -67,10 +68,11 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     bucketSummary = null;
   }
 
+  const network = normalizeSolanaNetwork(request.headers.get('X-MM-Network'));
   const checks = await Promise.all(
     parsed.data.listings.map(async (item) => {
       const mediaKey = item.mediaObjectKey || extractR2KeyFromUrl(item.imageUrl) || '';
-      const metaKey = item.metadataObjectKey || `metadata/${item.listingId}.json`;
+      const metaKey = item.metadataObjectKey || buildMetadataObjectKey(item.listingId, network);
 
       const [mediaHead, metaHead] = await Promise.all([
         mediaKey ? headR2Object(env, mediaKey) : Promise.resolve({ exists: false, size: 0, customMetadata: {} }),

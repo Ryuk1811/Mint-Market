@@ -300,8 +300,16 @@ export function AtomicCheckoutDialog({
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-1">
             <BrandSignature logoSizeClassName="w-6 h-6" wordmarkSizeClassName="text-xs" className="mb-1" />
-            <span className="block font-heading text-xs font-bold text-[#D81B80]">
-              {edition.code} &middot; 1-of-1 Edition &middot; Solana
+            <span className="flex flex-wrap items-center gap-2 font-heading text-xs font-bold text-[#D81B80]">
+              <span>
+                {edition.code} &middot; 1-of-1 Edition &middot;{' '}
+                {getDevnetMode() ? 'Solana Devnet' : 'Solana Mainnet'}
+              </span>
+              {getDevnetMode() && (
+                <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-[#FDE047]/40 border border-[#FDE047]/80 text-[#713F12]">
+                  DEVNET
+                </span>
+              )}
             </span>
             <h2
               id="atomic-checkout-title"
@@ -364,7 +372,9 @@ export function AtomicCheckoutDialog({
             </span>
           </div>
           <div className="flex items-center justify-between text-[11px] text-[#4B4039] pt-1.5 border-t border-[#1F1916]/10">
-            <span>Single wallet approval &middot; Solana</span>
+            <span>
+              Single wallet approval &middot; {getDevnetMode() ? 'Devnet' : 'Solana Mainnet'}
+            </span>
             <span>
               {activeWalletAddress
                 ? `${truncateAddress(activeWalletAddress, 4, 4)}${

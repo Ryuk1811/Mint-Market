@@ -1,4 +1,42 @@
 rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Mainnet Collections (unchanged behavior):
+// - users/{userId}: owner-only private profile & encrypted vault data
+// - creator_profiles/{userId}: public/owner-readable creator portfolio profile
+// - creator_slugs/{slug}: public uniqueness lock mapping slug -> uid
+// - lazy_listings/{listingId}: public 1-of-1 lazy mint listings (priceSol >= 0 preserved)
+// - self_mints/{mintId}: public creator direct self-mint records
+// - atomic_events/{eventId}: owner-only protocol telemetry & tx events
+//
+// Isolated Devnet Collections (mirror Mainnet, enforce network == 'devnet' when present):
+// - devnet_lazy_listings/{listingId}:
+//     creatorUid (string, == auth.uid on create, immutable), title (1..32), craftedBy (1..64),
+//     sidenote (1..1000), beneficiaryAddress (32..44), priceSol (number >= 0, immutable),
+//     supplyCap (== 1, immutable), royaltyBps (== 0, immutable),
+//     status ('listed'|'settling' on create; 'listed'|'settling'|'minted'|'cancelled' on update;
+//     terminal 'minted'/'cancelled' locked; non-owners cannot cancel; 'minted' cannot be deleted),
+//     optional slug (1..96), creatorSlug (valid slug), network ('devnet', immutable once set),
+//     optional settlement fields (settlingBy, settlingAtMs, mintedAssetAddress, mintTxSignature,
+//     buyerPubkey, minted_at, storageState, purgedAtIso, permanentMetadataUri, permanentImageUri,
+//     originPointerMemo, updatedAt).
+// - devnet_self_mints/{mintId}:
+//     creatorUid (string, == auth.uid on create, immutable), title (1..32),
+//     mintTxSignature (64..128, immutable), mintedAssetAddress (32..64, immutable),
+//     optional slug (1..96), creatorSlug (valid slug), network ('devnet', immutable once set).
+// - devnet_atomic_events/{eventId}:
+//     uid (string, == auth.uid on create/read/update, immutable),
+//     optional network ('devnet', immutable once set), kind (enum), stage (enum),
+//     bounded string/number/timestamp metadata fields.
+//
+// Note: Public reads on creator_slugs, lazy_listings, self_mints, and their devnet_* mirrors
+// are intentional for marketplace and portfolio discovery (no PII stored). All other paths
+// are denied by default.
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
     function isAuthenticated() {
@@ -9,6 +47,27 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    function isEventOwner() {
+      return isAuthenticated() && resource.data.uid == request.auth.uid;
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        (data[field] is string &&
+          data[field].size() >= minLen &&
+          data[field].size() <= maxLen);
+    }
+
+    function isValidDevnetNetwork(data) {
+      return !('network' in data) || data.network == 'devnet';
+    }
+
+    function isDevnetNetworkUnchanged() {
+      return !('network' in resource.data) ||
+        ('network' in request.resource.data &&
+          request.resource.data.network == resource.data.network);
+    }
+
     function isValidCreatorSlug(slug) {
       return slug is string &&
         slug.size() >= 3 &&
@@ -16,18 +75,22 @@ service cloud.firestore {
         slug.matches('^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])?$');
     }
 
-    function isValidListingPayload(data) {
-      return data.creatorUid == request.auth.uid &&
-        data.title is string && data.title.size() > 0 && data.title.size() <= 32 &&
+    function isValidListingFields(data) {
+      return data.title is string && data.title.size() > 0 && data.title.size() <= 32 &&
         data.craftedBy is string && data.craftedBy.size() > 0 && data.craftedBy.size() <= 64 &&
         data.sidenote is string && data.sidenote.size() > 0 && data.sidenote.size() <= 1000 &&
         data.beneficiaryAddress is string && data.beneficiaryAddress.size() >= 32 && data.beneficiaryAddress.size() <= 44 &&
         data.priceSol is number && data.priceSol >= 0 &&
         data.supplyCap == 1 &&
         data.royaltyBps == 0 &&
-        (data.status == 'listed' || data.status == 'settling') &&
-        (!('slug' in data) || (data.slug is string && data.slug.size() > 0 && data.slug.size() <= 96)) &&
+        isValidOptionalString(data, 'slug', 1, 96) &&
         (!('creatorSlug' in data) || isValidCreatorSlug(data.creatorSlug));
+    }
+
+    function isValidListingPayload(data) {
+      return data.creatorUid == request.auth.uid &&
+        isValidListingFields(data) &&
+        (data.status == 'listed' || data.status == 'settling');
     }
 
     function isNotTerminal(status) {
@@ -63,6 +126,76 @@ service cloud.firestore {
             'updatedAt'
           ])
         );
+    }
+
+    function canDeleteListing() {
+      return isAuthenticated() &&
+        resource.data.creatorUid == request.auth.uid &&
+        resource.data.status != 'minted';
+    }
+
+    function isValidSettlementFields(data) {
+      return data.status in ['listed', 'settling', 'minted', 'cancelled'] &&
+        (!('settlingBy' in data) || data.settlingBy == null || (data.settlingBy is string && data.settlingBy.size() <= 44)) &&
+        (!('settlingAtMs' in data) || data.settlingAtMs == null || (data.settlingAtMs is number && data.settlingAtMs >= 0)) &&
+        (!('mintedAssetAddress' in data) || (data.mintedAssetAddress is string && data.mintedAssetAddress.size() >= 32 && data.mintedAssetAddress.size() <= 64)) &&
+        (!('mintTxSignature' in data) || (data.mintTxSignature is string && data.mintTxSignature.size() >= 64 && data.mintTxSignature.size() <= 128)) &&
+        (!('buyerPubkey' in data) || (data.buyerPubkey is string && data.buyerPubkey.size() >= 32 && data.buyerPubkey.size() <= 44)) &&
+        (!('storageState' in data) || data.storageState in ['active_r2', 'purged_sold', 'purged_cancelled', 'uncompressed_seed']) &&
+        isValidOptionalString(data, 'purgedAtIso', 1, 64) &&
+        isValidOptionalString(data, 'permanentMetadataUri', 1, 512) &&
+        isValidOptionalString(data, 'permanentImageUri', 1, 512) &&
+        isValidOptionalString(data, 'originPointerMemo', 1, 512) &&
+        (!('minted_at' in data) || data.minted_at is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidDevnetListingUpdate() {
+      return isValidListingUpdate() &&
+        isValidListingFields(request.resource.data) &&
+        isValidSettlementFields(request.resource.data) &&
+        (resource.data.creatorUid == request.auth.uid || request.resource.data.status != 'cancelled') &&
+        isValidDevnetNetwork(request.resource.data) &&
+        isDevnetNetworkUnchanged();
+    }
+
+    function isValidSelfMintCreate(data) {
+      return data.creatorUid == request.auth.uid &&
+        data.title is string && data.title.size() > 0 && data.title.size() <= 32 &&
+        data.mintTxSignature is string && data.mintTxSignature.size() >= 64 &&
+        data.mintedAssetAddress is string && data.mintedAssetAddress.size() >= 32;
+    }
+
+    function isValidSelfMintUpdate() {
+      return resource.data.creatorUid == request.auth.uid &&
+        request.resource.data.creatorUid == resource.data.creatorUid;
+    }
+
+    function isValidDevnetSelfMintFields(data) {
+      return data.title is string && data.title.size() > 0 && data.title.size() <= 32 &&
+        data.mintTxSignature is string && data.mintTxSignature.size() >= 64 && data.mintTxSignature.size() <= 128 &&
+        data.mintedAssetAddress is string && data.mintedAssetAddress.size() >= 32 && data.mintedAssetAddress.size() <= 64 &&
+        isValidOptionalString(data, 'slug', 1, 96) &&
+        (!('creatorSlug' in data) || isValidCreatorSlug(data.creatorSlug)) &&
+        isValidDevnetNetwork(data);
+    }
+
+    function isValidDevnetAtomicEvent(data) {
+      return isValidDevnetNetwork(data) &&
+        (!('kind' in data) || data.kind in ['LAZY_LIST', 'ATOMIC_BUY_MINT', 'SELF_MINT', 'SIWS_VERIFY', 'CANCEL_LISTING']) &&
+        (!('stage' in data) || data.stage in ['preparing', 'locking', 'simulating', 'signing', 'broadcasting', 'confirming', 'committed', 'rolled_back']) &&
+        isValidOptionalString(data, 'id', 1, 128) &&
+        isValidOptionalString(data, 'editionTitle', 0, 128) &&
+        isValidOptionalString(data, 'editionCode', 0, 64) &&
+        isValidOptionalString(data, 'walletAddress', 0, 64) &&
+        isValidOptionalString(data, 'detail', 0, 1000) &&
+        isValidOptionalString(data, 'txSignature', 0, 128) &&
+        isValidOptionalString(data, 'assetAddress', 0, 64) &&
+        isValidOptionalString(data, 'timestampIso', 0, 64) &&
+        isValidOptionalString(data, 'timestampLabel', 0, 64) &&
+        (!('amountSol' in data) || (data.amountSol is number && data.amountSol >= 0)) &&
+        (!('lamports' in data) || (data.lamports is number && data.lamports >= 0)) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
     function isValidCreatorProfile(data, userId) {
@@ -102,27 +235,54 @@ service cloud.firestore {
       allow get, list: if true;
       allow create: if isAuthenticated() && isValidListingPayload(request.resource.data);
       allow update: if isAuthenticated() && isValidListingUpdate();
-      allow delete: if isAuthenticated() &&
-        resource.data.creatorUid == request.auth.uid &&
-        resource.data.status != 'minted';
+      allow delete: if canDeleteListing();
     }
 
     match /self_mints/{mintId} {
       allow get, list: if true;
-      allow create: if isAuthenticated() &&
-        request.resource.data.creatorUid == request.auth.uid &&
-        request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 32 &&
-        request.resource.data.mintTxSignature is string && request.resource.data.mintTxSignature.size() >= 64 &&
-        request.resource.data.mintedAssetAddress is string && request.resource.data.mintedAssetAddress.size() >= 32;
-      allow update: if isAuthenticated() &&
-        resource.data.creatorUid == request.auth.uid &&
-        request.resource.data.creatorUid == resource.data.creatorUid;
+      allow create: if isAuthenticated() && isValidSelfMintCreate(request.resource.data);
+      allow update: if isAuthenticated() && isValidSelfMintUpdate();
       allow delete: if false;
     }
 
     match /atomic_events/{eventId} {
-      allow get, list: if isAuthenticated() && resource.data.uid == request.auth.uid;
+      allow get, list: if isEventOwner();
       allow create, update: if isAuthenticated() && request.resource.data.uid == request.auth.uid;
+      allow delete: if false;
+    }
+
+    match /devnet_lazy_listings/{listingId} {
+      allow get, list: if true;
+      allow create: if isAuthenticated() &&
+        isValidListingPayload(request.resource.data) &&
+        isValidDevnetNetwork(request.resource.data);
+      allow update: if isAuthenticated() && isValidDevnetListingUpdate();
+      allow delete: if canDeleteListing();
+    }
+
+    match /devnet_self_mints/{mintId} {
+      allow get, list: if true;
+      allow create: if isAuthenticated() &&
+        isValidSelfMintCreate(request.resource.data) &&
+        isValidDevnetSelfMintFields(request.resource.data);
+      allow update: if isAuthenticated() &&
+        isValidSelfMintUpdate() &&
+        request.resource.data.mintTxSignature == resource.data.mintTxSignature &&
+        request.resource.data.mintedAssetAddress == resource.data.mintedAssetAddress &&
+        isValidDevnetSelfMintFields(request.resource.data) &&
+        isDevnetNetworkUnchanged();
+      allow delete: if false;
+    }
+
+    match /devnet_atomic_events/{eventId} {
+      allow get, list: if isEventOwner();
+      allow create: if isAuthenticated() &&
+        request.resource.data.uid == request.auth.uid &&
+        isValidDevnetAtomicEvent(request.resource.data);
+      allow update: if isEventOwner() &&
+        request.resource.data.uid == resource.data.uid &&
+        isValidDevnetAtomicEvent(request.resource.data) &&
+        isDevnetNetworkUnchanged();
       allow delete: if false;
     }
 

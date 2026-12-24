@@ -17,9 +17,10 @@ export interface DevnetContextValue {
 let listeners: Array<(value: boolean) => void> = [];
 
 let stored = false;
-if (typeof window !== 'undefined') {
+const storageRef = (globalThis as { localStorage?: { getItem: (k: string) => string | null; setItem: (k: string, v: string) => void } }).localStorage;
+if (storageRef) {
   try {
-    stored = localStorage.getItem(STORAGE_KEY) === 'true';
+    stored = storageRef.getItem(STORAGE_KEY) === 'true';
   } catch {
     stored = false;
   }
@@ -29,8 +30,9 @@ export let devnetModeState = stored;
 
 export function setDevnetModeGlobal(next: boolean): void {
   devnetModeState = next;
+  const activeStorage = (globalThis as { localStorage?: { setItem: (k: string, v: string) => void } }).localStorage;
   try {
-    localStorage.setItem(STORAGE_KEY, String(next));
+    activeStorage?.setItem(STORAGE_KEY, String(next));
   } catch {
     // Ignore storage errors
   }

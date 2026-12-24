@@ -3,6 +3,7 @@ import { WalletReadyState } from '@solana/wallet-adapter-base';
 import { useWallet } from '@solana/wallet-adapter-react';
 import { CheckCircle2, ExternalLink, Wallet, X } from 'lucide-react';
 import { formatAppError } from '../lib/errorCodes';
+import { getDevnetMode } from '../lib/devnetState';
 import { BrandLogo, BrandSignature, MINT_MARKET_PUBLIC_LOGO_URL } from './BrandIdentity';
 
 interface WalletConnectModalProps {
@@ -131,7 +132,9 @@ export function WalletConnectModal({
                   Mint Market
                 </span>
                 <span className="w-1 h-1 rounded-full bg-[#1F1916]/30" />
-                <span className="font-body text-[11px] text-[#4B4039]">Solana Mainnet</span>
+                <span className="font-body text-[11px] text-[#4B4039]">
+                  {getDevnetMode() ? 'Solana Devnet' : 'Solana Mainnet'}
+                </span>
               </div>
               <h2
                 id="wallet-modal-title"

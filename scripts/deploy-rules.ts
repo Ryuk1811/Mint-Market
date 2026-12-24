@@ -47,7 +47,7 @@ async function getToken(): Promise<string> {
 
 async function main(): Promise<void> {
   const rulesPath = new URL('../firestore.rules', import.meta.url);
-  const rules = await fetch(rulesPath.href).then((r) => r.text());
+  const rules = readFileSync(rulesPath, 'utf8');
 
   const token = await getToken();
   console.log('🔑 Token OK — deploying firestore.rules...\n');
@@ -82,19 +82,20 @@ async function main(): Promise<void> {
   console.log('✅ Ruleset created:', ruleset.name);
   console.log('   bytes:', rules.length);
 
-  // 2. Release the ruleset to the default Firestore database.
+  // 2. Release the ruleset to the default Firestore database via PATCH /releases/cloud.firestore.
   const releaseResp = await fetch(
-    `https://firebaserules.googleapis.com/v1/projects/${FIREBASE.projectId}/databases/(default):release`,
+    `https://firebaserules.googleapis.com/v1/projects/${FIREBASE.projectId}/releases/cloud.firestore`,
     {
-      method: 'POST',
+      method: 'PATCH',
       headers: {
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        name: `projects/${FIREBASE.projectId}/releases/cloud.firestore`,
-        rulesetName: ruleset.name,
-        release: { rulesetName: ruleset.name },
+        release: {
+          name: `projects/${FIREBASE.projectId}/releases/cloud.firestore`,
+          rulesetName: ruleset.name,
+        },
       }),
     }
   );

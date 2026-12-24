@@ -9,11 +9,15 @@ import { compressPayloadForStorage } from '../../src/lib/compression';
 import { base64ToBytes } from '../../src/lib/e2eeCrypto';
 import { verifyFirebaseBearerToken } from '../../src/lib/firebaseAuthServer';
 import {
-  d1RowToMarketplaceEdition,
+  fetchEdgeCancelledListingIds,
   fetchEdgeListingBySlug,
   fetchEdgeListings,
   upsertEdgeListingSnapshotToR2,
 } from '../../src/lib/firestoreRestEdge';
+import {
+  buildIpfsPublicUri,
+  buildMetadataObjectKey,
+} from '../../src/lib/networkNamespace';
 import { submitIndexNowBatch } from '../../src/lib/indexNow';
 import type { MarketplaceEdition } from '../../src/types/marketplace';
 import {
@@ -21,6 +25,7 @@ import {
   finalizePermanentIpfsArchiveInR2,
   normalizeCanonicalSiteOrigin,
   purgeUnmintedIpfsObjectsForListing,
+  verifyPermanentIpfsArchive,
 } from '../../src/lib/ipfsR2Archive';
 import { getListingSlug } from '../../src/lib/slugs';
 import { resolveCredentials, type CredentialEnv } from '../../src/lib/credentials.server';
@@ -37,6 +42,7 @@ import {
   checkMarkersAvailableOnChain,
   deriveDeterministicMarkerKeypair,
   resolveCanonicalCosignerSecret,
+  resolveEffectiveClusterEnv,
   resolveServerRpcEndpoints,
   signPlatformLazyMintVoucher,
   verifyTransactionSettlementOnChain,
@@ -48,11 +54,18 @@ import {
 } from '../../src/lib/r2Storage';
 import { buildCorsHeaders, consumeSingleUseReplayKey } from '../../src/lib/securityEdge';
 import {
-  MIN_LISTING_LAMPORTS,
   MIN_LISTING_PRICE_SOL,
-  SOLANA_CLUSTER_ID,
   isValidSolanaAddress,
 } from '../../src/lib/solanaConfig';
+
+const AllowedImageMimeSchema = z.enum([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/svg+xml',
+  'model/gltf-binary',
+]);
 
 const SignedVoucherSubmitSchema = z.object({
   mode: z.literal('signed-voucher').optional(),
@@ -62,7 +75,7 @@ const SignedVoucherSubmitSchema = z.object({
   mediaObjectKey: z.string().max(180).optional(),
   imageWidth: z.number().int().positive().optional(),
   imageHeight: z.number().int().positive().optional(),
-  imageMimeType: z.enum(['image/png', 'image/jpeg', 'image/svg+xml']).optional(),
+  imageMimeType: AllowedImageMimeSchema.optional(),
   aspect: z.enum(['4:3', '3:4', '1:1']).optional(),
   creatorSlug: z.string().max(100).optional(),
   rawBytes: z.number().int().nonnegative().optional(),
@@ -90,7 +103,7 @@ const AuthOnlyListingSubmitSchema = z.object({
   mediaObjectKey: z.string().max(180).optional(),
   imageWidth: z.number().int().positive().optional(),
   imageHeight: z.number().int().positive().optional(),
-  imageMimeType: z.enum(['image/png', 'image/jpeg', 'image/svg+xml']).optional(),
+  imageMimeType: AllowedImageMimeSchema.optional(),
   aspect: z.enum(['4:3', '3:4', '1:1']).optional(),
   creatorSlug: z.string().max(100).optional(),
   rawBytes: z.number().int().nonnegative().optional(),
@@ -117,7 +130,7 @@ const SettlePatchSchema = z.object({
   cancelSignatureBase58: z.string().max(256).optional(),
   mediaObjectKey: z.string().max(180).optional(),
   imageDataBase64: z.string().min(8).max(8_000_000).optional(),
-  imageMimeType: z.enum(['image/png', 'image/jpeg', 'image/svg+xml']).optional(),
+  imageMimeType: AllowedImageMimeSchema.optional(),
   metadata: LazyMintMetadataSchema.optional(),
 });
 
@@ -148,56 +161,34 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
   if (!guard.ok) return guard.response;
 
-  const edgeEditions = await fetchEdgeListings(
-    env.FIREBASE_PROJECT_ID || 'mintmarket1',
-    100,
-    env
-  ).catch(() => []);
-
-  if (!env.MINT_MARKET_DB) {
-    return Response.json(
-      {
-        ok: true,
-        listings: edgeEditions,
-        configured: false,
-      },
-      {
-        status: 200,
-        headers: {
-          'Cache-Control': 'no-store',
-          'X-Content-Type-Options': 'nosniff',
-          ...guard.corsHeaders,
-        },
-      }
-    );
-  }
-
-  const { results } = await env.MINT_MARKET_DB.prepare(
-    `SELECT listing_id, creator_pubkey, creator_uid, creator_slug, name, metadata_uri, metadata_json,
-            price_lamports, royalty_bps, collection_address, nonce,
-            expires_at_unix, creator_signature, status, minted_asset_address,
-            mint_tx_signature, buyer_pubkey, sha256, image_width, image_height, aspect,
-            artwork_marker_pubkey, listing_marker_pubkey, created_at, minted_at
-     FROM lazy_listings
-     WHERE status = 'listed' AND expires_at_unix > unixepoch()
-     ORDER BY created_at DESC
-     LIMIT 100`
-  ).all<Record<string, unknown>>();
-
-  const normalizedD1 = (results ?? [])
-    .map(d1RowToMarketplaceEdition)
-    .filter((item): item is MarketplaceEdition => item !== null);
+  const projectId = env.FIREBASE_PROJECT_ID || 'mintmarket1';
+  const cluster = resolveEffectiveClusterEnv(env, request.headers.get('X-MM-Network'));
+  const [edgeEditions, cancelledIds] = await Promise.all([
+    fetchEdgeListings(projectId, 100, env, cluster.network).catch((err) => {
+      console.warn(`[Listings GET:${cluster.network}] edge listing fetch failed:`, err);
+      return [];
+    }),
+    fetchEdgeCancelledListingIds(projectId, env, cluster.network).catch((err) => {
+      console.warn(`[Listings GET:${cluster.network}] cancelled tombstones fetch failed:`, err);
+      return [];
+    }),
+  ]);
+  const cancelledSet = new Set(cancelledIds);
 
   return Response.json(
     {
       ok: true,
-      listings: edgeEditions.length > 0 ? edgeEditions : normalizedD1,
+      network: cluster.network,
+      listings: edgeEditions.filter((item) => !cancelledSet.has(item.id)),
+      cancelledIds,
       configured: true,
     },
     {
+      status: 200,
       headers: {
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
+        'X-MintMarket-Network': cluster.network,
         ...guard.corsHeaders,
       },
     }
@@ -248,7 +239,8 @@ export const onRequestPost: PagesFunction<Env> = async ({
 
   const creatorUid = authRes.user.uid;
   const cosignerSecret = resolveEdgeCosignerSecret(env);
-  const rpcEndpoints = resolveServerRpcEndpoints(env);
+  const cluster = resolveEffectiveClusterEnv(env, request.headers.get('X-MM-Network'));
+  const rpcEndpoints = resolveServerRpcEndpoints(cluster.env);
 
   let voucher: z.infer<typeof LazyMintVoucherSchema>;
   let creatorSignatureBase58: string;
@@ -266,19 +258,20 @@ export const onRequestPost: PagesFunction<Env> = async ({
       );
     }
 
-    // Minimum floor is resolved from the runtime env so devnet mode can
-    // accept 0 SOL listings for atomic-event testing (mainnet stays at 1 SOL).
-    const minListingLamports = resolveCredentials(env as CredentialEnv).marketplace.minListingPriceSol > 0
-      ? Math.round(resolveCredentials(env as CredentialEnv).marketplace.minListingPriceSol * 1_000_000_000)
-      : 0;
+    // Enforce floor strictly against authoritative server cluster (`1.00 SOL` mainnet, `0 SOL` devnet).
+    const minListingLamports = cluster.minListingLamports;
+    const requestedLamports = Math.round(parsed.data.priceSol * 1_000_000_000);
+    if (requestedLamports < minListingLamports) {
+      return bodyState.respondJson(
+        { ok: false, error: `Minimum listing price is ${cluster.minListingPriceSol.toFixed(2)} SOL.` },
+        400
+      );
+    }
 
-    const priceLamports = Math.max(
-      minListingLamports,
-      Math.round(parsed.data.priceSol * 1_000_000_000)
-    );
+    const priceLamports = Math.max(minListingLamports, requestedLamports);
     const signed = await signPlatformLazyMintVoucher(cosignerSecret, {
       version: 1,
-      network: SOLANA_CLUSTER_ID,
+      network: cluster.network,
       protocol: 'solana',
       listingId: parsed.data.listingId,
       beneficiary: parsed.data.beneficiaryAddress.trim(),
@@ -301,6 +294,15 @@ export const onRequestPost: PagesFunction<Env> = async ({
     creatorSignatureBase58 = parsed.data.creatorSignatureBase58;
     metadata = parsed.data.metadata;
     sha256 = sha256 || voucher.sha256?.trim().toLowerCase();
+    if (voucher.network !== cluster.network) {
+      return bodyState.respondJson(
+        {
+          ok: false,
+          error: `Network mismatch: voucher is for ${voucher.network}, while server expects ${cluster.network}.`,
+        },
+        409
+      );
+    }
     const verified = await verifyCreatorVoucherSignature(voucher, creatorSignatureBase58);
     if (!verified.valid) {
       return bodyState.respondJson(
@@ -311,7 +313,7 @@ export const onRequestPost: PagesFunction<Env> = async ({
   }
 
   if (sha256) {
-    const dup = await checkFirestoreSha256Exists(projectId, sha256, voucher.listingId);
+    const dup = await checkFirestoreSha256Exists(projectId, sha256, voucher.listingId, cluster.network);
     if (dup.duplicate) {
       return bodyState.respondJson(
         {
@@ -331,14 +333,20 @@ export const onRequestPost: PagesFunction<Env> = async ({
   if (cosignerSecret) {
     const markers: string[] = [];
     if (sha256) {
-      const artKp = await deriveDeterministicMarkerKeypair(cosignerSecret, 'artwork', sha256);
+      const artKp = await deriveDeterministicMarkerKeypair(
+        cosignerSecret,
+        'artwork',
+        sha256,
+        cluster.network
+      );
       artworkMarkerPubkey = artKp.publicKey.toBase58();
       markers.push(artworkMarkerPubkey);
     }
     const listKp = await deriveDeterministicMarkerKeypair(
       cosignerSecret,
       'listing',
-      voucher.listingId
+      voucher.listingId,
+      cluster.network
     );
     listingMarkerPubkey = listKp.publicKey.toBase58();
     markers.push(listingMarkerPubkey);
@@ -355,7 +363,7 @@ export const onRequestPost: PagesFunction<Env> = async ({
     }
   }
 
-  const metadataKey = `metadata/${voucher.listingId}.json`;
+  const metadataKey = buildMetadataObjectKey(voucher.listingId, cluster.network);
   const mediaObjectKey = parsed.data.mediaObjectKey || extractR2KeyFromUrl(metadata.image);
 
   // GUARD: never persist a listing that points at a media object which is not
@@ -487,19 +495,22 @@ export const onRequestPost: PagesFunction<Env> = async ({
     updatedAtIso: publishedAtIso,
   };
 
-  await upsertEdgeListingSnapshotToR2(env, seoSnapshot);
+  await upsertEdgeListingSnapshotToR2(env, seoSnapshot, cluster.network);
 
   const pinnedOrigin = normalizeCanonicalSiteOrigin(
     env.SITE_ORIGIN || CANONICAL_SITE_ORIGIN
   );
   const listingPath = `/market/${encodeURIComponent(listingSlug)}`;
-  waitUntil(
-    submitIndexNowBatch({
-      hostOrigin: pinnedOrigin,
-      key: env.INDEXNOW_KEY,
-      urls: ['/market', listingPath, '/sitemap-listings.xml', '/feed.xml'],
-    }).catch(() => undefined)
-  );
+  // Only submit IndexNow for Mainnet listings — Devnet stays invisible to search engines.
+  if (cluster.network === 'mainnet-beta') {
+    waitUntil(
+      submitIndexNowBatch({
+        hostOrigin: pinnedOrigin,
+        key: env.INDEXNOW_KEY,
+        urls: ['/market', listingPath, '/sitemap-listings.xml', '/feed.xml'],
+      }).catch(() => undefined)
+    );
+  }
 
   return bodyState.respondJson(
     {
@@ -572,7 +583,9 @@ export const onRequestPatch: PagesFunction<Env> = async ({
     metadata: submittedMetadata,
   } = parsed.data;
 
-  const metaKey = `metadata/${listingId}.json`;
+  const patchCluster = resolveEffectiveClusterEnv(env, request.headers.get('X-MM-Network'));
+  const targetNetwork = patchCluster.network;
+  const metaKey = buildMetadataObjectKey(listingId, targetNetwork);
   let mediaKey = explicitMediaKey || null;
   let storedCreatorPubkey: string | undefined;
   let storedCreatorUidFromDb: string | undefined;
@@ -650,8 +663,24 @@ export const onRequestPatch: PagesFunction<Env> = async ({
     remoteEdition = await fetchEdgeListingBySlug(
       env.FIREBASE_PROJECT_ID || 'mintmarket1',
       listingId,
-      env
+      env,
+      targetNetwork
     ).catch(() => null);
+    // Cross-cluster spoof guard: reject if a Devnet request targets a Mainnet listing UUID
+    if (!remoteEdition && targetNetwork === 'devnet') {
+      const mainnetCollision = await fetchEdgeListingBySlug(
+        env.FIREBASE_PROJECT_ID || 'mintmarket1',
+        listingId,
+        env,
+        'mainnet-beta'
+      ).catch(() => null);
+      if (mainnetCollision) {
+        return bodyState.respondJson(
+          { ok: false, error: 'Cannot settle or modify a Mainnet listing in Devnet mode.' },
+          409
+        );
+      }
+    }
     if (remoteEdition) {
       storedStatus = storedStatus ?? remoteEdition.status;
       storedCreatorPubkey = storedCreatorPubkey ?? remoteEdition.creatorPubkey;
@@ -704,15 +733,25 @@ export const onRequestPatch: PagesFunction<Env> = async ({
     const expectedMarkerPubkeys: string[] = [];
     if (cosignerSecret) {
       if (effectiveSha) {
-        const artKp = await deriveDeterministicMarkerKeypair(cosignerSecret, 'artwork', effectiveSha);
+        const artKp = await deriveDeterministicMarkerKeypair(
+          cosignerSecret,
+          'artwork',
+          effectiveSha,
+          targetNetwork
+        );
         expectedMarkerPubkeys.push(artKp.publicKey.toBase58());
       } else {
-        const listKp = await deriveDeterministicMarkerKeypair(cosignerSecret, 'listing', listingId);
+        const listKp = await deriveDeterministicMarkerKeypair(
+          cosignerSecret,
+          'listing',
+          listingId,
+          targetNetwork
+        );
         expectedMarkerPubkeys.push(listKp.publicKey.toBase58());
       }
     }
 
-    const rpcEndpoints = resolveServerRpcEndpoints(env);
+    const rpcEndpoints = resolveServerRpcEndpoints(patchCluster.env);
     const settlement = await verifyTransactionSettlementOnChain(rpcEndpoints, mintTxSignature, {
       expectedAssetAddress: mintedAssetAddress,
       expectedBuyerPubkey: buyerPubkey,
@@ -816,16 +855,15 @@ export const onRequestPatch: PagesFunction<Env> = async ({
       inlineImageMimeType: imageMimeType,
       fallbackMetadata: parsedMeta,
       originSite: pinnedSite,
+      network: targetNetwork,
     });
 
     // VERIFY the permanent archive is actually retrievable before we record the
-    // sale as complete and purge the staging copies. If the CID objects are
-    // missing or unreadable, the sold artwork would have no permanent metadata
-    // and no image — the exact failure we must never hide behind a "sold"
-    // badge. Staging keys are deliberately NOT purged in that case.
+    // sale as complete and purge the staging copies.
     const archiveVerification = await verifyPermanentIpfsArchive(env, {
       permanentImageUri: archived.permanentImageUri,
       permanentMetadataUri: archived.permanentMetadataUri,
+      network: targetNetwork,
     });
     if (!archiveVerification.ok) {
       return bodyState.respondJson(
@@ -848,11 +886,12 @@ export const onRequestPatch: PagesFunction<Env> = async ({
     extraPurgeKeys = await purgeUnmintedIpfsObjectsForListing({
       env,
       listingId,
+      network: targetNetwork,
       candidateUris: [
         permanentImageUri,
         permanentMetadataUri,
-        stagedImgCid ? `${CANONICAL_SITE_ORIGIN}/ipfs/${stagedImgCid}` : undefined,
-        stagedMetaCid ? `${CANONICAL_SITE_ORIGIN}/ipfs/${stagedMetaCid}` : undefined,
+        stagedImgCid ? buildIpfsPublicUri(CANONICAL_SITE_ORIGIN, stagedImgCid, targetNetwork) : undefined,
+        stagedMetaCid ? buildIpfsPublicUri(CANONICAL_SITE_ORIGIN, stagedMetaCid, targetNetwork) : undefined,
       ],
     });
   }
@@ -948,32 +987,32 @@ export const onRequestPatch: PagesFunction<Env> = async ({
     updatedAtIso: purgedAtIso,
   };
 
-  await upsertEdgeListingSnapshotToR2(env, seoPatchSnapshot);
+  await upsertEdgeListingSnapshotToR2(env, seoPatchSnapshot, targetNetwork);
 
-  // Invalidate Cloudflare edge cache for this listing and catalog
-  const purgeOptions = getCloudflareCachePurgeOptions(env);
-  if (purgeOptions) {
-    const origin = pinnedSite;
-    const listingSlug = getListingSlug({ id: listingId, title: resolvedTitle });
-    
-    // Purge specific listing + catalog cache
+  // Invalidate Cloudflare edge cache & notify IndexNow for Mainnet listings only
+  if (targetNetwork === 'mainnet-beta') {
+    const purgeOptions = getCloudflareCachePurgeOptions(env as unknown as Record<string, unknown>);
+    if (purgeOptions) {
+      const origin = pinnedSite;
+      const listingSlug = getListingSlug({ id: listingId, title: resolvedTitle });
+      waitUntil(
+        Promise.all([
+          purgeListingCache(purgeOptions, listingSlug, origin),
+          purgeCatalogCache(purgeOptions, origin),
+        ]).catch((err) => {
+          console.error('[Cache Purge] Failed to invalidate edge cache:', err);
+        })
+      );
+    }
+
     waitUntil(
-      Promise.all([
-        purgeListingCache(purgeOptions, listingSlug, origin),
-        purgeCatalogCache(purgeOptions, origin),
-      ]).catch((err) => {
-        console.error('[Cache Purge] Failed to invalidate edge cache:', err);
-      })
+      submitIndexNowBatch({
+        hostOrigin: pinnedSite,
+        key: env.INDEXNOW_KEY,
+        urls: ['/market', updatedSlug, '/sitemap-listings.xml', '/feed.xml'],
+      }).catch(() => undefined)
     );
   }
-
-  waitUntil(
-    submitIndexNowBatch({
-      hostOrigin: pinnedSite,
-      key: env.INDEXNOW_KEY,
-      urls: ['/market', updatedSlug, '/sitemap-listings.xml', '/feed.xml'],
-    }).catch(() => undefined)
-  );
 
   return bodyState.respondJson({
     ok: true,

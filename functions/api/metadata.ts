@@ -9,6 +9,10 @@ import { compressPayloadForStorage, gzipDecompressBytes } from '../../src/lib/co
 import { CANONICAL_SITE_ORIGIN, normalizeCanonicalSiteOrigin } from '../../src/lib/ipfsR2Archive';
 import { LazyMintMetadataSchema } from '../../src/lib/lazyMintVoucher';
 import { buildPurgedOriginPointerMetadata } from '../../src/lib/optionBHandoff';
+import {
+  buildMetadataObjectKey,
+  normalizeSolanaNetwork,
+} from '../../src/lib/networkNamespace';
 import { getR2Object, headR2Object, putCompressedR2Object } from '../../src/lib/r2Storage';
 import { buildCorsHeaders } from '../../src/lib/securityEdge';
 
@@ -69,7 +73,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return bodyState.respondJson({ ok: false, error: actor.error }, 401);
   }
 
-  const metadataKey = `metadata/${id}.json`;
+  const network = normalizeSolanaNetwork(request.headers.get('X-MM-Network'));
+  const metadataKey = buildMetadataObjectKey(id, network);
 
   // Prevent overwriting existing metadata belonging to another user or minted in D1
   if (env.MINT_MARKET_DB) {
@@ -169,7 +174,12 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     );
   }
 
-  const obj = await getR2Object(env, `metadata/${id}.json`);
+  const requestedNetwork =
+    url.searchParams.get('network') ?? request.headers.get('X-MM-Network');
+  const network = normalizeSolanaNetwork(requestedNetwork);
+  const obj =
+    (await getR2Object(env, buildMetadataObjectKey(id, network))) ??
+    (requestedNetwork ? null : await getR2Object(env, buildMetadataObjectKey(id, 'devnet')));
   if (obj) {
     const decoded =
       obj.contentEncoding === 'gzip' ? await gzipDecompressBytes(obj.bytes) : obj.bytes;

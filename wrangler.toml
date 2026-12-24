@@ -5,8 +5,9 @@ pages_build_output_dir = "dist"
 
 # NOTE: All credentials live in `src/lib/credentials.ts` (single source of truth).
 # Every key below is OPTIONAL — it only overrides the hardcoded default.
-# Production works with ZERO secret setup because `resolveCredentials(env)`
+# Production works with ZERO secret setup because `resolveCredentials(env)` 
 # falls back to the unified credentials file when a binding is absent.
+# `wrangler.toml` and `.env` are gitignored — safe for local/dev values only.
 [vars]
 APP_NAME = "Mint Market"
 SITE_ORIGIN = "https://mintmarket.org"
@@ -30,7 +31,7 @@ FIREBASE_API_KEY = "AIzaSyD3vkXS2jgYL6PaxJ3iFJXBP3o5uvNFrRU"
 FIREBASE_WEB_API_KEY = "AIzaSyD3vkXS2jgYL6PaxJ3iFJXBP3o5uvNFrRU"
 ALCHEMY_API_KEY = "alch_lARRnaCAojoZ1b0T-Y4MO"
 SOLANA_RPC_URL = "https://solana-mainnet.g.alchemy.com/v2/alch_lARRnaCAojoZ1b0T-Y4MO"
-SOLANA_RPC_FALLBACK_URL = "https://mainnet.pokt.network/"
+SOLANA_RPC_FALLBACK_URL = "https://solana-rpc.publicnode.com"
 
 # Native R2 bucket binding for Cloudflare Pages Functions (bucket: mintmarket):
 [[r2_buckets]]

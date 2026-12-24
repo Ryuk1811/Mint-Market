@@ -2,6 +2,7 @@ import type { Env } from './health';
 import { runEdgeSecurityGuards } from './security/_helpers';
 import {
   fetchJsonRpcWithFailover,
+  resolveEffectiveClusterEnv,
   resolveServerRpcEndpoints,
   type ServerRpcEndpoint,
 } from '../../src/lib/protocolSettlement';
@@ -9,6 +10,8 @@ import { buildCorsHeaders } from '../../src/lib/securityEdge';
 
 const ALLOWED_SOLANA_RPC_METHODS = new Set([
   'getHealth',
+  'getGenesisHash',
+  'getVersion',
   'getAccountInfo',
   'getBalance',
   'getLatestBlockhash',
@@ -92,15 +95,13 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
 
   let endpoints: ServerRpcEndpoint[];
+  let effectiveNetwork: 'mainnet-beta' | 'devnet' = 'mainnet-beta';
   try {
-    // The browser's global devnet/mainnet toggle sends `X-MM-Network` so the
-    // server proxy routes to the matching endpoints for every provider tier.
-    const requestedNetwork = request.headers.get('X-MM-Network');
-    const rpcEnv =
-      requestedNetwork === 'devnet' || requestedNetwork === 'mainnet-beta'
-        ? { ...env, SOLANA_NETWORK: requestedNetwork }
-        : env;
-    endpoints = resolveServerRpcEndpoints(rpcEnv);
+    // Only honor `X-MM-Network` when explicitly enabled (`ALLOW_DEVNET_HEADER=true`),
+    // so production mainnet cannot be spoofed to devnet by a client header.
+    const cluster = resolveEffectiveClusterEnv(env, request.headers.get('X-MM-Network'));
+    effectiveNetwork = cluster.network;
+    endpoints = resolveServerRpcEndpoints(cluster.env);
   } catch {
     return Response.json(
       {
@@ -125,6 +126,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         'X-Content-Type-Options': 'nosniff',
         'X-MintMarket-RPC-Provider': rpcRes.provider,
         'X-MintMarket-RPC-Failover': String(rpcRes.failoverCount),
+        'X-MintMarket-Network': effectiveNetwork,
         ...guard.corsHeaders,
       },
     });

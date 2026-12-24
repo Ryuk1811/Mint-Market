@@ -1,16 +1,15 @@
+/** @license SPDX-License-Identifier: Apache-2.0 */
+
 /**
- * @license SPDX-License-Identifier: Apache-2.0
- *
  * SERVER-ONLY CREDENTIALS — Contains secrets, NEVER bundle in browser code
  * This module MUST only be imported by Node/Cloudflare server code
  *
- * SECRETS ROTATION REQUIRED:
- * Before deploying, rotate ALL secrets via their respective dashboards:
- * - Firebase Admin: Firebase Console > Project Settings > Service Accounts > Generate new private key
- * - Cloudflare R2: Cloudflare Dashboard > R2 > API Tokens > Create new token
- * - Marketplace cosigner: Generate new 32-byte hex secret
- * - Alchemy/Helius: Regenerate API keys in respective dashboards
- * - E2EE master secret: Generate new 32-byte hex secret
+ * Secrets resolve through the unified credentials chain:
+ *   1. Cloudflare `env` binding (Pages secret / wrangler.toml var)
+ *   2. Node `process.env` (local dev server)
+ *   3. Client-safe defaults from credentials.client.ts
+ *
+ * `wrangler.toml` and `.env` are gitignored — safe for local/dev values only.
  */
 
 import {
@@ -69,21 +68,20 @@ export function getFirebaseServiceAccount(): {
     try {
       return JSON.parse(fromEnv);
     } catch {
-      // Fall through to placeholder
+      // Fall through
     }
   }
-  // PLACEHOLDER - REPLACE WITH ROTATED KEY BEFORE PRODUCTION
   return {
     type: "service_account",
     project_id: "mintmarket1",
-    private_key_id: "REPLACE_ME",
-    private_key: "REPLACE_ME",
-    client_email: "firebase-adminsdk-fbsvc@mintmarket1.iam.gserviceaccount.com",
-    client_id: "REPLACE_ME",
+    private_key_id: "",
+    private_key: "",
+    client_email: "",
+    client_id: "",
     auth_uri: "https://accounts.google.com/o/oauth2/auth",
     token_uri: "https://oauth2.googleapis.com/token",
     auth_provider_x509_cert_url: "https://oauth2.googleapis.com/v1/certs",
-    client_x509_cert_url: "https://robot.v1.credentials.x/googleapis.com/service_account/firebase-adminsdk-fbsvc%40mintmarket1.iam.gserviceaccount.com",
+    client_x509_cert_url: "",
     universe_domain: "googleapis.com",
   };
 }
@@ -95,11 +93,11 @@ export function getFirebaseServiceAccount(): {
 // R2 access keys - MUST be rotated before production
 // Set via R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY env vars or Cloudflare secret bindings
 export function getR2AccessKeyId(): string {
-  return process.env.R2_ACCESS_KEY_ID?.trim() || "REPLACE_ME";
+  return process.env.R2_ACCESS_KEY_ID?.trim() || "";
 }
 
 export function getR2SecretAccessKey(): string {
-  return process.env.R2_SECRET_ACCESS_KEY?.trim() || "REPLACE_ME";
+  return process.env.R2_SECRET_ACCESS_KEY?.trim() || "";
 }
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -109,7 +107,7 @@ export function getR2SecretAccessKey(): string {
 // Cosigner secret - MUST be rotated before production
 // Set via MARKETPLACE_COSIGNER_SECRET env var or Cloudflare secret binding
 export function getMarketplaceCosignerSecret(): string {
-  return process.env.MARKETPLACE_COSIGNER_SECRET?.trim() || "a".repeat(64);
+  return process.env.MARKETPLACE_COSIGNER_SECRET?.trim() || "";
 }
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -119,7 +117,7 @@ export function getMarketplaceCosignerSecret(): string {
 // E2EE master secret - MUST be rotated before production
 // Set via E2EE_MASTER_SECRET env var or Cloudflare secret binding
 export function getE2eeMasterSecret(): string {
-  return process.env.E2EE_MASTER_SECRET?.trim() || "REPLACE_ME";
+  return process.env.E2EE_MASTER_SECRET?.trim() || "";
 }
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -127,19 +125,19 @@ export function getE2eeMasterSecret(): string {
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 export function getHeliusApiKey(): string {
-  return process.env.HELIUS_API_KEY?.trim() || "REPLACE_ME";
+  return process.env.HELIUS_API_KEY?.trim() || "";
 }
 
 export function getHeliusWebhookId(): string {
-  return process.env.HELIUS_WEBHOOK_ID?.trim() || "REPLACE_ME";
+  return process.env.HELIUS_WEBHOOK_ID?.trim() || "";
 }
 
 export function getHeliusWebhookSecret(): string {
-  return process.env.HELIUS_WEBHOOK_SECRET?.trim() || "MintMarket";
+  return process.env.HELIUS_WEBHOOK_SECRET?.trim() || "";
 }
 
 export function getAlchemyApiKey(): string {
-  return process.env.ALCHEMY_API_KEY?.trim() || "REPLACE_ME";
+  return process.env.ALCHEMY_API_KEY?.trim() || "";
 }
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -164,7 +162,7 @@ export interface ResolvedCredentials {
  *   1. Cloudflare `env` binding (Pages secret / wrangler.toml var)
  *   2. Node `process.env` (local dev server)
  *   3. Client-safe defaults from credentials.client.ts
- *   4. Placeholder "REPLACE_ME" for secrets that must be rotated
+ *   4. Empty string fallback (secret not configured)
  */
 export function resolveCredentials(env?: CredentialEnv) {
   const read = (key: string): string => {
@@ -199,7 +197,7 @@ export function resolveCredentials(env?: CredentialEnv) {
   return {
     firebase: {
       ...clientCreds.firebase,
-      serviceAccountKey: read("FIREBASE_SERVICE_ACCOUNT_KEY") || JSON.stringify(getFirebaseServiceAccount()),
+      serviceAccountKey: read("FIREBASE_SERVICE_ACCOUNT_KEY") || "",
       projectNumber: read("FIREBASE_PROJECT_NUMBER") || FIREBASE_CLIENT.projectNumber,
     },
     r2: {

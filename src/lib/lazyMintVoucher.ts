@@ -101,35 +101,45 @@ export const LazyMintMetadataSchema = z.object({
 
 export type LazyMintMetadata = z.infer<typeof LazyMintMetadataSchema>;
 
-export const LazyMintVoucherSchema = z.object({
-  version: z.literal(1),
-  network: z.literal(SOLANA_CLUSTER_ID),
-  protocol: z.literal('solana'),
-  listingId: z.string().uuid(),
-  creator: z
-    .string()
-    .refine(isValidSolanaAddress, 'Creator signer must be a valid Solana Mainnet public key'),
-  beneficiary: z
-    .string()
-    .refine(isValidSolanaAddress, 'Beneficiary address must be a valid Solana Mainnet public key'),
-  nftType: z.enum(NFT_TYPE_VALUES),
-  craftedBy: z.string().trim().min(1).max(64),
-  metadataUri: z
-    .string()
-    .url()
-    .refine((u) => u.startsWith('https://'), 'Metadata URI must use https://'),
-  name: z.string().trim().min(1).max(32),
-  priceLamports: z
-    .number()
-    .int()
-    .min(MIN_LISTING_LAMPORTS, `Minimum listing price is ${MIN_LISTING_PRICE_SOL.toFixed(2)} SOL`),
-  royaltyBps: z.literal(0),
-  supplyCap: z.literal(1),
-  nonce: z.string().trim().min(12).max(64),
-  expiresAtUnix: z.number().int().positive(),
-  issuerRole: z.enum(['creator', 'platform']).optional(),
-  sha256: z.string().max(128).optional(),
-});
+export const LazyMintVoucherSchema = z
+  .object({
+    version: z.literal(1),
+    network: z.enum(['mainnet-beta', 'devnet']),
+    protocol: z.literal('solana'),
+    listingId: z.string().uuid(),
+    creator: z
+      .string()
+      .refine(isValidSolanaAddress, 'Creator signer must be a valid Solana public key'),
+    beneficiary: z
+      .string()
+      .refine(isValidSolanaAddress, 'Beneficiary address must be a valid Solana public key'),
+    nftType: z.enum(NFT_TYPE_VALUES),
+    craftedBy: z.string().trim().min(1).max(64),
+    metadataUri: z
+      .string()
+      .url()
+      .refine((u) => u.startsWith('https://'), 'Metadata URI must use https://'),
+    name: z.string().trim().min(1).max(32),
+    priceLamports: z.number().int().nonnegative('Listing price cannot be negative.'),
+    royaltyBps: z.literal(0),
+    supplyCap: z.literal(1),
+    nonce: z.string().trim().min(12).max(64),
+    expiresAtUnix: z.number().int().positive(),
+    issuerRole: z.enum(['creator', 'platform']).optional(),
+    sha256: z.string().max(128).optional(),
+  })
+  .superRefine((voucher, ctx) => {
+    const mainnetMinLamports = Math.max(MIN_LISTING_LAMPORTS, 1_000_000_000);
+    if (voucher.network === 'mainnet-beta' && voucher.priceLamports < mainnetMinLamports) {
+      const minSol =
+        SOLANA_CLUSTER_ID === 'devnet' ? 1.0 : Math.max(MIN_LISTING_PRICE_SOL, 1.0);
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['priceLamports'],
+        message: `Minimum listing price is ${minSol.toFixed(2)} SOL.`,
+      });
+    }
+  });
 
 export type LazyMintVoucher = z.infer<typeof LazyMintVoucherSchema>;
 
@@ -149,19 +159,11 @@ export function buildOriginPointerMemoText(params: {
   sha256?: string;
   metadataUri: string;
 }): string {
-  const site = params.originSite.replace(/\|/g, '').slice(0, 80);
-  const by = params.craftedBy.trim().replace(/\|/g, '').slice(0, 32);
-  const digest = params.sha256 ? params.sha256.slice(0, 16) : 'onchain';
-  return [
-    'MintMarket:v1',
-    `site:${site}`,
-    `listing:${params.listingId}`,
-    `type:${params.nftType}`,
-    `by:${by}`,
-    `beneficiary:${params.beneficiaryAddress}`,
-    `sha256:${digest}`,
-    `uri:${params.metadataUri}`,
-  ].join('|');
+  // Keep on-chain memo compact (~40 bytes) so every V0 atomic transaction stays
+  // well below Solana's 1,232-byte raw MTU (1,644 base64 bytes). Full provenance
+  // attributes, origin site, SHA-256, and traits live in the immutable IPFS JSON.
+  const id = params.listingId.trim().replace(/[^a-zA-Z0-9-]/g, '').slice(0, 64) || 'mint';
+  return `MM1:${id}`;
 }
 
 /**
@@ -236,27 +238,30 @@ export interface SiwsChallengeInput {
   domain: string;
   address: string;
   nonce: string;
+  chainId?: 'mainnet' | 'devnet';
   issuedAtIso?: string;
   expirationMinutes?: number;
 }
 
 export function buildSiwsStatement(input: SiwsChallengeInput): string {
   if (!isValidSolanaAddress(input.address)) {
-    throw new Error('Invalid Solana Mainnet wallet address.');
+    throw new Error('Invalid Solana wallet address.');
   }
   const issuedAt = input.issuedAtIso ?? new Date().toISOString();
   const ttlMinutes = Math.max(1, Math.min(60, input.expirationMinutes ?? 10));
   const expirationTime = new Date(Date.parse(issuedAt) + ttlMinutes * 60_000).toISOString();
+  const chainId = input.chainId ?? (SOLANA_CLUSTER_ID === 'devnet' ? 'devnet' : 'mainnet');
+  const clusterLabel = chainId === 'devnet' ? 'Devnet' : 'Mainnet-Beta';
 
   return [
     `${input.domain} wants you to sign in with your Solana account:`,
     input.address,
     '',
-    'Mint Market: Verify your Solana wallet on Mainnet-Beta.',
+    `Mint Market: Verify your Solana wallet on ${clusterLabel}.`,
     '',
     `URI: https://${input.domain}`,
     'Version: 1',
-    'Chain ID: mainnet',
+    `Chain ID: ${chainId}`,
     `Nonce: ${input.nonce}`,
     `Issued At: ${issuedAt}`,
     `Expiration Time: ${expirationTime}`,

@@ -7,14 +7,17 @@
 
 // Provide a global import.meta.env fallback for Node.js environments (tests, SSR)
 const getImportMetaEnv = (): Record<string, string | undefined> => {
-  if (typeof import.meta !== 'undefined' && import.meta.env) {
-    return import.meta.env as Record<string, string | undefined>;
+  const meta = import.meta as unknown as { env?: Record<string, string | undefined> };
+  if (typeof meta !== 'undefined' && meta.env) {
+    return meta.env;
   }
-  // Node.js test/SSR fallback - use process.env with VITE_ prefix
+  // Node.js / Edge test/SSR fallback - use process.env with VITE_ prefix
   const env: Record<string, string | undefined> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (key.startsWith('VITE_')) {
-      env[key] = value;
+  if (typeof process !== 'undefined' && process.env) {
+    for (const [key, value] of Object.entries(process.env)) {
+      if (key.startsWith('VITE_') && typeof value === 'string') {
+        env[key] = value;
+      }
     }
   }
   return env;

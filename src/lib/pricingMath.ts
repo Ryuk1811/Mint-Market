@@ -20,6 +20,21 @@ export const PURE_SELF_MINT_TOTAL_LAMPORTS = 25_000_000;
 export const PURE_NATIVE_MARKER_RENT_LAMPORTS = 890_880;
 export const PURE_METAPLEX_CORE_RENT_AND_FEE_LAMPORTS = 4_400_000;
 
+/**
+ * Fetches the rent-exempt minimum balance for a 0-byte account at runtime via
+ * getMinimumBalanceForRentExemption(0). Returns PURE_NATIVE_MARKER_RENT_LAMPORTS if the RPC call fails.
+ */
+export async function getPureNativeMarkerRentLamports(
+  connection: { getMinimumBalanceForRentExemption: (space: number) => Promise<number> }
+): Promise<number> {
+  try {
+    const rent = await connection.getMinimumBalanceForRentExemption(0);
+    return Math.max(0, rent);
+  } catch {
+    return PURE_NATIVE_MARKER_RENT_LAMPORTS;
+  }
+}
+
 export interface AllInclusiveBuyerPrice {
   creatorSetLamports: number;
   creatorSetSol: number;
@@ -71,7 +86,7 @@ export function estimatePureMarketOverheadLamports(options?: {
   markerRentLamports: number;
   totalOverheadLamports: number;
 } {
-  const signerCount = Math.max(1, options?.signerCount ?? 4);
+  const signerCount = Math.max(1, options?.signerCount ?? 3);
   const baseSignatureFeeLamports = signerCount * 5_000;
   const cuLimit = Math.max(1, options?.computeUnitLimit ?? 220_000);
   const microLamports = Math.max(0, options?.priorityMicroLamports ?? 25_000);
@@ -80,7 +95,7 @@ export function estimatePureMarketOverheadLamports(options?: {
     0,
     options?.coreMintAndRentLamports ?? PURE_METAPLEX_CORE_RENT_AND_FEE_LAMPORTS
   );
-  const markerCount = Math.max(1, options?.markerCount ?? 2);
+  const markerCount = Math.max(1, options?.markerCount ?? 1);
   const singleMarkerRent = Math.max(
     0,
     options?.markerRentLamports ?? PURE_NATIVE_MARKER_RENT_LAMPORTS
@@ -121,10 +136,9 @@ export function computeAllInclusiveBuyerPrice(
     options?.feeBps ?? PURE_DEFAULT_MARKETPLACE_FEE_BPS,
     true
   );
-  const hasArtworkHash = options?.hasArtworkSha256 ?? true;
   const overhead = estimatePureMarketOverheadLamports({
-    markerCount: hasArtworkHash ? 2 : 1,
-    signerCount: hasArtworkHash ? 4 : 3,
+    markerCount: 1,
+    signerCount: 3,
   });
 
   const finalBuyerLamports = split.totalLamports + overhead.totalOverheadLamports;

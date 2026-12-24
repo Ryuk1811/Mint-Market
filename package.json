@@ -13,7 +13,7 @@
     "pages:dev": "npm run build && npx wrangler pages dev dist --port=8788",
     "pages:deploy": "npm run build && npx wrangler pages deploy dist --project-name=mintmarket",
     "cf:typegen": "npx wrangler types",
-    "test": "npx tsx --test src/utils/marketplaceLogic.test.ts src/lib/lazyMintVoucher.test.ts src/lib/compression.test.ts",
+    "test": "npx tsx --test src/utils/marketplaceLogic.test.ts src/lib/lazyMintVoucher.test.ts src/lib/compression.test.ts src/lib/e2eeCrypto.test.ts src/utils/landingArtworks.test.ts src/utils/responsiveScale.test.ts src/lib/atomicTransaction.test.ts",
     "flush": "bun run scripts/flush-all.ts",
     "backfill:media": "bun run scripts/backfill-media.ts",
     "verify:firebase": "bun run scripts/verify-firestore.ts",

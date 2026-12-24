@@ -22,6 +22,12 @@ import {
 } from './compression';
 import type { LazyMintMetadata } from './lazyMintVoucher';
 import {
+  buildIpfsObjectKey,
+  buildIpfsPublicUri,
+  detectNetworkFromIpfsUri,
+  type SolanaNetworkId,
+} from './networkNamespace';
+import {
   deleteAndVerifyPurgeR2,
   getR2Object,
   headR2Object,
@@ -62,7 +68,7 @@ export function extractCidFromIpfsUri(uri?: string): string | null {
     const parsed = uri.startsWith('http')
       ? new URL(uri)
       : new URL(uri, CANONICAL_SITE_ORIGIN);
-    const match = parsed.pathname.match(/\/ipfs\/([a-zA-Z0-9]+)/);
+    const match = parsed.pathname.match(/\/ipfs\/(?:devnet\/)?([a-zA-Z0-9]+)/);
     const cid = match?.[1]?.trim();
     return cid && isValidIpfsCid(cid) ? cid : null;
   } catch {
@@ -70,12 +76,20 @@ export function extractCidFromIpfsUri(uri?: string): string | null {
   }
 }
 
-export function isMintMarketIpfsUri(uri: string, allowedOrigin?: string): boolean {
+export function isMintMarketIpfsUri(
+  uri: string,
+  allowedOrigin?: string,
+  expectedNetwork?: SolanaNetworkId
+): boolean {
   try {
     const parsed = new URL(uri);
     if (parsed.protocol !== 'https:') return false;
-    const match = parsed.pathname.match(/^\/ipfs\/([a-zA-Z0-9]+)$/);
-    if (!match?.[1] || !isValidIpfsCid(match[1])) return false;
+    const match = parsed.pathname.match(/^\/ipfs\/(devnet\/)?([a-zA-Z0-9]+)$/);
+    const isDevnetPath = Boolean(match?.[1]);
+    const cid = match?.[2];
+    if (!cid || !isValidIpfsCid(cid)) return false;
+    if (expectedNetwork === 'devnet' && !isDevnetPath) return false;
+    if (expectedNetwork === 'mainnet-beta' && isDevnetPath) return false;
 
     const allowedHosts = new Set(['mintmarket.org', 'www.mintmarket.org']);
     if (allowedOrigin) {
@@ -146,25 +160,39 @@ export async function archivePreMintIpfsBundleToR2(params: {
   originSite?: string;
   lifecycleStatus?: 'pending_finality' | 'minted';
   dryRun?: boolean;
+  network?: SolanaNetworkId;
 }): Promise<ArchivedIpfsBundleResult> {
   const cleanSite = normalizeCanonicalSiteOrigin(params.originSite);
   const statusTag = params.lifecycleStatus ?? 'pending_finality';
   const dryRun = Boolean(params.dryRun);
+  const network: SolanaNetworkId = params.network ?? 'mainnet-beta';
 
   // 1. Strip EXIF/XMP/PNG ancillary chunks/SVG comments before computing canonical CID
   const cleanImageBytes = stripNonEssentialMetadata(params.imageBytes, params.imageMimeType);
   const imageSha256 = await sha256Hex(cleanImageBytes);
   const imageCid = await computeDeterministicCidV1(cleanImageBytes);
-  const permanentImageUri = `${cleanSite}/ipfs/${imageCid}`;
+  const permanentImageUri = buildIpfsPublicUri(cleanSite, imageCid, network);
 
   const compressedImage = await compressPayloadForStorage(cleanImageBytes, params.imageMimeType);
 
-  const normalizedMime: 'image/png' | 'image/jpeg' | 'image/svg+xml' =
-    params.imageMimeType.includes('png')
-      ? 'image/png'
-      : params.imageMimeType.includes('svg')
-        ? 'image/svg+xml'
-        : 'image/jpeg';
+  const lowerMime = params.imageMimeType.toLowerCase();
+  const normalizedMime:
+    | 'image/png'
+    | 'image/jpeg'
+    | 'image/webp'
+    | 'image/gif'
+    | 'image/svg+xml'
+    | 'model/gltf-binary' = lowerMime.includes('png')
+    ? 'image/png'
+    : lowerMime.includes('svg')
+      ? 'image/svg+xml'
+      : lowerMime.includes('webp')
+        ? 'image/webp'
+        : lowerMime.includes('gif')
+          ? 'image/gif'
+          : lowerMime.includes('gltf') || lowerMime.includes('glb')
+            ? 'model/gltf-binary'
+            : 'image/jpeg';
 
   // 2. Build compact canonical Metaplex Core JSON referencing permanent CIDv1 image URI
   const archivedMetadata: LazyMintMetadata = {
@@ -183,7 +211,9 @@ export async function archivePreMintIpfsBundleToR2(params: {
       permanent_image_uri: permanentImageUri,
     },
     properties: {
-      category: params.metadata.properties?.category ?? 'image',
+      category:
+        params.metadata.properties?.category ??
+        (normalizedMime === 'model/gltf-binary' ? 'vr' : 'image'),
       files: [{ uri: permanentImageUri, type: normalizedMime }],
       ...(params.metadata.properties?.creators
         ? { creators: params.metadata.properties.creators }
@@ -194,7 +224,7 @@ export async function archivePreMintIpfsBundleToR2(params: {
   const compactJsonBytes = new TextEncoder().encode(JSON.stringify(archivedMetadata));
   const metadataSha256 = await sha256Hex(compactJsonBytes);
   const metadataCid = await computeDeterministicCidV1(compactJsonBytes);
-  const permanentMetadataUri = `${cleanSite}/ipfs/${metadataCid}`;
+  const permanentMetadataUri = buildIpfsPublicUri(cleanSite, metadataCid, network);
 
   if (permanentMetadataUri.length > 200) {
     throw new Error('Generated IPFS metadata URI exceeds Metaplex Core 200-byte ceiling.');
@@ -202,13 +232,13 @@ export async function archivePreMintIpfsBundleToR2(params: {
 
   const compressedMeta = await compressPayloadForStorage(compactJsonBytes, 'application/json');
 
-  // 3. Persist compressed CID objects in Cloudflare R2 `ipfs/{cid}` ONLY if not dryRun
+  // 3. Persist compressed CID objects in Cloudflare R2 (`ipfs/{cid}` for mainnet, `devnet/ipfs/{cid}` for devnet) ONLY if not dryRun
   let storedImage = false;
   let storedMeta = false;
 
   if (!dryRun) {
-    const imageKey = `ipfs/${imageCid}`;
-    const metadataKey = `ipfs/${metadataCid}`;
+    const imageKey = buildIpfsObjectKey(imageCid, network);
+    const metadataKey = buildIpfsObjectKey(metadataCid, network);
 
     const existingImageHead = await headR2Object(params.env, imageKey).catch(() => ({
       exists: false,
@@ -301,6 +331,7 @@ export async function verifyPermanentIpfsArchive(
   params: {
     permanentImageUri?: string;
     permanentMetadataUri?: string;
+    network?: SolanaNetworkId;
   }
 ): Promise<{
   ok: boolean;
@@ -312,6 +343,12 @@ export async function verifyPermanentIpfsArchive(
 }> {
   const imageCid = extractCidFromIpfsUri(params.permanentImageUri);
   const metaCid = extractCidFromIpfsUri(params.permanentMetadataUri);
+  const network: SolanaNetworkId =
+    params.network ??
+    (detectNetworkFromIpfsUri(params.permanentMetadataUri) === 'devnet' ||
+    detectNetworkFromIpfsUri(params.permanentImageUri) === 'devnet'
+      ? 'devnet'
+      : 'mainnet-beta');
 
   if (!imageCid || !metaCid) {
     return {
@@ -324,12 +361,12 @@ export async function verifyPermanentIpfsArchive(
   }
 
   const [imageHead, metaHead] = await Promise.all([
-    headR2Object(env, `ipfs/${imageCid}`).catch(() => ({
+    headR2Object(env, buildIpfsObjectKey(imageCid, network)).catch(() => ({
       exists: false,
       size: 0,
       customMetadata: {} as Record<string, string>,
     })),
-    headR2Object(env, `ipfs/${metaCid}`).catch(() => ({
+    headR2Object(env, buildIpfsObjectKey(metaCid, network)).catch(() => ({
       exists: false,
       size: 0,
       customMetadata: {} as Record<string, string>,
@@ -370,21 +407,30 @@ export async function finalizePermanentIpfsArchiveInR2(params: {
   inlineImageMimeType?: string;
   fallbackMetadata?: LazyMintMetadata;
   originSite?: string;
+  network?: SolanaNetworkId;
 }): Promise<{ permanentImageUri?: string; permanentMetadataUri?: string }> {
   const imageCid = extractCidFromIpfsUri(params.permanentImageUri);
   const metaCid = extractCidFromIpfsUri(params.permanentMetadataUri);
+  const network: SolanaNetworkId =
+    params.network ??
+    (detectNetworkFromIpfsUri(params.permanentMetadataUri) === 'devnet' ||
+    detectNetworkFromIpfsUri(params.permanentImageUri) === 'devnet'
+      ? 'devnet'
+      : 'mainnet-beta');
 
   // If pre-mint already archived both CID objects in R2, promote metadata tag cleanly
   if (imageCid && metaCid) {
+    const imgKey = buildIpfsObjectKey(imageCid, network);
+    const metaKey = buildIpfsObjectKey(metaCid, network);
     const [imgObj, metaObj] = await Promise.all([
-      getR2Object(params.env, `ipfs/${imageCid}`).catch(() => null),
-      getR2Object(params.env, `ipfs/${metaCid}`).catch(() => null),
+      getR2Object(params.env, imgKey).catch(() => null),
+      getR2Object(params.env, metaKey).catch(() => null),
     ]);
     if (imgObj && metaObj) {
       await Promise.all([
         putCompressedR2Object({
           env: params.env,
-          key: `ipfs/${imageCid}`,
+          key: imgKey,
           bytes: imgObj.bytes,
           contentType: imgObj.contentType,
           codec: imgObj.contentEncoding === 'gzip' ? 'gzip' : 'none',
@@ -393,11 +439,12 @@ export async function finalizePermanentIpfsArchiveInR2(params: {
             cid: imageCid,
             'listing-id': params.listingId,
             status: 'minted',
+            network,
           },
         }),
         putCompressedR2Object({
           env: params.env,
-          key: `ipfs/${metaCid}`,
+          key: metaKey,
           bytes: metaObj.bytes,
           contentType: 'application/json',
           codec: metaObj.contentEncoding === 'gzip' ? 'gzip' : 'none',
@@ -406,14 +453,15 @@ export async function finalizePermanentIpfsArchiveInR2(params: {
             cid: metaCid,
             'listing-id': params.listingId,
             status: 'minted',
+            network,
           },
         }),
       ]).catch(() => undefined);
 
       const resolvedSite = normalizeCanonicalSiteOrigin(params.originSite || CANONICAL_SITE_ORIGIN);
       return {
-        permanentImageUri: `${resolvedSite}/ipfs/${imageCid}`,
-        permanentMetadataUri: `${resolvedSite}/ipfs/${metaCid}`,
+        permanentImageUri: buildIpfsPublicUri(resolvedSite, imageCid, network),
+        permanentMetadataUri: buildIpfsPublicUri(resolvedSite, metaCid, network),
       };
     }
   }
@@ -429,6 +477,7 @@ export async function finalizePermanentIpfsArchiveInR2(params: {
       originSite: params.originSite,
       lifecycleStatus: 'minted',
       dryRun: false,
+      network,
     });
     return {
       permanentImageUri: res.permanentImageUri,
@@ -454,6 +503,7 @@ export async function finalizePermanentIpfsArchiveInR2(params: {
         originSite: params.originSite,
         lifecycleStatus: 'minted',
         dryRun: false,
+        network,
       });
       return {
         permanentImageUri: res.permanentImageUri,
@@ -477,12 +527,14 @@ export async function purgeUnmintedIpfsObjectsForListing(params: {
   env: R2RuntimeEnv;
   listingId: string;
   candidateUris?: Array<string | undefined>;
+  network?: SolanaNetworkId;
 }): Promise<string[]> {
   const keysToDelete: string[] = [];
   for (const uri of params.candidateUris ?? []) {
     const cid = extractCidFromIpfsUri(uri);
     if (!cid) continue;
-    const key = `ipfs/${cid}`;
+    const uriNetwork = params.network ?? detectNetworkFromIpfsUri(uri);
+    const key = buildIpfsObjectKey(cid, uriNetwork);
     const head = await headR2Object(params.env, key).catch(() => ({
       exists: false,
       size: 0,

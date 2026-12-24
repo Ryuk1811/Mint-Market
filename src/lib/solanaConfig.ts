@@ -84,10 +84,28 @@ export const MAX_MARKETPLACE_FEE_BPS = 1000; // 10% protocol ceiling
  * It stays at 1.00 SOL on mainnet (production), and drops to 0 on devnet so
  * atomic events can be tested without a wallet balance gate.
  */
+function getViteEnvValue(key: string): string | undefined {
+  const meta = import.meta as unknown as { env?: Record<string, string | undefined> };
+  return meta?.env?.[key];
+}
+
+export function getMinListingPriceSol(): number {
+  if (getDevnetMode() || SOLANA_NETWORK === 'devnet') {
+    return 0;
+  }
+  const raw = getViteEnvValue('VITE_MIN_LISTING_PRICE_SOL');
+  const parsed = raw !== undefined ? Number(raw) : 1.0;
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 1.0;
+}
+
+export function getMinListingLamports(): number {
+  return Math.round(getMinListingPriceSol() * LAMPORTS_PER_SOL);
+}
+
 export const MIN_LISTING_PRICE_SOL =
   getDevnetMode() || SOLANA_NETWORK === 'devnet'
-    ? Number(import.meta.env?.VITE_MIN_LISTING_PRICE_SOL ?? 0)
-    : Number(import.meta.env?.VITE_MIN_LISTING_PRICE_SOL ?? 1.0);
+    ? Number(getViteEnvValue('VITE_MIN_LISTING_PRICE_SOL') ?? 0)
+    : Number(getViteEnvValue('VITE_MIN_LISTING_PRICE_SOL') ?? 1.0);
 
 export const MIN_LISTING_LAMPORTS = Math.round(MIN_LISTING_PRICE_SOL * LAMPORTS_PER_SOL);
 
@@ -98,6 +116,21 @@ export const SELF_MINT_TOTAL_SOL = 0.025;
 export const SELF_MINT_TOTAL_LAMPORTS = 25_000_000;
 export const METAPLEX_CORE_PROTOCOL_FEE_LAMPORTS = 1_500_000; // 0.0015 SOL Core protocol creation fee
 export const NATIVE_MARKER_RENT_LAMPORTS = 890_880; // 0-byte rent-exempt Solana account floor
+
+/**
+ * Fetches the rent-exempt minimum balance for a 0-byte account at runtime via
+ * getMinimumBalanceForRentExemption(0). Returns NATIVE_MARKER_RENT_LAMPORTS if the RPC call fails.
+ */
+export async function getNativeMarkerRentLamports(
+  connection: { getMinimumBalanceForRentExemption: (space: number) => Promise<number> }
+): Promise<number> {
+  try {
+    const rent = await connection.getMinimumBalanceForRentExemption(0);
+    return Math.max(0, rent);
+  } catch {
+    return NATIVE_MARKER_RENT_LAMPORTS;
+  }
+}
 
 export const MPL_CORE_PROGRAM_ID = new PublicKey(
   'CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d'
@@ -129,11 +162,6 @@ export function resolveMainnetRpcUrl(configuredUrl?: string): string {
   }
 
   return parsed.toString();
-}
-
-function getViteEnvValue(key: string): string | undefined {
-  const meta = import.meta as unknown as { env?: Record<string, string | undefined> };
-  return meta?.env?.[key];
 }
 
 export function getClientMainnetRpcUrl(): string {
@@ -230,13 +258,13 @@ export function estimateMarketBuyerOverhead(
     markerRentLamports?: number;
   }
 ): MarketBuyerOverheadEstimate {
-  const signerCount = Math.max(1, options?.signerCount ?? 4);
+  const signerCount = Math.max(1, options?.signerCount ?? 3);
   const baseSignatureFeeLamports = signerCount * 5_000;
   const cuLimit = Math.max(1, options?.computeUnitLimit ?? 220_000);
   const microLamports = Math.max(0, options?.priorityMicroLamports ?? 25_000);
   const priorityFeeLamports = Math.ceil((cuLimit * microLamports) / 1_000_000);
   const coreMintAndRentLamports = Math.max(0, options?.coreMintAndRentLamports ?? 4_400_000);
-  const markerCount = Math.max(1, options?.markerCount ?? 2);
+  const markerCount = Math.max(1, options?.markerCount ?? 1);
   const singleMarkerRent = Math.max(0, options?.markerRentLamports ?? NATIVE_MARKER_RENT_LAMPORTS);
   const markerRentLamports = singleMarkerRent * markerCount;
   const totalOverheadLamports =

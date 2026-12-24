@@ -21,8 +21,10 @@ import {
   checkMarkersAvailableOnChain,
   deriveDeterministicMarkerKeypair,
   resolveCanonicalCosignerSecret,
+  resolveEffectiveClusterEnv,
   resolveServerRpcEndpoints,
 } from '../../src/lib/protocolSettlement';
+import { buildMediaObjectKey } from '../../src/lib/networkNamespace';
 import { putCompressedR2Object, resolveR2Target, headR2Object } from '../../src/lib/r2Storage';
 import { buildCorsHeaders, sanitizeAndValidateSvg } from '../../src/lib/securityEdge';
 
@@ -232,8 +234,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   const compressed = await compressPayloadForStorage(storedBytesInput, mimeType);
 
+  const cluster = resolveEffectiveClusterEnv(env, request.headers.get('X-MM-Network'));
   const projectId = env.FIREBASE_PROJECT_ID || 'mintmarket1';
-  const dup = await checkFirestoreSha256Exists(projectId, compressed.sha256);
+  const dup = await checkFirestoreSha256Exists(
+    projectId,
+    compressed.sha256,
+    undefined,
+    cluster.network
+  );
   if (dup.duplicate) {
     return respondJson(
       {
@@ -252,9 +260,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     const markerKp = await deriveDeterministicMarkerKeypair(
       cosignerSecret,
       'artwork',
-      compressed.sha256
+      compressed.sha256,
+      cluster.network
     );
-    const rpcEndpoints = resolveServerRpcEndpoints(env);
+    const rpcEndpoints = resolveServerRpcEndpoints(cluster.env);
     try {
       const markerCheck = await checkMarkersAvailableOnChain(rpcEndpoints, [
         markerKp.publicKey.toBase58(),
@@ -274,7 +283,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }
   }
 
-  const key = `media/${crypto.randomUUID()}.${ext}`;
+  const key = buildMediaObjectKey(crypto.randomUUID(), ext, cluster.network);
 
   const putRes = await putCompressedR2Object({
     env,

@@ -20,6 +20,11 @@ import {
   type LazyMintVoucher,
 } from './lazyMintVoucher';
 import { extractR2KeyFromUrl } from './optionBHandoff';
+import {
+  getFirestoreCollections,
+  getR2Namespace,
+  type SolanaNetworkId,
+} from './networkNamespace';
 import { getR2Object, putCompressedR2Object, type R2RuntimeEnv } from './r2Storage';
 import { compressPayloadForStorage, gzipDecompressBytes } from './compression';
 import {
@@ -32,6 +37,7 @@ const DEFAULT_FIREBASE_PROJECT_ID = 'mintmarket1';
 const EDGE_FETCH_TIMEOUT_MS = 3500;
 const VALID_NFT_TYPES = new Set<string>(NFT_TYPE_VALUES);
 const R2_CATALOG_CACHE_KEY = 'seo-cache/catalog.json';
+const R2_CANCELLED_IDS_KEY = 'seo-cache/cancelled-ids.json';
 const R2_CREATORS_CACHE_KEY = 'seo-cache/creators.json';
 
 export interface EdgeCatalogEnv extends R2RuntimeEnv {
@@ -499,10 +505,15 @@ async function readR2JsonCache<T>(env: EdgeCatalogEnv, key: string): Promise<T |
 
 export async function upsertEdgeListingSnapshotToR2(
   env: EdgeCatalogEnv,
-  listing: MarketplaceEdition
+  listing: MarketplaceEdition,
+  explicitNetwork?: SolanaNetworkId
 ): Promise<void> {
+  const network: SolanaNetworkId =
+    explicitNetwork ??
+    (listing.voucher?.network === 'devnet' ? 'devnet' : 'mainnet-beta');
+  const ns = getR2Namespace(network);
   try {
-    const current = (await readR2JsonCache<MarketplaceEdition[]>(env, R2_CATALOG_CACHE_KEY)) ?? [];
+    const current = (await readR2JsonCache<MarketplaceEdition[]>(env, ns.catalogCacheKey)) ?? [];
     const next = current.filter((item) => item.id !== listing.id);
     if (listing.status !== 'cancelled') {
       next.unshift(listing);
@@ -514,26 +525,109 @@ export async function upsertEdgeListingSnapshotToR2(
     );
     await putCompressedR2Object({
       env,
-      key: R2_CATALOG_CACHE_KEY,
+      key: ns.catalogCacheKey,
       bytes: compressed.payload,
       contentType: 'application/json',
       codec: compressed.codec,
       customMetadata: {
-        kind: 'seo-catalog-cache',
+        kind: network === 'devnet' ? 'devnet-catalog-cache' : 'seo-catalog-cache',
+        network,
         count: String(trimmed.length),
       },
     });
-    console.log(`[SEO Cache] Updated: ${listing.id} (status: ${listing.status}), ${trimmed.length} items`);
+
+    if (listing.status === 'cancelled') {
+      const existingCancelled =
+        (await readR2JsonCache<string[]>(env, ns.cancelledIdsCacheKey)) ?? [];
+      const mergedCancelled = [
+        listing.id,
+        ...existingCancelled.filter((id) => typeof id === 'string' && id !== listing.id),
+      ].slice(0, 500);
+      const compressedCancelled = await compressPayloadForStorage(
+        new TextEncoder().encode(JSON.stringify(mergedCancelled)),
+        'application/json'
+      );
+      await putCompressedR2Object({
+        env,
+        key: ns.cancelledIdsCacheKey,
+        bytes: compressedCancelled.payload,
+        contentType: 'application/json',
+        codec: compressedCancelled.codec,
+        customMetadata: {
+          kind: network === 'devnet' ? 'devnet-cancelled-tombstones' : 'seo-cancelled-tombstones',
+          network,
+          count: String(mergedCancelled.length),
+        },
+      });
+    }
+    console.log(`[Catalog Cache:${network}] Updated: ${listing.id} (status: ${listing.status}), ${trimmed.length} items`);
   } catch (err) {
-    console.error(`[SEO Cache] Failed to update ${listing.id}:`, err);
+    console.error(`[Catalog Cache:${network}] Failed to update ${listing.id}:`, err);
     // Don't throw - cache is eventually consistent
   }
+}
+
+/**
+ * Returns cancelled listing ID tombstones across R2 and Firestore for the
+ * requested network (`mainnet-beta` by default so Mainnet stays isolated).
+ */
+export async function fetchEdgeCancelledListingIds(
+  projectId?: string,
+  env?: EdgeCatalogEnv,
+  network: SolanaNetworkId = 'mainnet-beta'
+): Promise<string[]> {
+  const ids = new Set<string>();
+  const ns = getR2Namespace(network);
+  const collectionId = getFirestoreCollections(network).listings;
+
+  if (env && (env.MINT_MARKET_R2 || env.R2_S3_ENDPOINT)) {
+    try {
+      const cached = await readR2JsonCache<string[]>(env, ns.cancelledIdsCacheKey);
+      if (Array.isArray(cached)) {
+        for (const id of cached) {
+          if (typeof id === 'string' && id) ids.add(id);
+        }
+      }
+    } catch (err) {
+      console.warn(`[Tombstones:${network}] R2 read failed:`, err);
+    }
+  }
+
+  try {
+    const docs = await runCollectionQuery(
+      projectId || env?.FIREBASE_PROJECT_ID,
+      {
+        from: [{ collectionId }],
+        where: {
+          fieldFilter: {
+            field: { fieldPath: 'status' },
+            op: 'EQUAL',
+            value: { stringValue: 'cancelled' },
+          },
+        },
+        limit: 200,
+      },
+      env?.FIREBASE_WEB_API_KEY
+    );
+    for (const doc of docs) {
+      const docId =
+        typeof doc.fields?.id === 'object' && 'stringValue' in doc.fields.id
+          ? doc.fields.id.stringValue
+          : doc.name?.split('/').pop();
+      if (typeof docId === 'string' && docId) ids.add(docId);
+    }
+  } catch (err) {
+    console.warn(`[Tombstones:${network}] Firestore read failed:`, err);
+  }
+
+  return Array.from(ids).slice(0, 500);
 }
 
 export async function fetchEdgeListings(
   projectIdOrEnv?: string | EdgeCatalogEnv,
   limit: number = 120,
-  optionalEnv?: EdgeCatalogEnv
+  optionalEnv?: EdgeCatalogEnv,
+  network: SolanaNetworkId = 'mainnet-beta'
 ): Promise<MarketplaceEdition[]> {
   const env: EdgeCatalogEnv | undefined =
     typeof projectIdOrEnv === 'object' && projectIdOrEnv !== null
@@ -541,34 +635,12 @@ export async function fetchEdgeListings(
       : optionalEnv;
   const projectId =
     typeof projectIdOrEnv === 'string' ? projectIdOrEnv : env?.FIREBASE_PROJECT_ID;
+  const ns = getR2Namespace(network);
+  const collectionId = getFirestoreCollections(network).listings;
 
-  // Tier 1: D1 lazy_listings (when bound)
-  if (env?.MINT_MARKET_DB) {
-    try {
-      const rows = await env.MINT_MARKET_DB.prepare(
-        `SELECT listing_id, creator_pubkey, creator_uid, creator_slug, name, metadata_uri, metadata_json,
-                price_lamports, royalty_bps, collection_address, nonce,
-                expires_at_unix, creator_signature, status, minted_asset_address,
-                mint_tx_signature, buyer_pubkey, sha256, image_width, image_height, aspect,
-                artwork_marker_pubkey, listing_marker_pubkey, created_at, minted_at
-         FROM lazy_listings
-         WHERE status != 'cancelled'
-         ORDER BY created_at DESC
-         LIMIT 200`
-      ).all<Record<string, unknown>>();
-      const mapped = (rows.results ?? [])
-        .map(d1RowToMarketplaceEdition)
-        .filter((x): x is MarketplaceEdition => x !== null)
-        .slice(0, limit);
-      if (mapped.length > 0) return mapped;
-    } catch {
-      // Fall through to R2 / Firestore
-    }
-  }
-
-  // Tier 2: Compressed R2 SEO catalog cache (when bound)
+  // Tier 1: Network-scoped compressed R2 catalog cache (no D1 used)
   if (env && (env.MINT_MARKET_R2 || env.R2_S3_ENDPOINT)) {
-    const cached = await readR2JsonCache<MarketplaceEdition[]>(env, R2_CATALOG_CACHE_KEY);
+    const cached = await readR2JsonCache<MarketplaceEdition[]>(env, ns.catalogCacheKey);
     if (Array.isArray(cached) && cached.length > 0) {
       return cached
         .filter((item) => item && item.status !== 'cancelled')
@@ -576,11 +648,11 @@ export async function fetchEdgeListings(
     }
   }
 
-  // Tier 3: Firestore REST API
+  // Tier 2: Network-scoped Firestore REST API collection
   let docs = await runCollectionQuery(
     projectId,
     {
-      from: [{ collectionId: 'lazy_listings' }],
+      from: [{ collectionId }],
       orderBy: [{ field: { fieldPath: 'createdAtIso' }, direction: 'DESCENDING' }],
       limit,
     },
@@ -591,7 +663,7 @@ export async function fetchEdgeListings(
     docs = await runCollectionQuery(
       projectId,
       {
-        from: [{ collectionId: 'lazy_listings' }],
+        from: [{ collectionId }],
         limit,
       },
       env?.FIREBASE_WEB_API_KEY
@@ -610,7 +682,8 @@ export async function fetchEdgeListings(
 export async function fetchEdgeListingBySlug(
   projectIdOrEnv: string | EdgeCatalogEnv | undefined,
   rawSlug: string,
-  optionalEnv?: EdgeCatalogEnv
+  optionalEnv?: EdgeCatalogEnv,
+  network: SolanaNetworkId = 'mainnet-beta'
 ): Promise<MarketplaceEdition | null> {
   const env: EdgeCatalogEnv | undefined =
     typeof projectIdOrEnv === 'object' && projectIdOrEnv !== null
@@ -620,9 +693,10 @@ export async function fetchEdgeListingBySlug(
     typeof projectIdOrEnv === 'string' ? projectIdOrEnv : env?.FIREBASE_PROJECT_ID;
   const targetSlug = rawSlug.trim().toLowerCase();
   if (!targetSlug) return null;
+  const collectionId = getFirestoreCollections(network).listings;
 
-  // Check D1 / R2 fallback first for fast O(1) lookup without Firestore roundtrip failures
-  const cachedListings = await fetchEdgeListings(projectId, 200, env);
+  // Check network-scoped R2 fallback first for fast O(1) lookup
+  const cachedListings = await fetchEdgeListings(projectId, 200, env, network);
   const cachedMatch = cachedListings.find(
     (item) =>
       matchesListingSlug(item, targetSlug) ||
@@ -641,7 +715,7 @@ export async function fetchEdgeListingBySlug(
     )
   ) {
     const direct = await fetchJsonWithTimeout<FirestoreDocument>(
-      `${baseUrl}/lazy_listings/${encodeURIComponent(targetSlug)}${keySuffix}`
+      `${baseUrl}/${collectionId}/${encodeURIComponent(targetSlug)}${keySuffix}`
     );
     const parsed = direct ? docToMarketplaceEdition(direct) : null;
     if (parsed && parsed.status !== 'cancelled') return parsed;
@@ -650,7 +724,7 @@ export async function fetchEdgeListingBySlug(
   const bySlugDocs = await runCollectionQuery(
     projectId,
     {
-      from: [{ collectionId: 'lazy_listings' }],
+      from: [{ collectionId }],
       where: {
         fieldFilter: {
           field: { fieldPath: 'slug' },

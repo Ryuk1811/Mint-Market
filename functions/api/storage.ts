@@ -8,8 +8,8 @@ import { buildCorsHeaders, STRICT_SVG_CSP } from '../../src/lib/securityEdge';
 function isSafeObjectKey(key: string): boolean {
   return (
     key.length > 0 &&
-    key.length <= 200 &&
-    /^(media|metadata)\/[a-zA-Z0-9_-]+\.(png|jpg|jpeg|webp|gif|svg|glb|json)$/.test(key) &&
+    key.length <= 220 &&
+    /^(?:devnet\/)?(media|metadata)\/[a-zA-Z0-9_-]+\.(png|jpg|jpeg|webp|gif|svg|glb|json)$/.test(key) &&
     !key.includes('..')
   );
 }

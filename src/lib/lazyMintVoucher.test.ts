@@ -565,8 +565,12 @@ test('validateCosignerSecretSeed32Bytes validates 32-byte hex/base64 seeds and r
   const devnetEndpoints = resolveServerRpcEndpoints({ SOLANA_NETWORK: 'devnet' });
   assert.ok(devnetEndpoints.every((e) => e.url.includes('devnet')));
 
+  process.env.MARKETPLACE_COSIGNER_SECRET = '47b1a5e89c6d5a588b9e4d2f9f8bd054b4f9b67bad4369b0b7e8ca7aed14475e';
   assert.equal(resolveCanonicalCosignerSecret({}).length, 64);
+  delete process.env.MARKETPLACE_COSIGNER_SECRET;
+  process.env.HELIUS_WEBHOOK_SECRET = 'MintMarket';
   assert.equal(resolveCanonicalHeliusWebhookSecret({}), 'MintMarket');
+  delete process.env.HELIUS_WEBHOOK_SECRET;
 
   assert.equal(timingSafeEqualStrings('abc123', 'abc123'), true);
   assert.equal(timingSafeEqualStrings('abc123', 'abc124'), false);

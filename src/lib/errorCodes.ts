@@ -218,15 +218,58 @@ export function formatAppError(
     const msg = 'Connect a compatible Solana wallet to continue.';
     return { code: 'MM-WAL-400', message: msg, display: msg };
   }
-  if (lower.includes('insufficient sol balance') || lower.includes('insufficient funds')) {
+  if (lower.includes('insufficient sol') || lower.includes('insufficient funds') || lower.includes('insufficient lamports')) {
     const cleanBalanceMsg = sanitizeUserErrorText(raw, 'Insufficient SOL balance.');
     return { code: 'MM-WAL-402', message: cleanBalanceMsg, display: cleanBalanceMsg };
+  }
+  if (
+    lower.includes('encoded data too large') ||
+    lower.includes('transaction too large') ||
+    lower.includes('exceeds solana') && lower.includes('1,232')
+  ) {
+    const msg = 'Transaction exceeded Solana\'s 1,232-byte packet limit. Please refresh and try again.';
+    return { code: 'MM-TX-413', message: msg, display: msg };
+  }
+  if (lower.includes('already been processed')) {
+    const msg = 'This transaction was already submitted to Solana. Check your wallet activity before retrying.';
+    return { code: 'MM-TX-409', message: msg, display: msg };
+  }
+  if (
+    lower.includes('blockhash not found') ||
+    lower.includes('blockhash expired') ||
+    lower.includes('blockheight exceeded') ||
+    lower.includes('expired before confirmation')
+  ) {
+    const msg = 'Transaction expired before confirmation. Please approve promptly in your wallet and try again.';
+    return { code: 'MM-TX-408', message: msg, display: msg };
+  }
+  if (
+    lower.includes('wallet removed a required security signature') ||
+    lower.includes('missing required server signature') ||
+    lower.includes('co-signature')
+  ) {
+    const cleanSigMsg = sanitizeUserErrorText(
+      raw,
+      'Required transaction verification signature was missing. Please try again.'
+    );
+    return { code: 'MM-TX-502', message: cleanSigMsg, display: cleanSigMsg };
+  }
+  if (
+    lower.includes('cluster mismatch') ||
+    lower.includes('network mismatch') ||
+    lower.includes('operates on solana mainnet') ||
+    lower.includes('operates on solana devnet') ||
+    lower.includes('switch your wallet and network toggle')
+  ) {
+    const cleanNetMsg = sanitizeUserErrorText(raw, 'Wallet or listing network does not match the active Solana cluster.');
+    return { code: 'MM-NET-409', message: cleanNetMsg, display: cleanNetMsg };
   }
   if (
     lower.includes('duplicate') ||
     lower.includes('already been minted') ||
     lower.includes('already exists') ||
-    lower.includes('already claimed')
+    lower.includes('already claimed') ||
+    lower.includes('already been collected')
   ) {
     const msg = 'This 1-of-1 artwork already exists on Mint Market.';
     return { code: 'MM-DUP-409', message: msg, display: msg };
@@ -242,23 +285,23 @@ export function formatAppError(
     return { code: 'MM-MED-404', message: msg, display: msg };
   }
   if (lower.includes('sha-256') || lower.includes('sha256')) {
-    const msg = 'Upload a verified PNG, JPG, or SVG artwork before continuing.';
+    const msg = 'Upload a verified PNG, JPG, WEBP, GIF, SVG, or GLB artwork before continuing.';
     return { code: 'MM-MED-400', message: msg, display: msg };
   }
   if (lower.includes('beneficiary') || lower.includes('on-curve') || lower.includes('payout address')) {
     const msg = sanitizeUserErrorText(raw, 'Enter a valid Solana wallet address.');
     return { code: 'MM-FRM-004', message: msg, display: msg };
   }
-  if (lower.includes('transaction simulation failed:')) {
+  if (
+    lower.includes('simulation failed') ||
+    lower.includes('instructionerror') ||
+    lower.includes('reverted on-chain')
+  ) {
     const cleanSimMsg = sanitizeUserErrorText(
       raw,
-      'Transaction check failed. Verify your SOL balance and try again.'
+      'Transaction simulation failed. Verify your SOL balance and wallet network, then try again.'
     );
     return { code: 'MM-TX-422', message: cleanSimMsg, display: cleanSimMsg };
-  }
-  if (lower.includes('simulation failed') || lower.includes('instructionerror') || lower.includes('reverted on-chain')) {
-    const msg = 'Transaction check failed. Verify your SOL balance and try again.';
-    return { code: 'MM-TX-422', message: msg, display: msg };
   }
   if (
     lower.includes('rpc http') ||
@@ -283,7 +326,7 @@ function sanitizeUserErrorText(raw: string, fallbackMessage: string): string {
   const cleaned = raw
     .replace(/\(price \+ network\/Helius\/Core\/Marker overhead\)/gi, '(including network and minting fees)')
     .replace(/total atomic budget/gi, 'total required')
-    .replace(/\bMainnet-Beta\b/gi, 'Solana')
+    .replace(/\bMainnet-Beta\b/gi, 'Solana Mainnet')
     .replace(/\bCloudflare R2\b|\bR2\b/gi, 'storage')
     .replace(/\bCIDv1\b/gi, 'record')
     .replace(/\bEd25519\b/gi, 'listing')
