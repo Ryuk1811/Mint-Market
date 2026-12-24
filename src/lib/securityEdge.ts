@@ -139,7 +139,7 @@ export function buildCorsHeaders(
     'Access-Control-Allow-Origin': allowed,
     'Access-Control-Allow-Methods': methods,
     'Access-Control-Allow-Headers':
-      'Content-Type, Authorization, X-Firebase-AppCheck, X-MM-E2EE',
+      'Content-Type, Authorization, X-Firebase-AppCheck, X-MM-E2EE, X-MM-Network, X-CSRF-Token',
     'Access-Control-Max-Age': '600',
     Vary: 'Origin',
   };
@@ -501,7 +501,7 @@ export function sanitizeAndValidateSvg(rawSvg: string): { valid: true; svg: stri
 }
 
 /**
- * Bounded in-memory anti-replay ledger (with optional D1 persistence in Cloudflare Pages).
+ * Bounded in-memory anti-replay ledger (no D1 dependency; Firebase auth + R2 only).
  */
 const replayLedger = new Map<string, number>();
 
@@ -521,8 +521,7 @@ export function pruneReplayLedger(nowMs = Date.now()) {
 
 export async function consumeSingleUseReplayKey(
   key: string,
-  ttlMs = 10 * 60 * 1000,
-  d1Db?: D1Database
+  ttlMs = 10 * 60 * 1000
 ): Promise<boolean> {
   const now = Date.now();
   pruneReplayLedger(now);
@@ -532,40 +531,7 @@ export async function consumeSingleUseReplayKey(
     return false;
   }
 
-  if (!d1Db) {
-    if (process.env.NODE_ENV === 'production') {
-      throw new Error('D1 database is required for anti-replay ledger; no in-memory fallback.');
-    }
-    // Dev-only in-memory fallback (explicit, not silent).
-    console.warn('[securityEdge] D1 not available; using in-memory anti-replay ledger (dev only).');
-    replayLedger.set(key, now + ttlMs);
-    return true;
-  }
-
-  try {
-    await d1Db
-      .prepare(
-        'CREATE TABLE IF NOT EXISTS replay_guard (replay_key TEXT PRIMARY KEY, expires_at_ms INTEGER NOT NULL)'
-      )
-      .run();
-    await d1Db
-      .prepare('DELETE FROM replay_guard WHERE expires_at_ms < ?')
-      .bind(now)
-      .run();
-    const res = await d1Db
-      .prepare(
-        'INSERT OR IGNORE INTO replay_guard (replay_key, expires_at_ms) VALUES (?, ?)'
-      )
-      .bind(key, now + ttlMs)
-      .run();
-    const changes = res.meta?.changes ?? 0;
-    if (changes === 0) {
-      return false;
-    }
-  } catch {
-    throw new Error('D1 anti-replay ledger operation failed.');
-  }
-
+  replayLedger.set(key, now + ttlMs);
   return true;
 }
 
@@ -578,96 +544,36 @@ export async function checkEdgeRateLimit(params: {
   bucketKey: string;
   limit: number;
   windowMs: number;
-  d1Db?: D1Database;
 }): Promise<{ allowed: boolean; remaining: number; retryAfterSeconds: number }> {
   const now = Date.now();
 
-  if (!params.d1Db) {
-    if (process.env.NODE_ENV === 'production') {
-      throw new Error('D1 database is required for rate limiting; no in-memory fallback.');
+  if (edgeRateBuckets.size > 4000) {
+    for (const [k, entry] of edgeRateBuckets.entries()) {
+      if (entry.resetAtMs <= now) edgeRateBuckets.delete(k);
     }
-    console.warn('[securityEdge] D1 not available; using in-memory rate-limit buckets (dev only).');
-    if (edgeRateBuckets.size > 4000) {
-      for (const [k, entry] of edgeRateBuckets.entries()) {
-        if (entry.resetAtMs <= now) edgeRateBuckets.delete(k);
-      }
-    }
-    const existing = edgeRateBuckets.get(params.bucketKey);
-    if (!existing || existing.resetAtMs <= now) {
-      edgeRateBuckets.set(params.bucketKey, { count: 1, resetAtMs: now + params.windowMs });
-      return {
-        allowed: true,
-        remaining: Math.max(0, params.limit - 1),
-        retryAfterSeconds: Math.ceil(params.windowMs / 1000),
-      };
-    }
-    if (existing.count >= params.limit) {
-      return {
-        allowed: false,
-        remaining: 0,
-        retryAfterSeconds: Math.max(1, Math.ceil((existing.resetAtMs - now) / 1000)),
-      };
-    }
-    existing.count += 1;
+  }
+  const existing = edgeRateBuckets.get(params.bucketKey);
+  if (!existing || existing.resetAtMs <= now) {
+    edgeRateBuckets.set(params.bucketKey, { count: 1, resetAtMs: now + params.windowMs });
     return {
       allowed: true,
-      remaining: Math.max(0, params.limit - existing.count),
+      remaining: Math.max(0, params.limit - 1),
+      retryAfterSeconds: Math.ceil(params.windowMs / 1000),
+    };
+  }
+  if (existing.count >= params.limit) {
+    return {
+      allowed: false,
+      remaining: 0,
       retryAfterSeconds: Math.max(1, Math.ceil((existing.resetAtMs - now) / 1000)),
     };
   }
-
-  // D1-backed rate limiting path
-  try {
-    const tableName = 'rate_limit_buckets';
-    await params.d1Db
-      .prepare(
-        `CREATE TABLE IF NOT EXISTS ${tableName} (
-          bucket_key TEXT PRIMARY KEY,
-          count INTEGER NOT NULL DEFAULT 0,
-          reset_at_ms INTEGER NOT NULL
-        )`
-      )
-      .run();
-    await params.d1Db
-      .prepare(`DELETE FROM ${tableName} WHERE reset_at_ms < ?`)
-      .bind(now)
-      .run();
-    const row = await params.d1Db
-      .prepare(`SELECT count, reset_at_ms FROM ${tableName} WHERE bucket_key = ?`)
-      .bind(params.bucketKey)
-      .first<{ count: number; reset_at_ms: number }>();
-    if (!row || row.reset_at_ms < now) {
-      await params.d1Db
-        .prepare(
-          `INSERT INTO ${tableName} (bucket_key, count, reset_at_ms) VALUES (?, 1, ?)`
-        )
-        .bind(params.bucketKey, now + params.windowMs)
-        .run();
-      return {
-        allowed: true,
-        remaining: Math.max(0, params.limit - 1),
-        retryAfterSeconds: Math.ceil(params.windowMs / 1000),
-      };
-    }
-    if (row.count >= params.limit) {
-      return {
-        allowed: false,
-        remaining: 0,
-        retryAfterSeconds: Math.max(1, Math.ceil((row.reset_at_ms - now) / 1000)),
-      };
-    }
-    await params.d1Db
-      .prepare(`UPDATE ${tableName} SET count = count + 1 WHERE bucket_key = ?`)
-      .bind(params.bucketKey)
-      .run();
-    return {
-      allowed: true,
-      remaining: Math.max(0, params.limit - row.count - 1),
-      retryAfterSeconds: Math.max(1, Math.ceil((row.reset_at_ms - now) / 1000)),
-    };
-  } catch {
-    throw new Error('D1 rate-limit operation failed.');
-  }
+  existing.count += 1;
+  return {
+    allowed: true,
+    remaining: Math.max(0, params.limit - existing.count),
+    retryAfterSeconds: Math.max(1, Math.ceil((existing.resetAtMs - now) / 1000)),
+  };
 }
 
 export function extractClientIp(request: Request): string {

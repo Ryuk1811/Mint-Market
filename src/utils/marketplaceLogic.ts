@@ -1,7 +1,7 @@
 import { MIN_MEDIA_DIMENSION_PX } from '../lib/mediaValidation';
 import {
-  MIN_LISTING_PRICE_SOL,
   computeAllInclusiveBuyerPrice,
+  getMinListingPriceSol,
   isValidSolanaAddress,
 } from '../lib/solanaConfig';
 import type { MarketplaceEdition, NftType } from '../types/marketplace';
@@ -198,12 +198,13 @@ export function resolveMintMachineActionState(params: {
   uploadingMedia: boolean;
 }): MintMachineActionState {
   if (params.publishMode === 'mintmarket-listing') {
+    const minListingPriceSol = getMinListingPriceSol();
     const safePrice =
       typeof params.listingPriceSol === 'number' &&
       Number.isFinite(params.listingPriceSol) &&
-      params.listingPriceSol >= MIN_LISTING_PRICE_SOL
+      params.listingPriceSol >= minListingPriceSol
         ? params.listingPriceSol
-        : MIN_LISTING_PRICE_SOL;
+        : minListingPriceSol;
     const ctaText = !params.isSignedIn
       ? 'Sign In to Publish'
       : params.submitting
@@ -321,7 +322,11 @@ export function filterAndSortListings(
 ): MarketplaceEdition[] {
   const normalizedQuery = criteria.query.trim().toLowerCase();
   const typeSet = new Set(criteria.selectedTypes);
-  const safeMinPrice = Math.max(MIN_LISTING_PRICE_SOL, criteria.minPriceSol || MIN_LISTING_PRICE_SOL);
+  const minListingPriceSol = getMinListingPriceSol();
+  const safeMinPrice = Math.max(
+    minListingPriceSol,
+    criteria.minPriceSol || minListingPriceSol
+  );
 
   const windowMs =
     criteria.dateRange === '24h'
@@ -338,7 +343,7 @@ export function filterAndSortListings(
     if (item.status === 'cancelled') {
       return false;
     }
-    if (item.priceSol < MIN_LISTING_PRICE_SOL) {
+    if (item.priceSol < minListingPriceSol) {
       return false;
     }
     if (normalizedCreatorSlug && item.creatorSlug?.toLowerCase() !== normalizedCreatorSlug) {

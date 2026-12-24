@@ -21,7 +21,7 @@ import {
   getMarketListingPath,
 } from '../lib/routes';
 import { MEDIUM_SEO_COPY } from '../lib/seoEngine';
-import { MIN_LISTING_PRICE_SOL } from '../lib/solanaConfig';
+import { getMinListingPriceSol, MIN_LISTING_PRICE_SOL } from '../lib/solanaConfig';
 import { loadPersistedAppState, savePersistedAppState } from '../lib/statePersistence';
 import type {
   AtomicEventEntry,
@@ -91,8 +91,9 @@ export function MintMarketView({
   const [dateRange, setDateRange] = useState<DateRangeFilter>(
     () => initialPersisted.marketFilters.dateRange
   );
-  const [minPriceSol, setMinPriceSol] = useState<number>(
-    () => initialPersisted.marketFilters.minPriceSol
+  const minListingPriceSol = getMinListingPriceSol();
+  const [minPriceSol, setMinPriceSol] = useState<number>(() =>
+    Math.max(minListingPriceSol, initialPersisted.marketFilters.minPriceSol)
   );
   const [maxPriceCapSol, setMaxPriceCapSol] = useState<number>(
     () => initialPersisted.marketFilters.maxPriceCapSol
@@ -231,7 +232,7 @@ export function MintMarketView({
     setSelectedTypes([]);
     setCreatorSlugFilter(null);
     setDateRange('all');
-    setMinPriceSol(MIN_LISTING_PRICE_SOL);
+    setMinPriceSol(getMinListingPriceSol());
     setMaxPriceCapSol(catalogMaxPrice);
     setUnboundedMaxPrice(true);
     setStatusFilter('all');
@@ -530,7 +531,7 @@ export function MintMarketView({
               <div className="space-y-1.5">
                 <Slider
                   label="Min Price (SOL)"
-                  minValue={MIN_LISTING_PRICE_SOL}
+                  minValue={getMinListingPriceSol()}
                   maxValue={catalogMaxPrice}
                   step={0.25}
                   value={minPriceSol}
@@ -555,7 +556,7 @@ export function MintMarketView({
                 {!unboundedMaxPrice && (
                   <Slider
                     aria-label="Max Price (SOL)"
-                    minValue={Math.max(MIN_LISTING_PRICE_SOL, minPriceSol)}
+                    minValue={Math.max(getMinListingPriceSol(), minPriceSol)}
                     maxValue={catalogMaxPrice}
                     step={0.25}
                     value={Math.max(minPriceSol, maxPriceCapSol)}

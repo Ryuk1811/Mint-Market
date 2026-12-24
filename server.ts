@@ -884,7 +884,6 @@ export function createApiRouter() {
       r2Configured: r2Target.mode !== 'unconfigured',
       r2BindingConfigured: r2Target.mode === 'binding',
       r2S3Configured: r2Target.mode === 's3',
-      d1Configured: false,
       firebaseProjectNumber: process.env.FIREBASE_PROJECT_NUMBER || '235083914014',
     });
   });

@@ -45,7 +45,6 @@ export interface Env {
   CLOUDFLARE_ACCOUNT_ID?: string;
   FIREBASE_PROJECT_ID?: string;
   MINT_MARKET_R2?: R2Bucket;
-  MINT_MARKET_DB?: D1Database;
   INDEXNOW_KEY?: string;
   HELIUS_API_KEY?: string;
   HELIUS_WEBHOOK_ID?: string;
@@ -105,7 +104,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       r2Configured,
       r2BindingConfigured: Boolean(env.MINT_MARKET_R2),
       r2S3Configured,
-      d1Configured: Boolean(env.MINT_MARKET_DB),
       ipfsMode: 'r2-compressed-cidv1',
       e2eeEnabled: Boolean(masterSecret),
       appCheckEnforced: env.APP_CHECK_ENFORCED === 'true',

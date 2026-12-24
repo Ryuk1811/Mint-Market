@@ -13,6 +13,7 @@ import {
   buildMetadataObjectKey,
   normalizeSolanaNetwork,
 } from '../../src/lib/networkNamespace';
+import { fetchEdgeListingBySlug } from '../../src/lib/firestoreRestEdge';
 import { getR2Object, headR2Object, putCompressedR2Object } from '../../src/lib/r2Storage';
 import { buildCorsHeaders } from '../../src/lib/securityEdge';
 
@@ -76,27 +77,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const network = normalizeSolanaNetwork(request.headers.get('X-MM-Network'));
   const metadataKey = buildMetadataObjectKey(id, network);
 
-  // Prevent overwriting existing metadata belonging to another user or minted in D1
-  if (env.MINT_MARKET_DB) {
-    const existingRow = await env.MINT_MARKET_DB.prepare(
-      'SELECT status, creator_pubkey FROM lazy_listings WHERE listing_id = ? LIMIT 1'
-    )
-      .bind(id)
-      .first<{ status?: string; creator_pubkey?: string }>();
-    if (existingRow?.status === 'minted') {
-      return bodyState.respondJson(
-        { ok: false, error: 'Sold artwork metadata cannot be edited.' },
-        409
-      );
-    }
-    if (existingRow?.creator_pubkey && actor.pubkey && existingRow.creator_pubkey !== actor.pubkey) {
-      return bodyState.respondJson(
-        { ok: false, error: 'Only the listing creator may update artwork details.' },
-        403
-      );
-    }
-  }
-
   const existingMeta = await headR2Object(env, metadataKey).catch(() => ({
     exists: false,
     size: 0,
@@ -159,21 +139,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const url = new URL(request.url);
   const id = (url.searchParams.get('id') ?? '').trim();
   const pinnedSite = normalizeCanonicalSiteOrigin(env.SITE_ORIGIN || CANONICAL_SITE_ORIGIN);
-
-  if (!id || !/^[a-zA-Z0-9_-]+$/.test(id)) {
-    return Response.json(
-      { ok: false, error: 'Invalid or missing artwork metadata id.' },
-      {
-        status: 400,
-        headers: {
-          'Cache-Control': 'no-store',
-          'X-Content-Type-Options': 'nosniff',
-          'Access-Control-Allow-Origin': '*',
-        },
-      }
-    );
-  }
-
   const requestedNetwork =
     url.searchParams.get('network') ?? request.headers.get('X-MM-Network');
   const network = normalizeSolanaNetwork(requestedNetwork);
@@ -195,75 +160,36 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     });
   }
 
-  if (env.MINT_MARKET_DB) {
-    const row = await env.MINT_MARKET_DB.prepare(
-      `SELECT status, name, creator_pubkey, collection_address, metadata_json,
-              minted_asset_address, mint_tx_signature
-       FROM lazy_listings
-       WHERE listing_id = ?
-       LIMIT 1`
-    )
-      .bind(id)
-      .first<{
-        status: string;
-        name: string;
-        creator_pubkey?: string;
-        collection_address?: string;
-        metadata_json: string;
-        minted_asset_address?: string;
-        mint_tx_signature?: string;
-      }>();
-
-    if (row?.status === 'listed' && row.metadata_json) {
-      return new Response(row.metadata_json, {
+  const edgeListing = await fetchEdgeListingBySlug(
+    env.FIREBASE_PROJECT_ID || 'mintmarket1',
+    id,
+    env,
+    network
+  ).catch(() => null);
+  if (edgeListing && (edgeListing.status === 'minted' || edgeListing.status === 'cancelled')) {
+    return Response.json(
+      buildPurgedOriginPointerMetadata({
+        listingId: id,
+        name: edgeListing.title,
+        symbol: edgeListing.metadataPayload?.symbol || 'MM1',
+        craftedBy: edgeListing.craftedBy || 'Independent Artist',
+        nftType: edgeListing.nftType,
+        beneficiaryAddress: edgeListing.beneficiaryAddress || '',
+        originSite: edgeListing.metadataPayload?.origin_provenance?.site || pinnedSite,
+        sha256: edgeListing.sha256,
+        storageState: edgeListing.status === 'minted' ? 'purged_sold' : 'purged_cancelled',
+        txSignature: edgeListing.mintTxSignature,
+        mintedAssetAddress: edgeListing.mintedAssetAddress,
+        permanentImageUri: edgeListing.permanentImageUri,
+      }),
+      {
         headers: {
-          'Content-Type': 'application/json; charset=utf-8',
           'X-Content-Type-Options': 'nosniff',
           'Cache-Control': 'public, max-age=31536000, immutable',
           'Access-Control-Allow-Origin': '*',
         },
-      });
-    }
-
-    if (row && (row.status === 'minted' || row.status === 'cancelled')) {
-      let parsedMeta: z.infer<typeof LazyMintMetadataSchema> | undefined;
-      try {
-        parsedMeta = JSON.parse(row.metadata_json) as z.infer<typeof LazyMintMetadataSchema>;
-      } catch {
-        parsedMeta = undefined;
       }
-      const craftedByAttr = parsedMeta?.attributes?.find((a) => a.trait_type === 'Crafted By')?.value;
-      const nftTypeAttr = parsedMeta?.attributes?.find((a) => a.trait_type === 'Type')?.value;
-      const beneficiary =
-        row.collection_address?.trim() ||
-        parsedMeta?.properties?.creators?.[0]?.address ||
-        row.creator_pubkey?.trim() ||
-        '';
-
-      return Response.json(
-        buildPurgedOriginPointerMetadata({
-          listingId: id,
-          name: parsedMeta?.name || row.name,
-          symbol: parsedMeta?.symbol || 'MM1',
-          craftedBy: typeof craftedByAttr === 'string' && craftedByAttr.trim() ? craftedByAttr : 'Independent Artist',
-          nftType: typeof nftTypeAttr === 'string' && nftTypeAttr.trim() ? nftTypeAttr : 'Art',
-          beneficiaryAddress: beneficiary,
-          originSite: parsedMeta?.origin_provenance?.site || pinnedSite,
-          sha256: parsedMeta?.origin_provenance?.sha256,
-          storageState: row.status === 'minted' ? 'purged_sold' : 'purged_cancelled',
-          txSignature: row.mint_tx_signature,
-          mintedAssetAddress: row.minted_asset_address,
-          permanentImageUri: parsedMeta?.origin_provenance?.permanent_image_uri,
-        }),
-        {
-          headers: {
-            'X-Content-Type-Options': 'nosniff',
-            'Cache-Control': 'public, max-age=31536000, immutable',
-            'Access-Control-Allow-Origin': '*',
-          },
-        }
-      );
-    }
+    );
   }
 
   return Response.json(

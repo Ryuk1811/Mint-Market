@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { WalletReadyState } from '@solana/wallet-adapter-base';
 import {
   ConnectionProvider,
   useConnection,
@@ -16,10 +17,6 @@ import {
 } from '@solana/wallet-adapter-react';
 import {
   CoinbaseWalletAdapter,
-  LedgerWalletAdapter,
-  PhantomWalletAdapter,
-  SolflareWalletAdapter,
-  TrustWalletAdapter,
 } from '@solana/wallet-adapter-wallets';
 import bs58 from 'bs58';
 import { linkVerifiedWalletToUser } from '../lib/firestoreLedger';
@@ -108,74 +105,34 @@ function SolanaSessionBridge({
     title?: string;
   } | null>(null);
 
-  /** Smart connection state: auto-reconnect on non-manual disconnect, never stall indefinitely */
+  /** Connection status derived from wallet adapter; no automatic retry timers. */
   const [connectionStatus, setConnectionStatus] = useState<
     'disconnected' | 'connecting' | 'connected' | 'reconnecting'
-  >('disconnected');
+  >(connected ? 'connected' : 'disconnected');
   const [isManualDisconnect, setIsManualDisconnect] = useState(false);
-  const reconnectAttemptsRef = useRef(0);
-  const MAX_RECONNECT_ATTEMPTS = 5;
-  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastWalletRef = useRef<string | null>(null);
-
-  const clearReconnectTimer = useCallback(() => {
-    if (reconnectTimerRef.current) {
-      clearTimeout(reconnectTimerRef.current);
-      reconnectTimerRef.current = null;
-    }
-  }, []);
 
   const attemptReconnect = useCallback(async () => {
-    if (!wallet?.adapter) {
-      setConnectionStatus('disconnected');
-      return;
-    }
-    if (reconnectAttemptsRef.current >= MAX_RECONNECT_ATTEMPTS) {
-      setConnectionStatus('disconnected');
-      clearReconnectTimer();
-      return;
-    }
-
-    reconnectAttemptsRef.current += 1;
-    const isReconnect = reconnectAttemptsRef.current > 1;
-    setConnectionStatus(isReconnect ? 'reconnecting' : 'connecting');
-    clearReconnectTimer();
-
+    if (!wallet?.adapter || connected) return;
+    if (wallet.adapter.readyState !== WalletReadyState.Installed) return;
+    setConnectionStatus('connecting');
     try {
       await connect();
       setConnectionStatus('connected');
-      setIsManualDisconnect(false);
-      reconnectAttemptsRef.current = 0;
     } catch {
       setConnectionStatus('disconnected');
-      if (reconnectAttemptsRef.current < MAX_RECONNECT_ATTEMPTS && !isManualDisconnect) {
-        const backoffMs = Math.min(1000 * 2 ** reconnectAttemptsRef.current, 15000);
-        reconnectTimerRef.current = setTimeout(() => {
-          void attemptReconnect();
-        }, backoffMs);
-      } else {
-        clearReconnectTimer();
-      }
     }
-  }, [wallet?.adapter, connect, clearReconnectTimer, isManualDisconnect]);
+  }, [wallet?.adapter, connected, connect]);
 
   const handleManualDisconnect = useCallback(() => {
     setIsManualDisconnect(true);
     setConnectionStatus('disconnected');
-    reconnectAttemptsRef.current = 0;
-    clearReconnectTimer();
     void disconnect();
   }, [disconnect]);
 
   const handleAutoDisconnect = useCallback(() => {
-    // Non-manual disconnect (extension closed, page reload, network blip):
-    // attempt intelligent auto-reconnect without surfacing a prompt immediately.
-    if (isManualDisconnect) return;
-    setConnectionStatus('reconnecting');
-    reconnectAttemptsRef.current = 0;
-    clearReconnectTimer();
-    void attemptReconnect();
-  }, [isManualDisconnect, attemptReconnect]);
+    // Never auto-reconnect proactively: avoid triggering repeated wallet prompts.
+    setConnectionStatus(connected ? 'connected' : 'disconnected');
+  }, [connected]);
 
   const openWalletModal = useCallback((context?: { title?: string }) => {
     setWalletPromptContext(context || null);
@@ -289,9 +246,7 @@ function SolanaSessionBridge({
       setDasSupported(false);
       setSiwsVerifiedAddress(null);
       setConnectionStatus('disconnected');
-      if (!isManualDisconnect) {
-        void handleAutoDisconnect();
-      }
+      handleAutoDisconnect();
     };
 
     adapter.on('disconnect', handleDisconnect);
@@ -316,15 +271,10 @@ function SolanaSessionBridge({
     if (connected && publicKey) {
       setConnectionStatus('connected');
       setIsManualDisconnect(false);
-      reconnectAttemptsRef.current = 0;
-      clearReconnectTimer();
     } else if (!connected) {
       setConnectionStatus('disconnected');
     }
-    return () => {
-      clearReconnectTimer();
-    };
-  }, [connected, publicKey, clearReconnectTimer]);
+  }, [connected, publicKey]);
 
   const verifyWalletOwnership = useCallback(
     async (onAtomicEvent?: (event: AtomicEventEntry) => void): Promise<boolean> => {
@@ -599,16 +549,8 @@ export function SolanaWalletProvider({ children }: SolanaWalletProviderProps) {
     console.warn(`[Solana Wallet] (${adapterName})`, error.message);
   }, []);
 
-  // Register major legacy wallet adapters alongside Wallet Standard auto-discovery
-  // (Backpack, Phantom, Solflare, etc. automatically deduplicate via Wallet Standard).
   const wallets = useMemo(
-    () => [
-      new PhantomWalletAdapter(),
-      new SolflareWalletAdapter(),
-      new CoinbaseWalletAdapter(),
-      new TrustWalletAdapter(),
-      new LedgerWalletAdapter(),
-    ],
+    () => [new CoinbaseWalletAdapter()],
     []
   );
 

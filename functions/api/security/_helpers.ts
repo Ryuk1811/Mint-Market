@@ -47,7 +47,6 @@ export async function runEdgeSecurityGuards(params: {
     bucketKey: `${params.routeKey}:${ip}`,
     limit: params.rateLimitPerMin,
     windowMs: 60_000,
-    d1Db: params.env.MINT_MARKET_DB,
   });
 
   if (!rl.allowed) {
@@ -87,25 +86,6 @@ export async function runEdgeSecurityGuards(params: {
               ...corsHeaders,
             },
           }
-        ),
-      };
-    }
-  }
-
-  // CSRF double-submit token for state-changing methods (POST/PATCH/DELETE).
-  // Requires X-CSRF-Token header to equal the csrf-token cookie value.
-  const isStateChanging = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(params.request.method);
-  if (isStateChanging) {
-    const csrfHeader = params.request.headers.get('X-CSRF-Token')?.trim();
-    const csrfCookie = params.request.headers.get('Cookie')?.split('; ')
-      .map((c) => c.split('='))
-      .find(([k]) => k === 'csrf-token')?.[1]?.trim();
-    if (!csrfHeader || !csrfCookie || !timingSafeEqualStrings(csrfHeader, csrfCookie)) {
-      return {
-        ok: false,
-        response: Response.json(
-          { ok: false, error: 'CSRF token missing or invalid.' },
-          { status: 403, headers: { 'Cache-Control': 'no-store', ...corsHeaders } }
         ),
       };
     }
@@ -184,7 +164,7 @@ export async function parseEdgeEncryptedOrJsonBody<T = unknown>(params: {
         method: params.request.method,
         pathname: params.pathname,
         consumeNonce: (nonceKey, ttlMs) =>
-          consumeSingleUseReplayKey(nonceKey, ttlMs, params.env.MINT_MARKET_DB),
+          consumeSingleUseReplayKey(nonceKey, ttlMs),
       });
       return {
         ok: true,
@@ -289,8 +269,7 @@ export async function verifyEdgeActorOrChallenge(params: {
     }
     const fresh = await consumeSingleUseReplayKey(
       `challenge:${tokenCheck.nonce}`,
-      5 * 60_000,
-      params.env.MINT_MARKET_DB
+      5 * 60_000
     );
     if (!fresh) {
       return { authorized: false, error: 'This verification has already been used. Please try again.' };

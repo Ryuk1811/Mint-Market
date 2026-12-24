@@ -893,27 +893,6 @@ function MarketplaceShell() {
               onAuthClick={handleAuthClick}
             />
 
-            {activeNetwork === 'devnet' && (
-              <div
-                role="status"
-                aria-live="polite"
-                className="w-full border-b border-[#D97706]/35 bg-[#FEF3C7]/90 backdrop-blur-sm text-[#713F12] px-4 py-2"
-              >
-                <div className="mm-page-shell flex flex-wrap items-center justify-between gap-2 text-xs font-heading">
-                  <span className="font-semibold">
-                    DEVNET SANDBOX ACTIVE — Isolated listings, R2 devnet/ storage, and test SOL only. Switch your wallet extension to Devnet before signing.
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setDevnetModeGlobal(false)}
-                    className="px-2.5 py-1 rounded-lg bg-[#713F12] text-[#FEF3C7] text-[11px] font-semibold hover:opacity-90 cursor-pointer shrink-0"
-                  >
-                    Exit to Mainnet
-                  </button>
-                </div>
-              </div>
-            )}
-
             <main className="flex-1">
               {route.kind === 'home' && (
                     <HomeView

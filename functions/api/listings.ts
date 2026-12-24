@@ -418,39 +418,6 @@ export const onRequestPost: PagesFunction<Env> = async ({
   const cleanCreatorSlug = parsed.data.creatorSlug?.trim() || undefined;
   const resolvedAspect = parsed.data.aspect ?? '1:1';
 
-  if (env.MINT_MARKET_DB) {
-    await env.MINT_MARKET_DB.prepare(
-      `INSERT INTO lazy_listings (
-        listing_id, creator_pubkey, creator_uid, creator_slug, name, metadata_uri, metadata_json,
-        price_lamports, royalty_bps, collection_address, nonce,
-        expires_at_unix, creator_signature, status,
-        sha256, image_width, image_height, aspect,
-        artwork_marker_pubkey, listing_marker_pubkey
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'listed', ?, ?, ?, ?, ?, ?)`
-    )
-      .bind(
-        voucher.listingId,
-        voucher.creator,
-        creatorUid,
-        cleanCreatorSlug ?? null,
-        voucher.name,
-        voucher.metadataUri,
-        JSON.stringify(metadata),
-        voucher.priceLamports,
-        voucher.beneficiary,
-        voucher.nonce,
-        voucher.expiresAtUnix,
-        creatorSignatureBase58,
-        effectiveSha256 ?? null,
-        parsed.data.imageWidth ?? null,
-        parsed.data.imageHeight ?? null,
-        resolvedAspect,
-        artworkMarkerPubkey ?? null,
-        listingMarkerPubkey ?? null
-      )
-      .run();
-  }
-
   const publishedAtIso = new Date().toISOString();
   const listingSlug = getListingSlug({ id: voucher.listingId, title: voucher.name });
   const storageBucket = env.R2_BUCKET_NAME || 'mintmarket';
@@ -601,63 +568,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({
   let storedListingMarkerPubkey: string | undefined;
   let storedCreatedAtIso: string | undefined;
 
-  if (env.MINT_MARKET_DB) {
-    const row = await env.MINT_MARKET_DB.prepare(
-      `SELECT status, creator_pubkey, creator_uid, creator_slug, metadata_json, price_lamports,
-              sha256, image_width, image_height, aspect, artwork_marker_pubkey, listing_marker_pubkey,
-              created_at
-       FROM lazy_listings WHERE listing_id = ? LIMIT 1`
-    )
-      .bind(listingId)
-      .first<{
-        status?: string;
-        creator_pubkey?: string;
-        creator_uid?: string;
-        creator_slug?: string;
-        metadata_json?: string;
-        price_lamports?: number;
-        sha256?: string;
-        image_width?: number;
-        image_height?: number;
-        aspect?: string;
-        artwork_marker_pubkey?: string;
-        listing_marker_pubkey?: string;
-        created_at?: string;
-      }>();
-    storedStatus = row?.status;
-    storedCreatorPubkey = row?.creator_pubkey;
-    storedCreatorUidFromDb = row?.creator_uid || undefined;
-    storedCreatorSlug = row?.creator_slug || undefined;
-    storedMetaJson = row?.metadata_json;
-    storedPriceLamports =
-      typeof row?.price_lamports === 'number' && row.price_lamports > 0
-        ? row.price_lamports
-        : undefined;
-    storedAspect =
-      row?.aspect === '4:3' || row?.aspect === '3:4' || row?.aspect === '1:1'
-        ? row.aspect
-        : undefined;
-    storedWidth = typeof row?.image_width === 'number' ? row.image_width : undefined;
-    storedHeight = typeof row?.image_height === 'number' ? row.image_height : undefined;
-    storedSha256 = row?.sha256 || undefined;
-    storedArtworkMarkerPubkey = row?.artwork_marker_pubkey || undefined;
-    storedListingMarkerPubkey = row?.listing_marker_pubkey || undefined;
-    if (row?.created_at) {
-      const parsedCreatedMs = Date.parse(row.created_at);
-      storedCreatedAtIso = Number.isFinite(parsedCreatedMs)
-        ? new Date(parsedCreatedMs).toISOString()
-        : undefined;
-    }
-    if (!mediaKey && storedMetaJson) {
-      try {
-        const parsedMeta = JSON.parse(storedMetaJson) as { image?: string };
-        mediaKey = extractR2KeyFromUrl(parsedMeta.image);
-      } catch {
-        // ignore
-      }
-    }
-  }
-
   let remoteEdition: MarketplaceEdition | null = null;
   if (!storedStatus || !storedMetaJson) {
     remoteEdition = await fetchEdgeListingBySlug(
@@ -770,8 +680,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({
 
     const txFresh = await consumeSingleUseReplayKey(
       `tx:${mintTxSignature}`,
-      365 * 24 * 60 * 60 * 1000,
-      env.MINT_MARKET_DB
+      365 * 24 * 60 * 60 * 1000
     );
     if (!txFresh) {
       return bodyState.respondJson(
@@ -900,27 +809,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({
   const purgeResult = await deleteAndVerifyPurgeR2(env, purgeKeys);
   const storageState = status === 'minted' ? 'purged_sold' : 'purged_cancelled';
   const purgedAtIso = new Date().toISOString();
-
-  if (env.MINT_MARKET_DB) {
-    await env.MINT_MARKET_DB.prepare(
-      `UPDATE lazy_listings
-       SET status = ?,
-           minted_asset_address = COALESCE(?, minted_asset_address),
-           mint_tx_signature = COALESCE(?, mint_tx_signature),
-           buyer_pubkey = COALESCE(?, buyer_pubkey),
-           minted_at = CASE WHEN ? = 'minted' THEN datetime('now') ELSE minted_at END
-       WHERE listing_id = ? AND status IN ('listed', 'settling')`
-    )
-      .bind(
-        status,
-        mintedAssetAddress ?? null,
-        mintTxSignature ?? null,
-        buyerPubkey ?? null,
-        status,
-        listingId
-      )
-      .run();
-  }
 
   const resolvedTitle =
     parsedMetaNameFallback(storedMetaJson) ?? remoteEdition?.title ?? listingId;

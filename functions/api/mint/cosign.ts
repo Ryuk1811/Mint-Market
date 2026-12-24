@@ -103,8 +103,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     if (permitCheck.valid) {
       const fresh = await consumeSingleUseReplayKey(
         `cosign-permit:${permitCheck.nonce}`,
-        5 * 60_000,
-        env.MINT_MARKET_DB
+        5 * 60_000
       );
       if (fresh) {
         actorAuthorized = true;

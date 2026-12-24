@@ -25,6 +25,7 @@ import type {
   StatusFilter,
 } from '../utils/marketplaceLogic';
 import { NFT_TYPE_VALUES } from './lazyMintVoucher';
+import { getMinListingPriceSol } from './solanaConfig';
 import { PURE_MIN_LISTING_PRICE_SOL as MIN_LISTING_PRICE_SOL } from './pricingMath';
 import { base64ToBytes, bytesToBase64 } from './e2eeCrypto';
 
@@ -66,7 +67,7 @@ export const DEFAULT_STUDIO_CONFIG: MintStudioConfig = {
   sidenote: '',
   protocol: 'solana',
   beneficiaryAddress: '',
-  priceSol: MIN_LISTING_PRICE_SOL,
+  priceSol: getMinListingPriceSol(),
   publishMode: 'mintmarket-listing',
   symbol: 'MM1',
   externalUrl: '',
@@ -149,7 +150,7 @@ function createDefaultMarketFilters(): PersistedMarketFilters {
     dateRange: 'all',
     statusFilter: 'all',
     verifiedOnly: false,
-    minPriceSol: MIN_LISTING_PRICE_SOL,
+    minPriceSol: getMinListingPriceSol(),
     maxPriceCapSol: 20,
     unboundedMaxPrice: true,
   };
@@ -620,7 +621,7 @@ export function sanitizeStudioConfig(raw: unknown): Partial<MintStudioConfig> {
   if (
     typeof obj.priceSol === 'number' &&
     Number.isFinite(obj.priceSol) &&
-    obj.priceSol >= MIN_LISTING_PRICE_SOL
+    obj.priceSol >= getMinListingPriceSol()
   ) {
     out.priceSol = obj.priceSol;
   }
@@ -682,7 +683,7 @@ export function sanitizeMarketFilters(raw: unknown): PersistedMarketFilters {
   const minPriceSol =
     typeof obj.minPriceSol === 'number' &&
     Number.isFinite(obj.minPriceSol) &&
-    obj.minPriceSol >= MIN_LISTING_PRICE_SOL
+    obj.minPriceSol >= getMinListingPriceSol()
       ? obj.minPriceSol
       : defaults.minPriceSol;
   const maxPriceCapSol =

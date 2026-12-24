@@ -160,23 +160,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }
     if (data.voucher.priceLamports < cluster.minListingLamports) {
       return bodyState.respondJson(
-        { ok: false, error: 'Listing violates minimum 1.00 SOL floor.' },
+        { ok: false, error: `Listing violates minimum ${cluster.minListingPriceSol.toFixed(2)} SOL floor.` },
         400
       );
-    }
-
-    if (env.MINT_MARKET_DB) {
-      const row = await env.MINT_MARKET_DB.prepare(
-        'SELECT status FROM lazy_listings WHERE listing_id = ? LIMIT 1'
-      )
-        .bind(data.listingId)
-        .first<{ status?: string }>();
-      if (row && (row.status === 'minted' || row.status === 'cancelled')) {
-        return bodyState.respondJson(
-          { ok: false, error: `This 1-of-1 listing is already ${row.status}.` },
-          409
-        );
-      }
     }
   } else if (!sha) {
     return bodyState.respondJson(

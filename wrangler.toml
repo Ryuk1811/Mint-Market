@@ -38,9 +38,3 @@ SOLANA_RPC_FALLBACK_URL = "https://solana-rpc.publicnode.com"
 binding = "MINT_MARKET_R2"
 bucket_name = "mintmarket"
 
-# Optional Cloudflare D1 database binding for off-chain lazy-mint metadata listings & nonces.
-# Uncomment once created via `bunx wrangler d1 create mintmarket-db`:
-# [[d1_databases]]
-# binding = "MINT_MARKET_DB"
-# database_name = "mintmarket-db"
-# database_id = ""

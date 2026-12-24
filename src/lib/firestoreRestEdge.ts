@@ -4,9 +4,8 @@
  *
  * Uses a multi-tier read fallback so server/edge SEO endpoints stay populated
  * even if Firestore public REST endpoints reject unauthenticated queries:
- *   1. Cloudflare D1 `MINT_MARKET_DB` (if bound)
- *   2. Cloudflare R2 compressed snapshot `seo-cache/catalog.json` (if bound)
- *   3. Google Firestore REST API (with short timeout)
+ *   1. Cloudflare R2 compressed snapshot `seo-cache/catalog.json` (if bound)
+ *   2. Google Firestore REST API (with short timeout)
  */
 
 import type {
@@ -43,11 +42,6 @@ const R2_CREATORS_CACHE_KEY = 'seo-cache/creators.json';
 export interface EdgeCatalogEnv extends R2RuntimeEnv {
   FIREBASE_PROJECT_ID?: string;
   FIREBASE_WEB_API_KEY?: string;
-  MINT_MARKET_DB?: {
-    prepare: (sql: string) => {
-      all: <T = unknown>() => Promise<{ results?: T[] }>;
-    };
-  };
 }
 
 type FirestoreValue =
@@ -191,153 +185,6 @@ function asVoucher(v: unknown): LazyMintVoucher | undefined {
     expiresAtUnix: Math.round(expiresAtUnix),
     ...(issuerRole ? { issuerRole } : {}),
     ...(asOptString(rec.sha256) ? { sha256: asOptString(rec.sha256) } : {}),
-  };
-}
-
-export function d1RowToMarketplaceEdition(
-  row: Record<string, unknown>
-): MarketplaceEdition | null {
-  const id = asString(row.listing_id).trim();
-  const rawPriceLamports = Number(row.price_lamports ?? 0);
-  const priceSol =
-    Number.isFinite(rawPriceLamports) && rawPriceLamports > 0
-      ? rawPriceLamports / 1_000_000_000
-      : 0;
-  if (!id || priceSol <= 0) return null;
-
-  let parsedMeta: Partial<LazyMintMetadata> | undefined;
-  if (typeof row.metadata_json === 'string' && row.metadata_json.trim()) {
-    try {
-      parsedMeta = JSON.parse(row.metadata_json) as Partial<LazyMintMetadata>;
-    } catch {
-      parsedMeta = undefined;
-    }
-  }
-
-  const title = asString(row.name, asString(parsedMeta?.name)).trim();
-  if (!title) return null;
-
-  const craftedByAttr = parsedMeta?.attributes?.find(
-    (a) => a.trait_type === 'Crafted By'
-  )?.value;
-  const nftTypeAttr = parsedMeta?.attributes?.find(
-    (a) => a.trait_type === 'Type'
-  )?.value;
-  const craftedBy =
-    typeof craftedByAttr === 'string' && craftedByAttr.trim()
-      ? craftedByAttr.trim()
-      : 'Independent Artist';
-  const nftType = asNftType(nftTypeAttr);
-
-  const creatorPubkey = asOptString(row.creator_pubkey);
-  const collectionAddress = asOptString(row.collection_address);
-  const metaCreator = asOptString(parsedMeta?.properties?.creators?.[0]?.address);
-  const beneficiaryAddress = collectionAddress || metaCreator || creatorPubkey || '';
-
-  const metadataUri = asOptString(row.metadata_uri);
-  const nonce = asOptString(row.nonce);
-  const expiresAtUnix = Number(row.expires_at_unix ?? 0);
-  const creatorSignatureBase58 = asOptString(row.creator_signature);
-  const sha256 =
-    asOptString(row.sha256) ?? asOptString(parsedMeta?.origin_provenance?.sha256);
-  const creatorUid = asOptString(row.creator_uid);
-  const creatorSlug = asOptString(row.creator_slug);
-  const imageWidth =
-    typeof row.image_width === 'number' && row.image_width > 0 ? row.image_width : undefined;
-  const imageHeight =
-    typeof row.image_height === 'number' && row.image_height > 0 ? row.image_height : undefined;
-  const aspect = asAspectHint(row.aspect);
-  const artworkMarkerPubkey = asOptString(row.artwork_marker_pubkey);
-  const listingMarkerPubkey = asOptString(row.listing_marker_pubkey);
-
-  const permanentImageUri = asOptString(parsedMeta?.origin_provenance?.permanent_image_uri);
-  const rawMetaImage = asOptString(parsedMeta?.image) || '';
-  const mediaObjectKey = extractR2KeyFromUrl(rawMetaImage) ?? undefined;
-  const imageUrl =
-    permanentImageUri ||
-    (mediaObjectKey ? `/api/storage?key=${encodeURIComponent(mediaObjectKey)}` : rawMetaImage);
-
-  const rawStatus = asString(row.status, 'listed');
-  const status: MarketplaceEdition['status'] =
-    rawStatus === 'minted' || rawStatus === 'cancelled' || rawStatus === 'settling'
-      ? rawStatus
-      : 'listed';
-
-  const publishedAtIso = asString(row.created_at, new Date().toISOString());
-  const voucher =
-    creatorPubkey &&
-    beneficiaryAddress &&
-    metadataUri &&
-    nonce &&
-    Number.isFinite(expiresAtUnix) &&
-    expiresAtUnix > 0
-      ? ({
-          version: 1,
-          network: 'mainnet-beta',
-          protocol: 'solana',
-          listingId: id,
-          creator: creatorPubkey,
-          beneficiary: beneficiaryAddress,
-          nftType,
-          craftedBy,
-          metadataUri,
-          name: title,
-          priceLamports: Math.round(rawPriceLamports),
-          royaltyBps: 0,
-          supplyCap: 1,
-          nonce,
-          expiresAtUnix: Math.round(expiresAtUnix),
-          ...(creatorPubkey !== beneficiaryAddress ? { issuerRole: 'platform' as const } : {}),
-          ...(sha256 ? { sha256 } : {}),
-        } satisfies LazyMintVoucher)
-      : undefined;
-
-  return {
-    id,
-    slug: getListingSlug({ id, title }),
-    code: `MM-${id.slice(0, 6).toUpperCase()}`,
-    title,
-    craftedBy,
-    ...(creatorUid ? { creatorUid } : {}),
-    ...(creatorSlug ? { creatorSlug } : {}),
-    nftType,
-    sidenote: asString(parsedMeta?.description),
-    priceSol,
-    imageUrl,
-    permanentImageUri,
-    ...(imageWidth ? { imageWidth } : {}),
-    ...(imageHeight ? { imageHeight } : {}),
-    imageMimeType: asAllowedMime(parsedMeta?.properties?.files?.[0]?.type),
-    aspect,
-    curatorScore: 80,
-    publishedAtIso,
-    publishedAtLabel: publishedAtIso.slice(0, 10),
-    protocol: 'solana',
-    beneficiaryAddress,
-    listingMode: 'lazy-voucher',
-    status,
-    royaltyBps: 0,
-    supplyCap: 1,
-    creatorPubkey,
-    metadataUri,
-    voucher,
-    creatorSignatureBase58,
-    mediaObjectKey,
-    metadataObjectKey: `metadata/${id}.json`,
-    storageBucket: 'mintmarket',
-    storageState:
-      status === 'minted'
-        ? 'purged_sold'
-        : status === 'cancelled'
-          ? 'purged_cancelled'
-          : 'active_r2',
-    sha256,
-    ...(artworkMarkerPubkey ? { artworkMarkerPubkey } : {}),
-    ...(listingMarkerPubkey ? { listingMarkerPubkey } : {}),
-    mintedAssetAddress: asOptString(row.minted_asset_address),
-    mintTxSignature: asOptString(row.mint_tx_signature),
-    buyerPubkey: asOptString(row.buyer_pubkey),
-    updatedAtIso: asOptString(row.minted_at) ?? publishedAtIso,
   };
 }
 

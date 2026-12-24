@@ -21,7 +21,7 @@ export type SolanaNetworkId = 'mainnet-beta' | 'devnet';
 export const SOLANA_MAINNET_GENESIS_HASH =
   '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d' as const;
 export const SOLANA_DEVNET_GENESIS_HASH =
-  'EtWTRABZaYq6iMfeYKouRu166VU2xqaWoxPkrZBG' as const;
+  'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG' as const;
 
 export function normalizeSolanaNetwork(
   raw?: string | string[] | null

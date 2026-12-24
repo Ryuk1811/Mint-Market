@@ -34,13 +34,13 @@ export const SOLANA_CLUSTER_ID: 'devnet' | 'mainnet-beta' =
 
 export function getSolanaCaip2Chain(): string {
   return getDevnetMode()
-    ? 'solana:EtWTRABZaYq6iMfeYKtRu1exUiwj7zPLu6m2g6fWxqk'
+    ? 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1'
     : 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
 }
 
 export const SOLANA_CAIP2_CHAIN =
   SOLANA_NETWORK === 'devnet'
-    ? 'solana:EtWTRABZaYq6iMfeYKtRu1exUiwj7zPLu6m2g6fWxqk'
+    ? 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1'
     : 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
 
 export { SOLANA_NETWORK };
@@ -89,18 +89,15 @@ function getViteEnvValue(key: string): string | undefined {
   return meta?.env?.[key];
 }
 
-export function getMinListingPriceSol(): number {
-  if (getDevnetMode() || SOLANA_NETWORK === 'devnet') {
-    return 0;
-  }
+export const getMinListingPriceSol = (): number => {
+  if (getDevnetMode() || SOLANA_NETWORK === 'devnet') return 0;
   const raw = getViteEnvValue('VITE_MIN_LISTING_PRICE_SOL');
   const parsed = raw !== undefined ? Number(raw) : 1.0;
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 1.0;
-}
+};
 
-export function getMinListingLamports(): number {
-  return Math.round(getMinListingPriceSol() * LAMPORTS_PER_SOL);
-}
+export const getMinListingLamports = (): number =>
+  Math.round(getMinListingPriceSol() * LAMPORTS_PER_SOL);
 
 export const MIN_LISTING_PRICE_SOL =
   getDevnetMode() || SOLANA_NETWORK === 'devnet'

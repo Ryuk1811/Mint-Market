@@ -61,10 +61,10 @@ import {
   savePersistedAppState,
 } from '../lib/statePersistence';
 import {
-  MIN_LISTING_PRICE_SOL,
   SELF_MINT_TOTAL_SOL,
   SELF_MINT_TOTAL_LAMPORTS,
   computeAllInclusiveBuyerPrice,
+  getMinListingPriceSol,
   isValidSolanaAddress,
 } from '../lib/solanaConfig';
 import type {
@@ -140,11 +140,12 @@ export function MintMachineView({
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [mediaError, setMediaError] = useState('');
-  const [priceInput, setPriceInput] = useState<string>(() =>
-    Number.isFinite(config.priceSol) && config.priceSol >= MIN_LISTING_PRICE_SOL
+  const [priceInput, setPriceInput] = useState<string>(() => {
+    const minPrice = getMinListingPriceSol();
+    return Number.isFinite(config.priceSol) && config.priceSol >= minPrice
       ? config.priceSol.toFixed(2)
-      : MIN_LISTING_PRICE_SOL.toFixed(2)
-  );
+      : minPrice.toFixed(2);
+  });
   const [fieldErrors, setFieldErrors] = useState<{
     media?: string;
     name?: string;
@@ -174,7 +175,8 @@ export function MintMachineView({
   }, [optionalOpen]);
 
   useEffect(() => {
-    if (Number.isFinite(config.priceSol) && config.priceSol >= MIN_LISTING_PRICE_SOL) {
+    const minPrice = getMinListingPriceSol();
+    if (Number.isFinite(config.priceSol) && config.priceSol >= minPrice) {
       const formatted = config.priceSol.toFixed(2);
       setPriceInput((current) => {
         const num = Number(current);
@@ -217,7 +219,7 @@ export function MintMachineView({
   }, [config.uploadedMedia]);
 
   const priceValidation = useMemo(
-    () => validateListingPriceInput(priceInput, MIN_LISTING_PRICE_SOL),
+    () => validateListingPriceInput(priceInput, getMinListingPriceSol()),
     [priceInput]
   );
 
@@ -258,7 +260,7 @@ export function MintMachineView({
   const handlePriceInputChange = (nextRaw: string) => {
     setPriceInput(nextRaw);
     setActionError('');
-    const check = validateListingPriceInput(nextRaw, MIN_LISTING_PRICE_SOL);
+    const check = validateListingPriceInput(nextRaw, getMinListingPriceSol());
     if (!check.valid) {
       setFieldErrors((prev) => ({
         ...prev,
@@ -449,10 +451,11 @@ export function MintMachineView({
     const eventId = `ev-studio-${Date.now()}`;
     const kind: AtomicEventEntry['kind'] = isListingMode ? 'LAZY_LIST' : 'SELF_MINT';
     const publishedAtIso = new Date().toISOString();
+    const minListingPriceSol = getMinListingPriceSol();
     const validatedPrice = isListingMode
-      ? priceValidation.numericValue ?? MIN_LISTING_PRICE_SOL
+      ? priceValidation.numericValue ?? minListingPriceSol
       : SELF_MINT_TOTAL_SOL;
-    const listingPriceSol = Math.max(MIN_LISTING_PRICE_SOL, Number(validatedPrice.toFixed(4)));
+    const listingPriceSol = Math.max(minListingPriceSol, Number(validatedPrice.toFixed(4)));
     const initialWalletAddress = isListingMode
       ? cleanBeneficiary || publicKey?.toBase58() || 'pending'
       : publicKey?.toBase58() || 'pending';
@@ -563,10 +566,11 @@ export function MintMachineView({
       if (!cleanBeneficiary || !isValidSolanaAddress(cleanBeneficiary)) {
         errors.beneficiaryAddress = 'Enter a valid Solana wallet address.';
       }
-      const check = validateListingPriceInput(priceInput, MIN_LISTING_PRICE_SOL);
+      const minListingPriceSol = getMinListingPriceSol();
+      const check = validateListingPriceInput(priceInput, minListingPriceSol);
       if (!check.valid) {
         errors.priceSol =
-          check.errorMessage ?? `Minimum listing price is ${MIN_LISTING_PRICE_SOL.toFixed(2)} SOL.`;
+          check.errorMessage ?? `Minimum listing price is ${minListingPriceSol.toFixed(2)} SOL.`;
       }
     }
 

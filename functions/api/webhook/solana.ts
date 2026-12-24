@@ -115,67 +115,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         continue;
       }
 
-      if (env.MINT_MARKET_DB && accountKeys.length > 0) {
-        const keySet = new Set(accountKeys);
-        const activeRows = await env.MINT_MARKET_DB.prepare(
-          `SELECT listing_id, creator_pubkey, collection_address, metadata_json
-           FROM lazy_listings
-           WHERE status IN ('listed', 'settling')
-           LIMIT 100`
-        ).all<{
-          listing_id: string;
-          creator_pubkey: string;
-          collection_address?: string;
-          metadata_json?: string;
-        }>();
-
-        for (const row of activeRows.results ?? []) {
-          const matchesParty =
-            keySet.has(row.creator_pubkey) ||
-            (row.collection_address ? keySet.has(row.collection_address) : false);
-          if (!matchesParty) continue;
-
-          let parsedMeta;
-          let mediaKey: string | null = null;
-          if (row.metadata_json) {
-            try {
-              parsedMeta = LazyMintMetadataSchema.parse(JSON.parse(row.metadata_json));
-              mediaKey = extractR2KeyFromUrl(parsedMeta.image);
-            } catch {
-              parsedMeta = undefined;
-            }
-          }
-
-          await finalizePermanentIpfsArchiveInR2({
-            env,
-            listingId: row.listing_id,
-            mediaKey,
-            fallbackMetadata: parsedMeta,
-            originSite: pinnedSite,
-          }).catch(() => undefined);
-
-          const purgeKeys = [mediaKey, `metadata/${row.listing_id}.json`].filter(
-            (k): k is string => Boolean(k)
-          );
-          if (purgeKeys.length > 0) {
-            await deleteAndVerifyPurgeR2(env, purgeKeys).catch(() => undefined);
-          }
-
-          const updateRes = await env.MINT_MARKET_DB.prepare(
-            `UPDATE lazy_listings
-             SET status = 'minted',
-                 mint_tx_signature = ?,
-                 minted_at = datetime('now')
-             WHERE listing_id = ? AND status IN ('listed', 'settling')`
-          )
-            .bind(signature, row.listing_id)
-            .run();
-
-          if (updateRes.meta.changes > 0) {
-            processedCount += updateRes.meta.changes;
-          }
-        }
-      } else if (accountKeys.length > 0) {
+      if (accountKeys.length > 0) {
         const keySet = new Set(accountKeys);
         const edgeListings = await fetchEdgeListings(projectId, 120, env);
         for (const item of edgeListings) {

@@ -67,11 +67,7 @@ export function WalletConnectModal({
 
   const detectedWallets = useMemo(
     () =>
-      wallets.filter(
-        (w) =>
-          w.readyState === WalletReadyState.Installed ||
-          w.readyState === WalletReadyState.Loadable
-      ),
+      wallets.filter((w) => w.readyState === WalletReadyState.Installed),
     [wallets]
   );
 
@@ -83,10 +79,7 @@ export function WalletConnectModal({
       const target = wallets.find((w) => w.adapter.name === walletName);
       if (!target) return;
 
-      if (
-        target.readyState !== WalletReadyState.Installed &&
-        target.readyState !== WalletReadyState.Loadable
-      ) {
+      if (target.readyState !== WalletReadyState.Installed) {
         setConnectError(
           `${target.adapter.name} is not installed in this browser. Please install the extension first.`
         );

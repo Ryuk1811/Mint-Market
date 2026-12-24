@@ -364,7 +364,7 @@ test('dual-network isolation separates Firestore collections, R2 keys, IPFS URIs
   assert.equal(getExpectedGenesisHash('mainnet-beta'), SOLANA_MAINNET_GENESIS_HASH);
   assert.equal(getExpectedGenesisHash('devnet'), SOLANA_DEVNET_GENESIS_HASH);
   assert.equal(SOLANA_MAINNET_GENESIS_HASH, '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d');
-  assert.equal(SOLANA_DEVNET_GENESIS_HASH, 'EtWTRABZaYq6iMfeYKouRu166VU2xqaWoxPkrZBG');
+  assert.equal(SOLANA_DEVNET_GENESIS_HASH, 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG');
 });
 
 test('LazyMintVoucherSchema allows devnet >=0 SOL, enforces mainnet >=1 SOL, and rejects invalid networks', () => {
