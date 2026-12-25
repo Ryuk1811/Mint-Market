@@ -181,6 +181,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
         txSignature: edgeListing.mintTxSignature,
         mintedAssetAddress: edgeListing.mintedAssetAddress,
         permanentImageUri: edgeListing.permanentImageUri,
+        imageMimeType:
+          edgeListing.imageMimeType ||
+          edgeListing.metadataPayload?.properties?.files?.[0]?.type,
       }),
       {
         headers: {

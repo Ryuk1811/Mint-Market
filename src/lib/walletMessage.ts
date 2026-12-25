@@ -9,16 +9,17 @@
  *
  * Design rules (aligned with how Phantom, Solflare, Backpack, Ledger Live and
  * Trust Wallet render `signMessage` requests):
+ *   - SIWS messages follow the exact ABNF from
+ *     https://github.com/phantom/sign-in-with-solana so wallets validate the
+ *     required fields (domain, address, URI, Version, Chain ID, Nonce, Issued At,
+ *     Expiration Time) and render a structured sign-in prompt instead of raw text.
  *   - The FIRST line is always the app domain, so wallets render a recognizable
- *     "mintmarket.org wants you to…" header instead of raw key=value gibberish.
- *   - A short plain-English statement explains what the user is approving.
- *   - Only human-meaningful fields are shown (title, price, recipient, fees).
- *     Machine fields (network, protocol, royalty bps, supply cap…) never appear.
- *   - The canonical, machine-verified payload (e.g. `serializeLazyMintVoucher`
- *     bytes or the server challenge nonce + pubkey) is preserved in a compact
- *     single-line footer at the END of the message. Wallets truncate long
- *     messages, and the server verifies the signature over the EXACT bytes the
- *     wallet signed — so the footer must stay short, single-line, and last.
+ *     "mintmarket.org wants you to…" header.
+ *   - The `statement` line is plain-English, single-line (SIWS forbids newlines).
+ *   - The server verifies the signature over the EXACT bytes the wallet signed;
+ *     the nonce and address appear verbatim in the SIWS fields, so server-side
+ *     verification (which checks the message contains the nonce + pubkey) passes
+ *     without any extra machine footer.
  *
  * IMPORTANT: this module is presentation-only. It never replaces
  * `serializeLazyMintVoucher`, whose exact byte output remains the canonical
@@ -27,9 +28,11 @@
 
 import { LAMPORTS_PER_SOL } from '@solana/web3.js';
 import type { LazyMintVoucher } from './lazyMintVoucher';
+import { getNetwork } from './devnetState';
 
 export const MM_WALLET_MESSAGE_DOMAIN = 'mintmarket.org';
 
+/** Legacy machine footer kept for backward-compatible parsing of older messages. */
 const MM_WALLET_FOOTER_PREFIX = 'MM1·';
 
 export function formatSolHuman(lamports: number, maxDecimals = 4): string {
@@ -40,16 +43,16 @@ export function formatSolHuman(lamports: number, maxDecimals = 4): string {
 
 export function formatWalletTimestamp(ms: number): string {
   try {
-    return new Date(ms).toUTCString().replace('GMT', 'UTC');
-  } catch {
     return new Date(ms).toISOString();
+  } catch {
+    return new Date().toISOString();
   }
 }
 
 /**
- * Compact, single-line verification footer. Kept last so wallet UIs (which
- * truncate long messages) still show the full human-readable statement, while
- * the server can extract the challenge nonce from it.
+ * Compact, single-line verification footer. Retained for backward compatibility
+ * with older clients / server-side legacy parsing. New SIWS messages do not need
+ * it because the nonce and address are first-class SIWS fields.
  */
 export function appendChallengeFooter(
   lines: string[],
@@ -58,62 +61,80 @@ export function appendChallengeFooter(
   return [...lines, '', `${MM_WALLET_FOOTER_PREFIX}v=${params.nonce}|k=${params.pubkey}`].join('\n');
 }
 
-/** SIWS-style sign-in statement (wallet ownership verification). */
+function resolveChainId(explicit?: 'mainnet' | 'devnet'): 'mainnet' | 'devnet' {
+  if (explicit) return explicit;
+  try {
+    return getNetwork() === 'devnet' ? 'devnet' : 'mainnet';
+  } catch {
+    return 'mainnet';
+  }
+}
+
+/** Exact SIWS (EIP-4361 style) message — validated and rendered cleanly by Phantom/Solflare/Backpack. */
 export function buildSiwsWalletStatement(params: {
   address: string;
   nonce: string;
   statement?: string;
+  domain?: string;
+  uri?: string;
+  chainId?: 'mainnet' | 'devnet';
+  issuedAtIso?: string;
+  expirationMinutes?: number;
 }): string {
   const { address, nonce } = params;
-  const statement =
-    params.statement ?? 'Signing in verifies that you control this wallet.';
-  const now = Date.now();
+  const domain = params.domain || MM_WALLET_MESSAGE_DOMAIN;
+  const statement = (
+    params.statement ?? 'Signing in verifies that you control this Solana wallet on Mint Market.'
+  )
+    .replace(/[\r\n]+/g, ' ')
+    .trim();
+  const uri = params.uri || `https://${domain}`;
+  const chainId = resolveChainId(params.chainId);
+  const issuedAt = params.issuedAtIso ?? new Date().toISOString();
+  const ttlMinutes = Math.max(1, Math.min(60, params.expirationMinutes ?? 10));
+  const expirationTime = new Date(Date.parse(issuedAt) + ttlMinutes * 60_000).toISOString();
+
   return [
-    `${MM_WALLET_MESSAGE_DOMAIN} wants you to sign in with your Solana account`,
-    '',
+    `${domain} wants you to sign in with your Solana account:`,
     address,
     '',
     statement,
     '',
-    'This request does not cost SOL and will never move funds.',
-    '',
-    `Issued: ${formatWalletTimestamp(now)}`,
-    `Expires: ${formatWalletTimestamp(now + 10 * 60_000)}`,
+    `URI: ${uri}`,
+    'Version: 1',
+    `Chain ID: ${chainId}`,
     `Nonce: ${nonce}`,
+    `Issued At: ${issuedAt}`,
+    `Expiration Time: ${expirationTime}`,
   ].join('\n');
 }
 
 export type SecurityChallengePurpose = 'upload' | 'prepare-mint' | 'cosign';
 
-/** SIWS-style statement for a server security challenge (upload / prepare / cosign). */
+/**
+ * SIWS-formatted statement for a server security challenge (upload / prepare / cosign).
+ * The nonce and wallet address appear as first-class SIWS fields, so the server can
+ * verify the signature over the exact signed bytes without a machine footer.
+ */
 export function buildSecurityChallengeStatement(params: {
   purpose: SecurityChallengePurpose;
   pubkey: string;
   nonce: string;
+  domain?: string;
+  chainId?: 'mainnet' | 'devnet';
 }): string {
   const statements: Record<SecurityChallengePurpose, string> = {
-    upload: 'Mint Market is confirming your wallet to securely store your artwork.',
-    'prepare-mint':
-      'Mint Market is confirming your wallet to prepare your 1-of-1 artwork for minting.',
-    cosign:
-      'Mint Market is confirming your wallet before your transaction is co-signed.',
+    upload: 'Confirm your wallet to securely store your artwork on Mint Market.',
+    'prepare-mint': 'Confirm your wallet to prepare your 1-of-1 artwork for minting on Mint Market.',
+    cosign: 'Confirm your wallet before your Mint Market transaction is co-signed.',
   };
-  const now = Date.now();
-  return appendChallengeFooter(
-    [
-      `${MM_WALLET_MESSAGE_DOMAIN} wants you to verify your wallet`,
-      '',
-      params.pubkey,
-      '',
-      statements[params.purpose],
-      '',
-      'This is a secure sign-in request. It does not cost SOL and will never move funds.',
-      '',
-      `Issued: ${formatWalletTimestamp(now)}`,
-      `Expires: ${formatWalletTimestamp(now + 10 * 60_000)}`,
-    ],
-    { nonce: params.nonce, pubkey: params.pubkey }
-  );
+  return buildSiwsWalletStatement({
+    address: params.pubkey,
+    nonce: params.nonce,
+    statement: statements[params.purpose],
+    domain: params.domain,
+    chainId: params.chainId,
+  });
 }
 
 /**

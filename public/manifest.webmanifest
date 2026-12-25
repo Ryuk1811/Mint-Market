@@ -1,0 +1,29 @@
+{
+  "name": "Mint Market — 1-of-1 Digital Art on Solana",
+  "short_name": "Mint Market",
+  "description": "Non-custodial 1-of-1 digital art marketplace on Solana. List for 0 SOL upfront, collect with 0% enforced resale royalties, settle wallet-to-wallet in one approval.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#E8D8C3",
+  "theme_color": "#E8D8C3",
+  "icons": [
+    {
+      "src": "/assets/mint-market-logo.png",
+      "sizes": "256x256",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/mint-market-icon.png",
+      "sizes": "128x128",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

@@ -27,17 +27,16 @@ function resolveSafeIpfsContentType(rawType: string): string {
   return 'application/octet-stream';
 }
 
-export const onRequestGet: PagesFunction<Env> = async ({ params, request, env }) => {
-  const rawCid = Array.isArray(params.cid) ? params.cid[0] : params.cid;
-  const cid = (rawCid ?? '').trim();
-
-  if (!cid || !isValidIpfsCid(cid)) {
-    return Response.json(
-      { ok: false, error: 'Invalid artwork record identifier.' },
-      { status: 400 }
-    );
-  }
-
+/** Shared handler for GET / HEAD /ipfs/:cid. HEAD returns empty body. */
+async function handleIpfsGateway({
+  cid,
+  env,
+  headOnly = false,
+}: {
+  cid: string;
+  env: Env;
+  headOnly?: boolean;
+}): Promise<Response> {
   const r2Key = `ipfs/${cid}`;
   try {
     const obj = await getR2Object(env, r2Key);
@@ -66,25 +65,48 @@ export const onRequestGet: PagesFunction<Env> = async ({ params, request, env })
       headers['Content-Security-Policy'] = STRICT_SVG_CSP;
     }
 
-    // Archive payloads are stored gzip-compressed INSIDE the R2 object for
-    // storage efficiency. We always decompress here and serve plain bytes.
-    // Re-serving the stored gzip bytes with a `Content-Encoding: gzip` header
-    // lets a CDN edge gzip them AGAIN, producing a double-compressed body that
-    // wallets and browsers cannot decode — which would make a sold artwork's
-    // permanent metadata unreachable.
     const outBytes =
       obj.contentEncoding === 'gzip' ? await gzipDecompressBytes(obj.bytes) : obj.bytes;
     const copy = new Uint8Array(outBytes.byteLength);
     copy.set(outBytes);
     headers['Content-Length'] = String(copy.byteLength);
+
+    if (headOnly) {
+      return new Response(null, { status: 200, headers });
+    }
     return new Response(copy.buffer, { status: 200, headers });
   } catch {
     return Response.json(
-      {
-        ok: false,
-        error: 'Unable to load artwork archive.',
-      },
+      { ok: false, error: 'Unable to load artwork archive.' },
       { status: 502 }
     );
   }
+}
+
+export const onRequestGet: PagesFunction<Env> = async ({ params, request, env }) => {
+  const rawCid = Array.isArray(params.cid) ? params.cid[0] : params.cid;
+  const cid = (rawCid ?? '').trim();
+
+  if (!cid || !isValidIpfsCid(cid)) {
+    return Response.json(
+      { ok: false, error: 'Invalid artwork record identifier.' },
+      { status: 400 }
+    );
+  }
+
+  return handleIpfsGateway({ cid, env, headOnly: false });
+};
+
+export const onRequestHead: PagesFunction<Env> = async ({ params, env }) => {
+  const rawCid = Array.isArray(params.cid) ? params.cid[0] : params.cid;
+  const cid = (rawCid ?? '').trim();
+
+  if (!cid || !isValidIpfsCid(cid)) {
+    return Response.json(
+      { ok: false, error: 'Invalid artwork record identifier.' },
+      { status: 400 }
+    );
+  }
+
+  return handleIpfsGateway({ cid, env, headOnly: true });
 };

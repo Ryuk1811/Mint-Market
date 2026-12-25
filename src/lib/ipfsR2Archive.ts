@@ -171,7 +171,7 @@ export async function archivePreMintIpfsBundleToR2(params: {
   const cleanImageBytes = stripNonEssentialMetadata(params.imageBytes, params.imageMimeType);
   const imageSha256 = await sha256Hex(cleanImageBytes);
   const imageCid = await computeDeterministicCidV1(cleanImageBytes);
-  const permanentImageUri = buildIpfsPublicUri(cleanSite, imageCid, network);
+  const baseImageUri = buildIpfsPublicUri(cleanSite, imageCid, network);
 
   const compressedImage = await compressPayloadForStorage(cleanImageBytes, params.imageMimeType);
 
@@ -194,10 +194,26 @@ export async function archivePreMintIpfsBundleToR2(params: {
             ? 'model/gltf-binary'
             : 'image/jpeg';
 
+  // Append ?ext=<ext> per Metaplex/Phantom/Solflare media-type detection guidance
+  // (all 6 supported asset types). CID extraction ignores the query string.
+  const extForMime: Record<typeof normalizedMime, string> = {
+    'image/png': 'png',
+    'image/jpeg': 'jpg',
+    'image/webp': 'webp',
+    'image/gif': 'gif',
+    'image/svg+xml': 'svg',
+    'model/gltf-binary': 'glb',
+  };
+  const permanentImageUri = `${baseImageUri}?ext=${extForMime[normalizedMime]}`;
+  const isGlb = normalizedMime === 'model/gltf-binary';
+  const category = params.metadata.properties?.category ?? (isGlb ? 'vr' : 'image');
+  const permanentAnimationUri = isGlb ? permanentImageUri : params.metadata.animation_url;
+
   // 2. Build compact canonical Metaplex Core JSON referencing permanent CIDv1 image URI
   const archivedMetadata: LazyMintMetadata = {
     ...params.metadata,
     image: permanentImageUri,
+    ...(permanentAnimationUri ? { animation_url: permanentAnimationUri } : {}),
     external_url: params.metadata.external_url || cleanSite,
     origin_provenance: {
       platform: 'Mint Market',
@@ -207,14 +223,12 @@ export async function archivePreMintIpfsBundleToR2(params: {
       supply: '1 of 1',
       royalty: '0%',
       sha256: params.metadata.origin_provenance?.sha256 || imageSha256,
-      storage_state: 'purged_sold',
+      storage_state: 'active_r2',
       permanent_image_uri: permanentImageUri,
     },
     properties: {
-      category:
-        params.metadata.properties?.category ??
-        (normalizedMime === 'model/gltf-binary' ? 'vr' : 'image'),
-      files: [{ uri: permanentImageUri, type: normalizedMime }],
+      category,
+      files: [{ uri: permanentImageUri, type: normalizedMime, cdn: true }],
       ...(params.metadata.properties?.creators
         ? { creators: params.metadata.properties.creators }
         : {}),

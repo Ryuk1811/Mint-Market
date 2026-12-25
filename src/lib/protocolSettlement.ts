@@ -887,6 +887,8 @@ export type AuditTransactionInput =
       voucher: LazyMintVoucher;
       creatorSignatureBase58: string;
       platformCosignerPubkey?: string;
+      /** Optional expected collection pubkey the asset must be minted into. */
+      expectedCollectionPubkey?: string;
     }
   | {
       mode: 'self-mint';
@@ -896,6 +898,8 @@ export type AuditTransactionInput =
       expectedMarkerPubkeys: readonly string[];
       expectedNetwork?: EffectiveCluster;
       expectedOverheadLamports: number;
+      /** Optional expected collection pubkey the asset must be minted into. */
+      expectedCollectionPubkey?: string;
     };
 
 export interface AuditTransactionResult {
@@ -1110,6 +1114,20 @@ export async function inspectAndAuditAtomicTransaction(
           valid: false,
           reason: 'Collectible owner must match your connected wallet.',
         };
+      }
+
+      // When an expected collection is set, the create instruction must
+      // reference it. Metaplex Core CreateV1/V2 account order is:
+      //   0 asset, 1 collection, 2 authority, 3 payer, 4 owner,
+      //   5 updateAuthority, 6 systemProgram, 7 logWrapper.
+      if (input.expectedCollectionPubkey) {
+        const collectionAcc = accountKeys[ix.accountKeyIndexes[1]]?.toBase58();
+        if (!collectionAcc || collectionAcc !== input.expectedCollectionPubkey) {
+          return {
+            valid: false,
+            reason: 'Asset must be minted into the expected verified collection.',
+          };
+        }
       }
 
       hasCoreCreate = true;

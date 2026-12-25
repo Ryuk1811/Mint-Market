@@ -521,6 +521,10 @@ export function mergeEditionsNonDestructive(
     if (item && typeof item.id === 'string' && item.id) {
       const prev = mergedMap.get(item.id);
       if (prev) {
+        // Never let remote data resurrect a locally-cancelled listing.
+        if (prev.status === 'cancelled') {
+          continue;
+        }
         const cleanIncoming: Partial<MarketplaceEdition> = {};
         for (const [k, v] of Object.entries(item)) {
           if (v !== undefined) {

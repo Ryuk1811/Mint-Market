@@ -332,14 +332,19 @@ function SolanaSessionBridge({
           'solana:signIn' in adapterWithFeatures.features &&
           typeof adapterWithFeatures.signIn === 'function'
         ) {
+          const issuedAt = new Date().toISOString();
+          const expirationTime = new Date(Date.now() + 10 * 60_000).toISOString();
           const out = await adapterWithFeatures.signIn({
             domain,
             address,
-            statement: 'Mint Market: Sign in to verify your Solana wallet ownership.',
+            statement:
+              'Sign in to Mint Market to verify your Solana wallet ownership. This does not initiate a transaction or spend SOL.',
             uri: typeof window !== 'undefined' ? window.location.origin : 'https://mintmarket.org',
             version: '1',
             chainId: getNetwork() === 'devnet' ? 'devnet' : 'mainnet',
             nonce,
+            issuedAt,
+            expirationTime,
           });
           sigBase58 = bs58.encode(out.signature);
           const msgText = new TextDecoder().decode(out.signedMessage);
@@ -348,9 +353,12 @@ function SolanaSessionBridge({
           const statement = buildSiwsWalletStatement({
             address,
             nonce,
-            statement: 'Signing in verifies that you control this Solana wallet on Mint Market.',
+            domain,
+            uri: typeof window !== 'undefined' ? window.location.origin : 'https://mintmarket.org',
+            chainId: getNetwork() === 'devnet' ? 'devnet' : 'mainnet',
+            statement:
+              'Signing in verifies that you control this Solana wallet on Mint Market. This request does not cost SOL and will never move funds.',
           });
-          void domain;
           const rawSig = await signMessage(new TextEncoder().encode(statement));
           sigBase58 = bs58.encode(rawSig);
           verified = await verifyWalletMessageSignature(address, statement, sigBase58);

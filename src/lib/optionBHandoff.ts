@@ -24,6 +24,8 @@ export interface OriginPointerRecord {
   permanentImageUri?: string;
   permanentMetadataUri?: string;
   purgedAtIso?: string;
+  /** Original media MIME type (e.g. model/gltf-binary) so purged pointers stay accurate. */
+  imageMimeType?: string;
 }
 
 export function extractR2KeyFromUrl(url: string | undefined): string | null {
@@ -62,6 +64,26 @@ export function buildPurgedOriginPointerMetadata(record: OriginPointerRecord): L
   const provenanceSealUrl =
     record.permanentImageUri || `${cleanSite}/api/provenance-seal.svg?${sealParams.toString()}`;
 
+  const isGlb = record.imageMimeType === 'model/gltf-binary';
+  const ALLOWED_FILE_TYPES = [
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+    'image/gif',
+    'image/svg+xml',
+    'model/gltf-binary',
+  ] as const;
+  type AllowedFileType = (typeof ALLOWED_FILE_TYPES)[number];
+  const rawFileType = record.permanentImageUri
+    ? (record.imageMimeType || 'image/png')
+    : 'image/svg+xml';
+  const purgedFileType: AllowedFileType = (ALLOWED_FILE_TYPES as readonly string[]).includes(
+    rawFileType
+  )
+    ? (rawFileType as AllowedFileType)
+    : 'image/png';
+  const purgedCategory: 'image' | 'vr' = isGlb ? 'vr' : 'image';
+
   return {
     name: record.name.slice(0, 32),
     symbol: (record.symbol || 'MM1').slice(0, 10),
@@ -96,11 +118,11 @@ export function buildPurgedOriginPointerMetadata(record: OriginPointerRecord): L
       ...(record.sha256 ? [{ trait_type: 'SHA-256 Digest', value: record.sha256 }] : []),
     ],
     properties: {
-      category: 'image',
+      category: purgedCategory,
       files: [
         {
           uri: provenanceSealUrl,
-          type: record.permanentImageUri ? 'image/png' : 'image/svg+xml',
+          type: purgedFileType,
         },
       ],
       creators: [{ address: record.beneficiaryAddress, share: 100 }],

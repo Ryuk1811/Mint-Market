@@ -35,6 +35,8 @@ const CosignMintSchema = z.object({
   challengeToken: z.string().max(512).optional(),
   authMessage: z.string().max(512).optional(),
   authSignatureBase58: z.string().max(256).optional(),
+  /** Optional verified collection pubkey the asset must be minted into. */
+  collectionPubkey: z.string().min(32).max(44).optional(),
 });
 
 function fromBase64(b64: string): Uint8Array {
@@ -200,6 +202,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
             voucher: data.voucher,
             creatorSignatureBase58: data.creatorSignatureBase58,
             platformCosignerPubkey: cosignerKp.publicKey.toBase58(),
+            ...(data.collectionPubkey
+              ? { expectedCollectionPubkey: data.collectionPubkey }
+              : {}),
           });
         })()
       : await (async () => {
@@ -217,6 +222,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
             expectedMarkerPubkeys,
             expectedNetwork: cluster.network,
             expectedOverheadLamports: data.selfMintOverheadLamports,
+            ...(data.collectionPubkey
+              ? { expectedCollectionPubkey: data.collectionPubkey }
+              : {}),
           });
         })();
 

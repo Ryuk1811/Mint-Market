@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { create, mplCore } from '@metaplex-foundation/mpl-core';
+import { create, createCollection, mplCore } from '@metaplex-foundation/mpl-core';
 import { createUmi } from '@metaplex-foundation/umi-bundle-defaults';
 import { walletAdapterIdentity } from '@metaplex-foundation/umi-signer-wallet-adapters';
 import {
@@ -50,6 +50,9 @@ import {
   getSolanaClusterId,
   getClientMarketplaceFeeBps,
   getClientTreasuryAddress,
+  getConfiguredCollectionAddress,
+  MINT_MARKET_COLLECTION_FAMILY,
+  MINT_MARKET_COLLECTION_NAME,
   isValidSolanaAddress,
 } from './solanaConfig';
 import {
@@ -104,6 +107,8 @@ export interface AtomicBuyAndMintParams {
   originSite?: string;
   treasuryAddress?: PublicKey | null;
   marketplaceFeeBps?: number;
+  /** Optional verified collection pubkey to mint the asset into (Mainnet preferred). */
+  collectionPubkey?: PublicKey | null;
 }
 
 export interface AtomicBuyAndMintResult {
@@ -416,6 +421,64 @@ export function createMainnetUmi(rpcUrl?: string, wallet?: WalletContextState) {
   return umi;
 }
 
+/**
+ * Creates a verified Metaplex Core Collection asset.
+ * Returns the collection public key. Call once per network (mainnet/devnet).
+ * The collection asset must be created before any asset can be minted into it.
+ * Since creating a collection is a separate on-chain transaction, this returns
+ * the unsigned VersionedTransaction that the caller submits.
+ */
+export async function buildCreateCollectionTransaction(
+  connection: Connection,
+  wallet: WalletContextState,
+  params: {
+    name: string;
+    uri: string;
+    updateAuthority?: PublicKey | null;
+    plugins?: Array<{ type: 'ImmutableMetadata' | 'UpdateDelegate' | string }>;
+  }
+): Promise<{ transaction: VersionedTransaction; collectionKeypair: Keypair }> {
+  const umi = createMainnetUmi(connection.rpcEndpoint, wallet);
+  const collectionKeypair = Keypair.generate();
+  const payer = wallet.publicKey;
+
+  if (!payer) {
+    throw new Error('Connect a wallet before creating a collection.');
+  }
+
+  const collectionSigner = {
+    publicKey: fromWeb3JsPublicKey(collectionKeypair.publicKey),
+    signMessage: async (msg: Uint8Array) => {
+      const { sign } = await import('@noble/ed25519');
+      return sign(msg, collectionKeypair.secretKey);
+    },
+    signTransaction: async <T>(tx: T) => tx,
+    signAllTransactions: async <T>(txs: T[]) => txs,
+  };
+
+  const builder = createCollection(umi, {
+    collection: collectionSigner,
+    name: params.name.trim().slice(0, 32),
+    uri: params.uri,
+    ...(params.updateAuthority ? { updateAuthority: fromWeb3JsPublicKey(params.updateAuthority) } : {}),
+    plugins: [{ type: 'ImmutableMetadata' }] as Array<{
+      type: 'ImmutableMetadata';
+    }>,
+  });
+
+  const ix = builder.getInstructions().map(toWeb3JsInstruction);
+  const msg = new TransactionMessage({
+    payerKey: payer,
+    recentBlockhash: await connection.getLatestBlockhash().then((b) => b.blockhash),
+    instructions: ix,
+  }).compileToV0Message();
+
+  const tx = new VersionedTransaction(msg);
+  tx.sign([collectionKeypair]);
+
+  return { transaction: tx, collectionKeypair };
+}
+
 export function buildCompactMetadataUri(origin: string, listingId: string): string {
   const cleanOrigin = origin.startsWith('https://')
     ? origin.replace(/\/$/, '')
@@ -437,6 +500,10 @@ export function buildStandardMetadataPayload(params: {
   externalUrl?: string;
   customTraits?: readonly CustomMetadataTrait[];
   sha256?: string;
+  /** Optional animation URL for animated/GLB/WEBP artwork — wallets render this as preview media. */
+  animationUrl?: string;
+  /** Optional verified collection grouping metadata ({ name, family }). */
+  collection?: { name: string; family: string };
 }): LazyMintMetadata {
   const safeOrigin = params.origin.startsWith('https://')
     ? params.origin.replace(/\/$/, '')
@@ -475,12 +542,16 @@ export function buildStandardMetadataPayload(params: {
     }));
 
   const cleanExternal = params.externalUrl?.trim();
+  const isGlb = params.imageMimeType === 'model/gltf-binary';
+  const category: 'image' | 'vr' = isGlb ? 'vr' : 'image';
+  const resolvedAnimationUrl = params.animationUrl || (isGlb ? fullImageUrl : undefined);
 
   return {
     name: params.name.trim().slice(0, 32),
     symbol: (params.symbol?.trim() || 'MM1').slice(0, 10),
     description: params.sidenote.trim().slice(0, 1000),
     image: fullImageUrl,
+    ...(resolvedAnimationUrl ? { animation_url: resolvedAnimationUrl } : {}),
     ...(cleanExternal && (cleanExternal.startsWith('https://') || cleanExternal.startsWith('http://'))
       ? { external_url: cleanExternal }
       : { external_url: safeOrigin }),
@@ -495,16 +566,21 @@ export function buildStandardMetadataPayload(params: {
       storage_state: 'active_r2',
     },
     attributes: [...baseAttributes, ...userTraits],
+    seller_fee_basis_points: 0,
     properties: {
-      category: 'image',
-      files: [{ uri: fullImageUrl, type: params.imageMimeType }],
+      category,
+      files: [{ uri: fullImageUrl, type: params.imageMimeType, cdn: true }],
       creators: [
         {
           address: params.beneficiaryAddress.trim(),
           share: 100,
+          ...(params.collection ? { verified: true } : {}),
         },
       ],
     },
+    ...(params.collection
+      ? { collection: { name: params.collection.name, family: params.collection.family } }
+      : {}),
   };
 }
 
@@ -603,6 +679,7 @@ export async function cosignAtomicTxOnServer(input: {
   creatorSignatureBase58?: string;
   selfMintOverheadLamports?: number;
   cosignPermitToken?: string;
+  collectionPubkey?: string;
   wallet?: WalletContextState;
   challengeToken?: string;
   authMessage?: string;
@@ -658,6 +735,7 @@ export async function cosignAtomicTxOnServer(input: {
         creatorSignatureBase58: input.creatorSignatureBase58,
         selfMintOverheadLamports: input.selfMintOverheadLamports,
         cosignPermitToken: input.cosignPermitToken,
+        ...(input.collectionPubkey ? { collectionPubkey: input.collectionPubkey } : {}),
         challengeToken,
         authMessage,
         authSignatureBase58,
@@ -875,6 +953,10 @@ export async function buildAtomicBuyAndMintTransaction(
     );
   }
 
+  // Resolve the verified collection for this network (explicit override or env config).
+  const resolvedCollectionPubkey =
+    params.collectionPubkey ?? getConfiguredCollectionAddress(activeCluster);
+
   const requiredMinLamports = activeCluster === 'devnet' ? 0 : 1_000_000_000;
   if (voucher.priceLamports < requiredMinLamports) {
     throw new Error('Minimum listing price is 1.00 SOL.');
@@ -904,9 +986,19 @@ export async function buildAtomicBuyAndMintTransaction(
       }
     })();
 
-  const metadataForPin =
-    params.metadataPayload ??
-    buildStandardMetadataPayload({
+  const metadataForPin = (() => {
+    const collectionMeta = resolvedCollectionPubkey
+      ? {
+          collection: {
+            name: MINT_MARKET_COLLECTION_NAME,
+            family: MINT_MARKET_COLLECTION_FAMILY,
+          },
+        }
+      : {};
+    if (params.metadataPayload) {
+      return { ...params.metadataPayload, ...collectionMeta };
+    }
+    return buildStandardMetadataPayload({
       origin: originSite,
       listingId: voucher.listingId,
       name: voucher.name,
@@ -917,7 +1009,9 @@ export async function buildAtomicBuyAndMintTransaction(
       imageUrl: params.imageUrl || voucher.metadataUri,
       imageMimeType: params.imageMimeType ?? 'image/png',
       sha256: params.sha256 ?? voucher.sha256,
+      ...collectionMeta,
     });
+  })();
 
   onStage?.('preparing', 'Preparing artwork metadata...');
   const prepared = await prepareMintOnServer({
@@ -994,11 +1088,16 @@ export async function buildAtomicBuyAndMintTransaction(
   // All provenance attributes, origin site, SHA-256, and custom traits live in
   // the immutable IPFS JSON referenced by `uri`, keeping every V0 transaction
   // ~400+ bytes below Solana's 1,232-byte packet MTU.
+  // When `collectionPubkey` is provided, the asset is minted into that
+  // verified collection so wallets can render it as a verified collection item.
   const coreMintBuilder = create(umi, {
     asset: umiAssetSigner,
     name: voucher.name,
     uri: prepared.permanentMetadataUri,
     owner: fromWeb3JsPublicKey(buyerPubkey),
+    ...(resolvedCollectionPubkey
+      ? { collection: { publicKey: fromWeb3JsPublicKey(resolvedCollectionPubkey) } }
+      : {}),
     plugins: [{ type: 'ImmutableMetadata' }],
   });
 
@@ -1331,6 +1430,9 @@ export async function executeAtomicBuyAndMint(
   assertTxWithinSolanaMtu(finalUnsignedTx.serialize(), 'Purchase transaction');
   finalUnsignedTx.sign([built.assetKeypair]);
 
+  const resolvedCollectionForCosign =
+    params.collectionPubkey ?? getConfiguredCollectionAddress(getSolanaClusterId());
+
   const cosigned = await cosignAtomicTxOnServer({
     mode: 'market-buy',
     transaction: finalUnsignedTx,
@@ -1341,6 +1443,9 @@ export async function executeAtomicBuyAndMint(
     voucher,
     creatorSignatureBase58: params.creatorSignatureBase58,
     cosignPermitToken: built.cosignPermitToken,
+    ...(resolvedCollectionForCosign
+      ? { collectionPubkey: resolvedCollectionForCosign.toBase58() }
+      : {}),
     wallet,
     onStage,
   });
@@ -1401,6 +1506,8 @@ export interface CreatorSelfMintParams {
   sha256?: string;
   authToken?: string;
   origin: string;
+  /** Optional verified collection pubkey to mint the asset into (Mainnet preferred). */
+  collectionPubkey?: PublicKey | null;
   onStage?: (stage: AtomicEventStage, detail: string) => void;
 }
 
@@ -1440,6 +1547,9 @@ export async function executeCreatorSelfMint(
 
   await verifyConnectionGenesisHash(connection, getSolanaClusterId());
 
+  const resolvedCollectionPubkey =
+    params.collectionPubkey ?? getConfiguredCollectionAddress(getSolanaClusterId());
+
   onStage?.('preparing', 'Preparing artwork metadata...');
   const metadata = buildStandardMetadataPayload({
     origin: params.origin,
@@ -1455,6 +1565,14 @@ export async function executeCreatorSelfMint(
     externalUrl: params.externalUrl,
     customTraits: params.customTraits,
     sha256: params.sha256,
+    ...(resolvedCollectionPubkey
+      ? {
+          collection: {
+            name: MINT_MARKET_COLLECTION_NAME,
+            family: MINT_MARKET_COLLECTION_FAMILY,
+          },
+        }
+      : {}),
   });
 
   const prepared = await prepareMintOnServer({
@@ -1505,11 +1623,16 @@ export async function executeCreatorSelfMint(
   // Unfrozen 1-of-1 Metaplex Core asset (`ImmutableMetadata` only).
   // All provenance attributes, origin site, SHA-256, and custom traits live in
   // the immutable IPFS JSON referenced by `uri`, keeping the transaction compact.
+  // When `collectionPubkey` is provided, the asset is minted into that
+  // verified collection so wallets can render it as a verified collection item.
   const builder = create(umi, {
     asset: umiAssetSigner,
     name: params.name.trim().slice(0, 32),
     uri: prepared.permanentMetadataUri,
     owner: fromWeb3JsPublicKey(creatorPubkey),
+    ...(resolvedCollectionPubkey
+      ? { collection: { publicKey: fromWeb3JsPublicKey(resolvedCollectionPubkey) } }
+      : {}),
     plugins: [{ type: 'ImmutableMetadata' }],
   });
 
@@ -1667,6 +1790,9 @@ export async function executeCreatorSelfMint(
     expectedMetadataUri: prepared.permanentMetadataUri,
     selfMintOverheadLamports: feeSplit.totalOverheadLamports,
     cosignPermitToken: prepared.cosignPermitToken,
+    ...(resolvedCollectionPubkey
+      ? { collectionPubkey: resolvedCollectionPubkey.toBase58() }
+      : {}),
     wallet,
     onStage,
   });

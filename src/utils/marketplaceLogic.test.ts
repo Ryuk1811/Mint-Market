@@ -959,7 +959,7 @@ test('archivePreMintIpfsBundleToR2 with dryRun returns deterministic CIDv1 URIs 
     assert.equal(res1.storedInR2, false);
     assert.match(res1.imageCid, /^(bafkrei|bafybei)[a-z2-7]+$/);
     assert.match(res1.metadataCid, /^(bafkrei|bafybei)[a-z2-7]+$/);
-    assert.equal(res1.permanentImageUri, `https://mintmarket.org/ipfs/${res1.imageCid}`);
+    assert.equal(res1.permanentImageUri, `https://mintmarket.org/ipfs/${res1.imageCid}?ext=png`);
     assert.equal(res1.permanentMetadataUri, `https://mintmarket.org/ipfs/${res1.metadataCid}`);
     assert.equal(res1.imageCid, res2.imageCid);
     assert.equal(res1.metadataCid, res2.metadataCid);

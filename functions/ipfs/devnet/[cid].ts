@@ -28,17 +28,16 @@ function resolveSafeIpfsContentType(rawType: string): string {
   return 'application/octet-stream';
 }
 
-export const onRequestGet: PagesFunction<Env> = async ({ params, env }) => {
-  const rawCid = Array.isArray(params.cid) ? params.cid[0] : params.cid;
-  const cid = (rawCid ?? '').trim();
-
-  if (!cid || !isValidIpfsCid(cid)) {
-    return Response.json(
-      { ok: false, error: 'Invalid artwork record identifier.' },
-      { status: 400 }
-    );
-  }
-
+/** Shared handler for GET / HEAD /ipfs/devnet/:cid. HEAD returns empty body. */
+async function handleDevnetIpfsGateway({
+  cid,
+  env,
+  headOnly = false,
+}: {
+  cid: string;
+  env: Env;
+  headOnly?: boolean;
+}): Promise<Response> {
   const r2Key = buildIpfsObjectKey(cid, 'devnet');
   try {
     const obj = await getR2Object(env, r2Key);
@@ -73,6 +72,10 @@ export const onRequestGet: PagesFunction<Env> = async ({ params, env }) => {
     const copy = new Uint8Array(outBytes.byteLength);
     copy.set(outBytes);
     headers['Content-Length'] = String(copy.byteLength);
+
+    if (headOnly) {
+      return new Response(null, { status: 200, headers });
+    }
     return new Response(copy.buffer, { status: 200, headers });
   } catch {
     return Response.json(
@@ -80,4 +83,32 @@ export const onRequestGet: PagesFunction<Env> = async ({ params, env }) => {
       { status: 502 }
     );
   }
+}
+
+export const onRequestGet: PagesFunction<Env> = async ({ params, env }) => {
+  const rawCid = Array.isArray(params.cid) ? params.cid[0] : params.cid;
+  const cid = (rawCid ?? '').trim();
+
+  if (!cid || !isValidIpfsCid(cid)) {
+    return Response.json(
+      { ok: false, error: 'Invalid artwork record identifier.' },
+      { status: 400 }
+    );
+  }
+
+  return handleDevnetIpfsGateway({ cid, env, headOnly: false });
+};
+
+export const onRequestHead: PagesFunction<Env> = async ({ params, env }) => {
+  const rawCid = Array.isArray(params.cid) ? params.cid[0] : params.cid;
+  const cid = (rawCid ?? '').trim();
+
+  if (!cid || !isValidIpfsCid(cid)) {
+    return Response.json(
+      { ok: false, error: 'Invalid artwork record identifier.' },
+      { status: 400 }
+    );
+  }
+
+  return handleDevnetIpfsGateway({ cid, env, headOnly: true });
 };

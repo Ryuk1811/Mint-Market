@@ -473,15 +473,22 @@ test('security challenge statements embed the nonce footer and verify over signe
 
   for (const purpose of ['upload', 'prepare-mint', 'cosign'] as const) {
     const statement = buildSecurityChallengeStatement({ purpose, pubkey, nonce });
-    assert.ok(statement.startsWith('mintmarket.org wants you to verify your wallet'));
-    assert.ok(statement.includes('will never move funds'));
+    assert.ok(
+      statement.startsWith('mintmarket.org wants you to sign in with your Solana account:')
+    );
+    assert.ok(statement.includes('will never move funds') || statement.includes('Confirm your wallet'));
+    assert.ok(statement.includes(`Nonce: ${nonce}`));
+    assert.ok(statement.includes('URI: https://mintmarket.org'));
+    assert.ok(statement.includes('Version: 1'));
+    assert.ok(statement.includes('Chain ID: '));
+    assert.ok(statement.includes('Issued At: '));
+    assert.ok(statement.includes('Expiration Time: '));
 
-    // Server-side footer extraction (mirrors verifyExpressActorOrChallenge).
-    const footerMatch = statement.match(/MM1·v=([A-Za-z0-9_-]+)\|k=([1-9A-HJ-NP-Za-km-z]{32,44})/);
-    assert.equal(footerMatch?.[1], nonce);
-    assert.equal(footerMatch?.[2], pubkey);
+    // Server-side nonce/pubkey match (mirrors verifyExpressActorOrChallenge).
+    assert.ok(statement.includes(nonce));
+    assert.ok(statement.includes(pubkey));
 
-    // Signature over the exact human-readable bytes verifies.
+    // Signature over the exact SIWS bytes verifies.
     const sig = await ed25519.signAsync(
       new TextEncoder().encode(statement),
       wallet.secretKey.slice(0, 32)
@@ -498,10 +505,15 @@ test('SIWS wallet sign-in statement is domain-first and verifies against Ed25519
     nonce: 'siws-wallet-nonce-123',
   });
   assert.ok(
-    statement.startsWith('mintmarket.org wants you to sign in with your Solana account')
+    statement.startsWith('mintmarket.org wants you to sign in with your Solana account:')
   );
   assert.ok(statement.includes(wallet.publicKey.toBase58()));
   assert.ok(statement.includes('Nonce: siws-wallet-nonce-123'));
+  assert.ok(statement.includes('URI: https://mintmarket.org'));
+  assert.ok(statement.includes('Version: 1'));
+  assert.ok(statement.includes('Chain ID: '));
+  assert.ok(statement.includes('Issued At: '));
+  assert.ok(statement.includes('Expiration Time: '));
 
   const sig = await ed25519.signAsync(
     new TextEncoder().encode(statement),

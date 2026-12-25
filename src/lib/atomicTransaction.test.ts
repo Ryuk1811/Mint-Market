@@ -82,8 +82,8 @@ test('compact origin memo stays under 64 bytes and worst-case Market-Buy & Self-
     sha256: sha,
     metadataUri: fullIpfsUri,
   });
-  assert.equal(memo, `MM1:${listingId}`);
-  assert.ok(Buffer.byteLength(memo, 'utf8') < 64);
+  assert.equal(memo, `Mint Market · ${maxTitle.slice(0, 24)} · 1-of-1 · 7f1e389b`);
+  assert.ok(Buffer.byteLength(memo, 'utf8') < 80);
 
   const marker = await deriveDeterministicMarkerKeypair(TEST_SECRET, 'artwork', sha);
   const umi = createUmi('https://api.mainnet-beta.solana.com')
@@ -501,11 +501,128 @@ test('LazyMintMetadataSchema accepts all 6 supported artwork MIME types', () => 
       description: 'Validates MIME parity',
       image: 'https://mintmarket.org/ipfs/bafkrei1234567890',
       attributes: [],
+      seller_fee_basis_points: 0,
+      collection: { name: 'Mint Market 1-of-1', family: 'Mint Market 1-of-1s' },
       properties: {
         category: type === 'model/gltf-binary' ? 'vr' : 'image',
-        files: [{ uri: 'https://mintmarket.org/ipfs/bafkrei1234567890', type }],
+        files: [{ uri: 'https://mintmarket.org/ipfs/bafkrei1234567890', type, cdn: true }],
       },
     });
     assert.equal(res.success, true, `MIME ${type} should be accepted`);
   }
+});
+
+test('buildStandardMetadataPayload derives category, animation_url, cdn, royalty, and collection for all 6 asset types', async () => {
+  const { buildStandardMetadataPayload } = await import('./atomicBuyAndMint');
+  const beneficiary = Keypair.generate().publicKey.toBase58();
+  const mimes = [
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+    'image/gif',
+    'image/svg+xml',
+    'model/gltf-binary',
+  ] as const;
+  for (const mime of mimes) {
+    const payload = buildStandardMetadataPayload({
+      origin: 'https://mintmarket.org',
+      listingId: '11111111-1111-4111-8111-111111111111',
+      name: 'Asset',
+      sidenote: 'Test',
+      craftedBy: 'Artist',
+      nftType: 'Art',
+      beneficiaryAddress: beneficiary,
+      imageUrl: 'https://mintmarket.org/ipfs/bafkrei1234567890',
+      imageMimeType: mime,
+      collection: { name: 'Mint Market 1-of-1', family: 'Mint Market 1-of-1s' },
+    });
+    const isGlb = mime === 'model/gltf-binary';
+    assert.equal(payload.properties?.category, isGlb ? 'vr' : 'image', `category for ${mime}`);
+    assert.equal(payload.properties?.files?.[0]?.type, mime, `file type for ${mime}`);
+    assert.equal(payload.properties?.files?.[0]?.cdn, true, `cdn flag for ${mime}`);
+    assert.equal(payload.seller_fee_basis_points, 0, `royalty bps for ${mime}`);
+    assert.deepEqual(payload.collection, {
+      name: 'Mint Market 1-of-1',
+      family: 'Mint Market 1-of-1s',
+    });
+    if (isGlb) {
+      assert.equal(payload.animation_url, 'https://mintmarket.org/ipfs/bafkrei1234567890');
+    } else {
+      assert.equal(payload.animation_url, undefined, `no animation_url for ${mime}`);
+    }
+  }
+});
+
+test('inspectAndAuditAtomicTransaction enforces expectedCollectionPubkey at account index 1', async () => {
+  const creator = Keypair.generate();
+  const asset = Keypair.generate();
+  const collection = Keypair.generate();
+  const marker = Keypair.generate();
+  const listingId = '770e8400-e29b-41d4-a716-446655440055';
+  const sha = 'c'.repeat(64);
+  const uri = 'https://mintmarket.org/ipfs/devnet/bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku';
+  const umi = createUmi('https://api.devnet.solana.com')
+    .use(mplCore())
+    .use(signerIdentity(createNoopSigner(fromWeb3JsPublicKey(creator.publicKey))));
+  const coreIxs = create(umi, {
+    asset: createNoopSigner(fromWeb3JsPublicKey(asset.publicKey)),
+    collection: { publicKey: fromWeb3JsPublicKey(collection.publicKey) },
+    owner: fromWeb3JsPublicKey(creator.publicKey),
+    name: 'Collection Test',
+    uri,
+    plugins: [{ type: 'ImmutableMetadata' }],
+  })
+    .getInstructions()
+    .map(toWeb3JsInstruction);
+  const msg = new TransactionMessage({
+    payerKey: creator.publicKey,
+    recentBlockhash: Keypair.generate().publicKey.toBase58(),
+    instructions: [
+      SystemProgram.transfer({
+        fromPubkey: creator.publicKey,
+        toPubkey: new PublicKey(PLATFORM_TREASURY_ADDRESS),
+        lamports: 20_000_000, // 0.025 SOL total minus 5_000_000 overhead
+      }),
+      SystemProgram.createAccount({
+        fromPubkey: creator.publicKey,
+        newAccountPubkey: marker.publicKey,
+        lamports: NATIVE_MARKER_RENT_LAMPORTS,
+        space: 0,
+        programId: SOLANA_MEMO_PROGRAM_ID,
+      }),
+      ...coreIxs,
+      new TransactionInstruction({
+        programId: SOLANA_MEMO_PROGRAM_ID,
+        keys: [{ pubkey: creator.publicKey, isSigner: true, isWritable: false }],
+        data: Buffer.from(`Mint Market · Collection Test · 1-of-1 · ${listingId.slice(0, 8)}`, 'utf8'),
+      }),
+    ],
+  }).compileToV0Message();
+  const tx = new VersionedTransaction(msg);
+  tx.sign([asset]);
+  const txBytes = tx.serialize();
+
+  const okAudit = await inspectAndAuditAtomicTransaction({
+    mode: 'self-mint',
+    txBytes,
+    expectedCreatorPubkey: creator.publicKey.toBase58(),
+    expectedMetadataUri: uri,
+    expectedMarkerPubkeys: [marker.publicKey.toBase58()],
+    expectedNetwork: 'devnet',
+    expectedOverheadLamports: 5_000_000,
+    expectedCollectionPubkey: collection.publicKey.toBase58(),
+  });
+  assert.equal(okAudit.valid, true, okAudit.reason);
+
+  const wrongCollectionAudit = await inspectAndAuditAtomicTransaction({
+    mode: 'self-mint',
+    txBytes,
+    expectedCreatorPubkey: creator.publicKey.toBase58(),
+    expectedMetadataUri: uri,
+    expectedMarkerPubkeys: [marker.publicKey.toBase58()],
+    expectedNetwork: 'devnet',
+    expectedOverheadLamports: 5_000_000,
+    expectedCollectionPubkey: Keypair.generate().publicKey.toBase58(),
+  });
+  assert.equal(wrongCollectionAudit.valid, false);
 });

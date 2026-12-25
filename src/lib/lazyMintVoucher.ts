@@ -52,6 +52,8 @@ export const MetadataFileSchema = z.object({
     'image/svg+xml',
     'model/gltf-binary',
   ]),
+  /** When true, wallets (Phantom) prefer this file as the primary preview media. */
+  cdn: z.boolean().optional(),
 });
 
 export const MetadataCreatorSchema = z.object({
@@ -59,6 +61,8 @@ export const MetadataCreatorSchema = z.object({
     .string()
     .refine(isValidSolanaAddress, 'Beneficiary creator address must be a valid Solana address'),
   share: z.literal(100),
+  /** When true, this creator is verified by the collection/platform (helps avoid "Unverified" wallet status). */
+  verified: z.boolean().optional(),
 });
 
 export const OriginProvenanceSchema = z.object({
@@ -83,6 +87,12 @@ export const LazyMintMetadataSchema = z.object({
     .string()
     .url()
     .refine((u) => u.startsWith('https://'), 'Metadata image URL must use https://'),
+  /** Optional animation URL for animated/GLB/WEBP artwork — wallets render this as the preview media. */
+  animation_url: z
+    .string()
+    .url()
+    .refine((u) => u.startsWith('https://'), 'Animation URL must use https://')
+    .optional(),
   external_url: z
     .string()
     .url()
@@ -90,11 +100,23 @@ export const LazyMintMetadataSchema = z.object({
     .optional(),
   origin_provenance: OriginProvenanceSchema.optional(),
   attributes: z.array(MetadataAttributeSchema).max(32).default([]),
+  /** Enforced 0% resale royalty (Solflare/Token Metadata compatible). */
+  seller_fee_basis_points: z.number().int().min(0).max(0).optional(),
   properties: z
     .object({
       category: z.enum(['image', 'video', 'audio', 'vr', 'html']).default('image'),
       files: z.array(MetadataFileSchema).min(1).max(8),
       creators: z.array(MetadataCreatorSchema).min(1).max(1).optional(),
+    })
+    .optional(),
+  /**
+   * Optional collection grouping metadata in the Solflare/Phantom shape
+   * ({ name, family }). The on-chain Metaplex Core Collection holds the address.
+   */
+  collection: z
+    .object({
+      name: z.string().trim().min(1).max(32),
+      family: z.string().trim().min(1).max(32),
     })
     .optional(),
 });
@@ -159,11 +181,14 @@ export function buildOriginPointerMemoText(params: {
   sha256?: string;
   metadataUri: string;
 }): string {
-  // Keep on-chain memo compact (~40 bytes) so every V0 atomic transaction stays
-  // well below Solana's 1,232-byte raw MTU (1,644 base64 bytes). Full provenance
-  // attributes, origin site, SHA-256, and traits live in the immutable IPFS JSON.
-  const id = params.listingId.trim().replace(/[^a-zA-Z0-9-]/g, '').slice(0, 64) || 'mint';
-  return `MM1:${id}`;
+  // Human-readable compact on-chain memo so wallets/explorers display a clear
+  // description instead of a machine ID. Kept <= ~60 bytes so every V0 atomic
+  // transaction stays well below Solana's 1,232-byte raw MTU (1,644 base64).
+  // Full provenance attributes, origin site, SHA-256, and traits live in the
+  // immutable IPFS JSON referenced by `uri`.
+  const cleanName = params.name.trim().replace(/\s+/g, ' ').slice(0, 24) || 'Untitled';
+  const idPrefix = params.listingId.trim().replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'mint';
+  return `Mint Market · ${cleanName} · 1-of-1 · ${idPrefix}`;
 }
 
 /**
@@ -241,8 +266,15 @@ export interface SiwsChallengeInput {
   chainId?: 'mainnet' | 'devnet';
   issuedAtIso?: string;
   expirationMinutes?: number;
+  statement?: string;
+  uri?: string;
 }
 
+/**
+ * Builds an exact Sign-In With Solana (SIWS / EIP-4361) message that Phantom,
+ * Solflare, and Backpack validate and render as a structured sign-in prompt.
+ * Spec: https://github.com/phantom/sign-in-with-solana (ABNF).
+ */
 export function buildSiwsStatement(input: SiwsChallengeInput): string {
   if (!isValidSolanaAddress(input.address)) {
     throw new Error('Invalid Solana wallet address.');
@@ -252,14 +284,18 @@ export function buildSiwsStatement(input: SiwsChallengeInput): string {
   const expirationTime = new Date(Date.parse(issuedAt) + ttlMinutes * 60_000).toISOString();
   const chainId = input.chainId ?? (SOLANA_CLUSTER_ID === 'devnet' ? 'devnet' : 'mainnet');
   const clusterLabel = chainId === 'devnet' ? 'Devnet' : 'Mainnet-Beta';
+  const statement = (
+    input.statement ?? `Mint Market: Verify your Solana wallet on ${clusterLabel}.`
+  ).replace(/[\r\n]+/g, ' ').trim();
+  const uri = input.uri ?? `https://${input.domain}`;
 
   return [
     `${input.domain} wants you to sign in with your Solana account:`,
     input.address,
     '',
-    `Mint Market: Verify your Solana wallet on ${clusterLabel}.`,
+    statement,
     '',
-    `URI: https://${input.domain}`,
+    `URI: ${uri}`,
     'Version: 1',
     `Chain ID: ${chainId}`,
     `Nonce: ${input.nonce}`,

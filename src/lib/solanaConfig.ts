@@ -73,6 +73,33 @@ export function getActiveRpcUrl(): string {
 export const PLATFORM_TREASURY_ADDRESS =
   '98iB5m7uiZgjnSaLSovHS4qyNpzrZdzgCdFLegTNZqWa' as const;
 
+/**
+ * Optional verified Metaplex Core Collection per network.
+ * When configured (via VITE_COLLECTION_MAINNET / VITE_COLLECTION_DEVNET), every
+ * 1-of-1 minted on that network joins the collection so wallets render a clean
+ * collection badge and avoid "Unverified" grouping. Empty -> standalone asset.
+ */
+export function getConfiguredCollectionAddress(
+  network?: 'mainnet-beta' | 'devnet'
+): PublicKey | null {
+  const activeNetwork = network ?? (getDevnetMode() ? 'devnet' : 'mainnet-beta');
+  const raw =
+    activeNetwork === 'devnet'
+      ? getViteEnvValue('VITE_COLLECTION_DEVNET')
+      : getViteEnvValue('VITE_COLLECTION_MAINNET');
+  const clean = raw?.trim();
+  if (!clean) return null;
+  try {
+    return new PublicKey(clean);
+  } catch {
+    return null;
+  }
+}
+
+/** Display name + family for the Mint Market Core collection metadata. */
+export const MINT_MARKET_COLLECTION_NAME = 'Mint Market 1-of-1';
+export const MINT_MARKET_COLLECTION_FAMILY = 'Mint Market 1-of-1s';
+
 export const DEFAULT_MARKETPLACE_FEE_BPS = 810; // Flat 8.1%
 export const MARKETPLACE_FEE_BPS = 810;
 export const MAX_MARKETPLACE_FEE_BPS = 1000; // 10% protocol ceiling

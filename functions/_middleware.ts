@@ -43,7 +43,7 @@ interface PagesEnv extends Env {
 }
 
 const STATIC_EXT_REGEX =
-  /\.(?:js|mjs|cjs|css|map|png|jpg|jpeg|webp|gif|svg|ico|woff|woff2|ttf|otf|wasm|json)$/i;
+  /\.(?:js|mjs|cjs|css|map|png|jpg|jpeg|webp|gif|svg|ico|woff|woff2|ttf|otf|wasm|json|webmanifest)$/i;
 
 const BOT_OR_AI_UA_REGEX =
   /bot|crawler|spider|crawling|googlebot|google-inspectiontool|googlebot-image|google-extended|bingbot|oai-searchbot|gptbot|chatgpt-user|claudebot|claude-web|perplexitybot|perplexity-user|applebot|applebot-extended|meta-externalagent|amazonbot|bytespider|cohere-ai|duckassistbot|mistralai-user|youbot|yandex|duckduckbot|slurp|baiduspider|twitterbot|facebookexternalhit|linkedinbot|embedly|quora link preview|pinterest|slackbot|vkshare|w3c_validator|whatsapp|discordbot|telegrambot|ia_archiver/i;

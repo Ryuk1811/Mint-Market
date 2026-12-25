@@ -3008,6 +3008,7 @@ export function createApiRouter() {
       mintedAssetAddress,
       permanentImageUri: archived.permanentImageUri,
       permanentMetadataUri: archived.permanentMetadataUri,
+      imageMimeType: cachedMeta?.properties?.files?.[0]?.type,
       purgedAtIso,
     });
 
@@ -3575,7 +3576,13 @@ async function startServer() {
   app.get('/ipfs/devnet/:cid', (req, res) => {
     void handleIpfsGatewayGet(req, res, 'devnet');
   });
+  app.head('/ipfs/devnet/:cid', (req, res) => {
+    void handleIpfsGatewayGet(req, res, 'devnet');
+  });
   app.get('/ipfs/:cid', (req, res) => {
+    void handleIpfsGatewayGet(req, res, 'mainnet-beta');
+  });
+  app.head('/ipfs/:cid', (req, res) => {
     void handleIpfsGatewayGet(req, res, 'mainnet-beta');
   });
 
